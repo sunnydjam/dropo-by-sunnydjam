@@ -23,6 +23,7 @@ $env:DROPO_DATA_DIR = Join-Path $Root 'data'
 $tokenPath = Join-Path $env:DROPO_DATA_DIR 'bridge-token'
 $bridge = 'http://127.0.0.1:32890'
 $routerAlias = 'Dropo Protected Routing'
+$reserveAlias = 'Dropo Protected Reserve'
 $script:token = $null
 $core = $null
 $fixtureVPN = $null
@@ -120,13 +121,15 @@ try {
         Start-Sleep -Milliseconds 250
     }
     $script:token = (Get-Content -LiteralPath $tokenPath -Raw).Trim()
-    $initial = Wait-Status { param($s) $s.protectedRoutingReady -or $s.protectedRoutingError }
+    $initial = Wait-Status { param($s) $s.protectedRoutingRedundant -or $s.protectedRoutingError }
     $initialSettings = Invoke-Core 'GetAppConfig'
     $routerIndex = Get-RouteIndex
     $result.initial = @{ route = Get-InterfaceAlias $routerIndex; error = $initial.protectedRoutingError }
     $checks.defaultEnabled = $initialSettings.protectedRoutingEnabled -and !$initial.connected
     $checks.independentWintun = $initial.protectedRoutingReady -and $result.initial.route -eq $routerAlias
     if (!$checks.independentWintun) { throw 'The startup route did not select the independent Wintun.' }
+    $reserve = @(Get-OwnedSingBox 'protected-router-reserve.json')
+    if (!$initial.protectedRoutingRedundant -or $reserve.Count -ne 1) { throw 'Expected a prestarted Dropo standby router.' }
     $guard = @(Get-OwnedSingBox 'protected-router.json')
     if ($guard.Count -ne 1) { throw 'Expected exactly one lab-owned protected router.' }
     $guardPID = $guard[0].ProcessId
@@ -266,25 +269,65 @@ try {
     Require-Success (Invoke-Core 'SetProtectedRouting' @($false)) 'Disable protection'
     $null = Wait-Status { param($s) !$s.protectedRoutingReady }
     $disabled = Invoke-Core 'GetAppConfig'
-    $checks.switchOff = !$disabled.protectedRoutingEnabled -and (Get-RouteIndex) -ne $routerIndex -and (Test-OrdinaryHTTPS)
+    $checks.switchOff = !$disabled.protectedRoutingEnabled -and (Get-RouteIndex) -eq $beforeRoute -and (Test-OrdinaryHTTPS)
+    $checks.switchOffStopsBothRouters = @(Get-OwnedSingBox 'protected-router*.json').Count -eq 0
     $checks.switchOffReleasesProtectedApplication = Test-FixtureApplication $appFixture $referenceIP
     $checks.switchOffDropsSyntheticServiceDNS = !(Test-CatalogAlias $siteFixture)
     Require-Success (Invoke-Core 'SetProtectedRouting' @($true)) 'Re-enable protection'
-    $null = Wait-Status { param($s) $s.protectedRoutingReady }
+    $null = Wait-Status { param($s) $s.protectedRoutingRedundant }
     $checks.switchOn = (Get-InterfaceAlias (Get-RouteIndex)) -eq $routerAlias
     $checks.switchOnRestoresCatalogPolicy = (Test-CatalogAlias $siteFixture) -and
         !(Test-FixtureApplication $appFixture $referenceIP) -and (Test-OrdinaryHTTPS $referenceIP)
 
     $activeRouter = @(Get-OwnedSingBox 'protected-router.json')
     if ($activeRouter.Count -ne 1) { throw 'Expected one lab-owned protected router before crash.' }
+    $reserveIndex = (Get-NetIPInterface -AddressFamily IPv4 -InterfaceAlias $reserveAlias).InterfaceIndex
+    $standbyPID = @(Get-OwnedSingBox 'protected-router-reserve.json')[0].ProcessId
+    $checks.primaryCrashUsesPrestartedReserve = $false
+    $checks.reserveBlocksProtectedApplication = $false
+    $checks.reserveRecognizesProtectedHost = $false
+    $checks.reserveKeepsOrdinaryTLS = $false
+    # Sample the IP Helper route immediately after the process exits and probe
+    # the same public IP with ordinary TLS, a protected SNI and a bound EXE.
+    # A test-observed physical route is a failure, even if recovery works later.
+    $routeBeforeFault = Get-RouteIndex $referenceIP
+    if ((Get-InterfaceAlias $routeBeforeFault) -ne $routerAlias) { throw 'Primary did not own the probe destination.' }
+    $previousRequests = (Invoke-Bridge '/api/status').protectedOfflineRequests
     Stop-Process -Id $activeRouter[0].ProcessId -Force
+    $routeTimer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $routeDuringFault = Get-RouteIndex $referenceIP
+        if ($routeDuringFault -eq $beforeRoute) { throw 'Physical interface selected during protected router recovery.' }
+        if ($routeDuringFault -eq $reserveIndex) { break }
+        Start-Sleep -Milliseconds 5
+    } while ($routeTimer.ElapsedMilliseconds -lt 650)
+    $result.primaryFailoverMs = $routeTimer.ElapsedMilliseconds
+    if ($routeDuringFault -eq $reserveIndex) {
+        $checks.primaryCrashUsesPrestartedReserve = $true
+        $checks.reserveBlocksProtectedApplication = !(Test-FixtureApplication $appFixture $referenceIP)
+        & curl.exe -s --noproxy '*' --connect-timeout 0.7 --max-time 1 -o NUL --resolve "claude.ai:443:$referenceIP" 'https://claude.ai/'
+        $checks.reserveRecognizesProtectedHost = $LASTEXITCODE -ne 0 -and
+            (Invoke-Bridge '/api/status').protectedOfflineRequests -ge ($previousRequests + 2)
+        $checks.reserveKeepsOrdinaryTLS = Test-OrdinaryHTTPS $referenceIP
+    }
     $null = Wait-Status {
         param($s)
         $replacement = @(Get-OwnedSingBox 'protected-router.json')
-        $s.protectedRoutingReady -and $replacement.Count -eq 1 -and $replacement[0].ProcessId -ne $activeRouter[0].ProcessId
+        $s.protectedRoutingRedundant -and $replacement.Count -eq 1 -and $replacement[0].ProcessId -ne $activeRouter[0].ProcessId
     }
+    $checks.primaryCrashPreservesReserveProcess = @(Get-OwnedSingBox 'protected-router-reserve.json')[0].ProcessId -eq $standbyPID
     $checks.routerRecoveryRestoresCatalogPolicy = (Test-CatalogAlias $siteFixture) -and
         !(Test-FixtureApplication $appFixture $referenceIP) -and (Test-OrdinaryHTTPS $referenceIP)
+    $restoredPrimaryPID = @(Get-OwnedSingBox 'protected-router.json')[0].ProcessId
+    Stop-Process -Id $standbyPID -Force
+    $checks.reserveCrashRetainsPrimaryRoute = (Get-RouteIndex $referenceIP) -eq (Get-RouteIndex) -and
+        (Get-InterfaceAlias (Get-RouteIndex)) -eq $routerAlias
+    $null = Wait-Status {
+        param($s)
+        $replacement = @(Get-OwnedSingBox 'protected-router-reserve.json')
+        $s.protectedRoutingRedundant -and $replacement.Count -eq 1 -and $replacement[0].ProcessId -ne $standbyPID
+    }
+    $checks.reserveCrashPreservesPrimaryProcess = @(Get-OwnedSingBox 'protected-router.json')[0].ProcessId -eq $restoredPrimaryPID
     if (Test-Path -LiteralPath $fixtureLog) {
         $result.mockObservedProtectedFlow = [bool](Select-String -LiteralPath $fixtureLog -Pattern 'inbound connection to claude.ai:80' -SimpleMatch -Quiet)
         $result.mockFatal = @(Select-String -LiteralPath $fixtureLog -Pattern 'FATAL' | Select-Object -Last 2 -ExpandProperty Line)
@@ -338,6 +381,6 @@ try {
         $null = $core.WaitForExit(5000)
     }
     $result.cleaned = [bool]$core -and $core.HasExited -and
-        !(Get-NetAdapter -Name $routerAlias -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')
+        !(Get-NetAdapter -Name $routerAlias,$reserveAlias -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')
 }
 [PSCustomObject]$result

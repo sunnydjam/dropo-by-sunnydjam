@@ -27,8 +27,10 @@ func (a *App) cleanupManagedSidecarOrphans(reason string) {
 		return
 	}
 
-	protectedPID, _ := a.protectedRouter.status()
-	killed, err := killWindowsDropoManagedSidecars(paths, roots, protectedPID)
+	router := &a.protectedRouter
+	router.mu.Lock()
+	killed, err := killWindowsDropoManagedSidecars(paths, roots, router.workers[protectedRouterPrimary].pid(), router.workers[protectedRouterReserve].pid())
+	router.mu.Unlock()
 	if err != nil {
 		a.writeLog(fmt.Sprintf("[Cleanup] failed to scan managed sidecar processes (%s): %v", reason, err))
 		return
@@ -198,11 +200,11 @@ func pathIsInside(path, basePath string) bool {
 	return strings.HasPrefix(strings.ToLower(path), strings.ToLower(baseWithSeparator))
 }
 
-func killWindowsDropoManagedSidecars(paths []string, roots []string, excludedPID int) ([]int, error) {
+func killWindowsDropoManagedSidecars(paths []string, roots []string, excludedPIDs ...int) ([]int, error) {
 	if runtime.GOOS != "windows" || len(paths) == 0 && len(roots) == 0 {
 		return nil, nil
 	}
-	return killWindowsDropoManagedSidecarsNative(paths, roots, excludedPID)
+	return killWindowsDropoManagedSidecarsNative(paths, roots, excludedPIDs)
 }
 
 // killWindowsDropoManagedSidecarsPowerShell remains as a non-runtime fallback

@@ -138,7 +138,7 @@ func TestManualApplicationIngressCoversPublicDestinations(t *testing.T) {
 		t.Fatal(err)
 	}
 	tun := config["inbounds"].([]any)[0].(map[string]any)
-	if !slices.Equal(interfaceStringSlice(tun["route_address"]), []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"}) || !slices.Equal(interfaceStringSlice(tun["route_exclude_address"]), exclude) || tun["route_address_set"] != nil || config["route"].(map[string]any)["final"] != "direct" {
+	if !slices.Equal(interfaceStringSlice(tun["route_address"]), windowsCatchAllPrefixes(windowsActiveTunPrefixBits)) || !slices.Equal(interfaceStringSlice(tun["route_exclude_address"]), exclude) || tun["route_address_set"] != nil || config["route"].(map[string]any)["final"] != "direct" {
 		t.Fatalf("manual application ingress: %v", tun)
 	}
 }

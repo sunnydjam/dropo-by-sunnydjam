@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,10 +23,20 @@ func TestIndependentWindowsRouterUsesOnlyProtectedCatalog(t *testing.T) {
 	if err := writeCustomVPNRuleSet(custom, nil); err != nil {
 		t.Fatal(err)
 	}
-	config := buildWindowsProtectedRouterConfig(protectedRouterLink{Port: 43125, Password: "local-fixture"}, custom)
+	for role := range protectedRouterProfiles {
+		t.Run(protectedRouterProfiles[role].adapter, func(t *testing.T) {
+			checkIndependentWindowsRouterConfig(t, role, custom)
+		})
+	}
+}
+
+func checkIndependentWindowsRouterConfig(t *testing.T, role int, custom string) {
+	t.Helper()
+	config := buildWindowsProtectedRouterConfig(protectedRouterLink{Port: 43125, Password: "local-fixture"}, role, custom)
 	inbound := config["inbounds"].([]any)[0].(map[string]any)
 	ranges := interfaceStringSlice(inbound["route_address"])
-	if !slices.Contains(ranges, windowsProtectedFakeIPv4) || !slices.Contains(ranges, windowsProtectedFakeIPv6) {
+	profile := protectedRouterProfiles[role]
+	if !slices.Contains(ranges, profile.fake4) || !slices.Contains(ranges, profile.fake6) {
 		t.Fatalf("independent router must own the synthetic ranges even with a second TUN active: %v", ranges)
 	}
 	route := config["route"].(map[string]any)
@@ -59,6 +70,33 @@ func TestIndependentWindowsRouterUsesOnlyProtectedCatalog(t *testing.T) {
 	}
 }
 
+func TestProtectedRouteOrderAndDisjointSyntheticPools(t *testing.T) {
+	primary, reserve := protectedRouterProfiles[protectedRouterPrimary], protectedRouterProfiles[protectedRouterReserve]
+	if reserve.prefixBits >= primary.prefixBits || primary.prefixBits >= windowsActiveTunPrefixBits {
+		t.Fatal("VPN, primary and standby routes must have descending specificity")
+	}
+	for _, set := range [][3]string{{windowsProtectedFakeIPv4, primary.fake4, reserve.fake4}, {windowsProtectedFakeIPv6, primary.fake6, reserve.fake6}} {
+		entire, first, second := netip.MustParsePrefix(set[0]), netip.MustParsePrefix(set[1]), netip.MustParsePrefix(set[2])
+		if !entire.Contains(first.Addr()) || !entire.Contains(second.Addr()) || first.Overlaps(second) || first.Bits() != entire.Bits()+1 || second.Bits() != entire.Bits()+1 {
+			t.Fatalf("synthetic addresses must remain inside their aggregate and have exactly one owner: %v", set)
+		}
+	}
+	for _, bits := range []int{reserve.prefixBits, primary.prefixBits, windowsActiveTunPrefixBits} {
+		prefixes := windowsCatchAllPrefixes(bits)
+		unique := make(map[netip.Prefix]bool)
+		for _, raw := range prefixes {
+			p := netip.MustParsePrefix(raw)
+			if p != p.Masked() || p.Bits() != bits || unique[p] {
+				t.Fatalf("overlapping or noncanonical Windows routes for /%d: %v", bits, prefixes)
+			}
+			unique[p] = true
+		}
+		if len(unique) != 2<<bits {
+			t.Fatalf("Windows routes do not cover both IP families for /%d: %v", bits, prefixes)
+		}
+	}
+}
+
 func TestDisconnectedWindowsRoutesOnlyRecognizedTrafficAwayFromDirect(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows runtime")
@@ -84,7 +122,7 @@ func TestDisconnectedWindowsRoutesOnlyRecognizedTrafficAwayFromDirect(t *testing
 	}
 	// Use only loopback exits. An unavailable SOCKS listener represents the
 	// remote tunnel being stopped. The physical Windows routes stay untouched.
-	config := buildWindowsProtectedRouterConfig(protectedRouterLink{Port: linkPort, Password: "local-fixture"})
+	config := buildWindowsProtectedRouterConfig(protectedRouterLink{Port: linkPort, Password: "local-fixture"}, protectedRouterReserve)
 	config["inbounds"] = []any{map[string]any{"type": "mixed", "listen": "127.0.0.1", "listen_port": proxyPort}}
 	config["outbounds"].([]any)[0] = map[string]any{
 		"type": "http", "tag": "direct", "server": "127.0.0.1", "server_port": direct.Listener.Addr().(*net.TCPAddr).Port,

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,7 +94,7 @@ func loopbackPortListening(port int) bool {
 	return true
 }
 
-func killWindowsDropoManagedSidecarsNative(paths []string, roots []string, excludedPID int) ([]int, error) {
+func killWindowsDropoManagedSidecarsNative(paths []string, roots []string, excludedPIDs []int) ([]int, error) {
 	exact := make(map[string]struct{}, len(paths))
 	for _, path := range paths {
 		if abs, err := filepath.Abs(path); err == nil {
@@ -129,7 +130,7 @@ func killWindowsDropoManagedSidecarsNative(paths []string, roots []string, exclu
 	var resultErr error
 	currentPID := uint32(os.Getpid())
 	for {
-		if entry.ProcessID != 0 && int(entry.ProcessID) != excludedPID && entry.ProcessID != currentPID && ownedNames[strings.ToLower(windows.UTF16ToString(entry.ExeFile[:]))] {
+		if entry.ProcessID != 0 && !slices.Contains(excludedPIDs, int(entry.ProcessID)) && entry.ProcessID != currentPID && ownedNames[strings.ToLower(windows.UTF16ToString(entry.ExeFile[:]))] {
 			process, openErr := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE, false, entry.ProcessID)
 			if openErr == nil {
 				imagePath, pathErr := processImagePath(process)

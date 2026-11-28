@@ -557,7 +557,7 @@ func TestWindowsManualSessionPreservesProfileIPv6Exclusions(t *testing.T) {
 		t.Fatal(err)
 	}
 	actual := result["inbounds"].([]any)[0].(map[string]any)
-	if !slices.Contains(interfaceStringSlice(actual["route_address"]), "::/1") || !slices.Contains(interfaceStringSlice(actual["route_exclude_address"]), prefix) || !slices.Equal(interfaceStringSlice(tun["route_exclude_address"]), []string{prefix}) || config["route"].(map[string]any)["default_domain_resolver"] != nil {
+	if !slices.Equal(interfaceStringSlice(actual["route_address"]), windowsCatchAllPrefixes(windowsActiveTunPrefixBits)) || !slices.Contains(interfaceStringSlice(actual["route_exclude_address"]), prefix) || !slices.Equal(interfaceStringSlice(tun["route_exclude_address"]), []string{prefix}) || config["route"].(map[string]any)["default_domain_resolver"] != nil {
 		t.Fatal("session modified profile or lost an IPv6 route")
 	}
 }

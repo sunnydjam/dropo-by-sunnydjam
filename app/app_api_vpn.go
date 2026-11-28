@@ -68,7 +68,7 @@ func (a *App) GetStatus() map[string]interface{} {
 	tempLogPath := a.tempLogPath
 	a.mu.Unlock()
 	reconnect := a.vpnReconnectSnapshot()
-	protectedRouterPID, protectedRouterError := a.protectedRouter.status()
+	protectedRouterReady, protectedRouterRedundant, protectedRouterError := a.protectedRouter.status()
 	connecting := starting || reconnect.Active
 	disconnecting := a.vpnStopping.Load()
 	vpnState := "stopped"
@@ -145,7 +145,8 @@ func (a *App) GetStatus() map[string]interface{} {
 		"reconnectReason":           reconnect.Reason,
 		"reconnectProtected":        false,
 		"vpnProtection":             currentVPNProtectionStatus(routingMode),
-		"protectedRoutingReady":     protectedRouterPID != 0,
+		"protectedRoutingReady":     protectedRouterReady,
+		"protectedRoutingRedundant": protectedRouterRedundant,
 		"protectedOfflineRequests":  a.protectedRouter.offlineRequests.Load(),
 		"protectedRoutingError":     protectedRouterError,
 		"hasError":                  hasError,
@@ -883,7 +884,7 @@ func (a *App) writeDeepWindowsProxyFallbackConfig(activeConfigPath string) (stri
 		for _, raw := range inbounds {
 			in, _ := raw.(map[string]any)
 			if in["type"] == "tun" {
-				in["route_address"] = []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"}
+				in["route_address"] = windowsCatchAllPrefixes(windowsActiveTunPrefixBits)
 				delete(in, "route_address_set")
 				in["strict_route"] = false
 				in["dns_mode"] = "disabled"
