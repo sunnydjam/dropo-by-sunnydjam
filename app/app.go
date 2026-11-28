@@ -192,6 +192,11 @@ func (a *App) startup(ctx context.Context) {
 			return
 		}
 
+		if runtime.GOOS == "windows" && a.storage != nil {
+			a.recoverWindowsProtectedRouter()
+			go a.monitorWindowsProtectedRouter()
+		}
+
 		// Initialize Native WireGuard Manager
 		a.updateBusy(busyID, "Проверка WireGuard...")
 		a.initNativeWireGuard()
@@ -212,12 +217,6 @@ func (a *App) startup(ctx context.Context) {
 		if a.isShuttingDown() {
 			return
 		}
-		if runtime.GOOS == "windows" && a.storage != nil && !a.storage.GetAppSettings().DisableProtectedRouting {
-			if err := a.startWindowsProtectedRouter(); err != nil {
-				a.writeLog("[ProtectedRouting] " + err.Error())
-			}
-		}
-
 		// Initialize traffic stats
 		a.updateBusy(busyID, "Загрузка статистики...")
 		a.initTrafficStats()

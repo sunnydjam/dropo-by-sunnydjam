@@ -969,7 +969,9 @@ func (s *Storage) writeActiveConfig(ctx context.Context) (string, error) {
 					return "", fmt.Errorf("failed to write the custom VPN domain list: %w", err)
 				}
 				runtimeConfig = withCustomVPNRules(runtimeConfig, ruleSet)
+				refreshWindowsAICatalog(runtimeConfig)
 				applyApplicationBindings(runtimeConfig, s.data.App)
+				applyWindowsProtectedEgress(runtimeConfig)
 				route, _ := runtimeConfig["route"].(map[string]any)
 				applyWindowsProtectedProcessMatching(route)
 				s.data.App.PersonalAddresses.Apply(runtimeConfig)

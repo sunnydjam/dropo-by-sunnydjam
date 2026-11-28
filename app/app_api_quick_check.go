@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -45,7 +46,7 @@ type clientQuickCheckService struct {
 	EndpointOnly    bool
 	TLSReachability bool
 	DiscoveryIssuer string
-	ClaudeAPI       bool
+	ProviderProbe   aicatalog.Probe
 }
 
 type clientQuickHTTPResult struct {
@@ -125,8 +126,10 @@ var clientQuickCheckServices = []clientQuickCheckService{
 	{Index: 31, Name: "Snapchat", URL: "https://www.snapchat.com", Category: "Blocked"},
 	{Index: 32, Name: "TikTok", URL: "https://www.tiktok.com", Category: "Blocked"},
 	{Index: 33, Name: "ChatGPT", URL: "https://chatgpt.com", Category: "AI-VPNOnly"},
-	{Index: 34, Name: "OpenAI API", URL: "https://api.openai.com", Category: "AI-VPNOnly"},
-	{Index: 44, Name: "Claude Code API", URL: "https://api.anthropic.com/v1/models", Category: "AI-VPNOnly", EndpointOnly: true, ClaudeAPI: true},
+	{Index: 34, Name: "OpenAI API", URL: aicatalog.OpenAIModelsURL, Category: "AI-VPNOnly", EndpointOnly: true, ProviderProbe: aicatalog.OpenAIModels},
+	{Index: 44, Name: "Claude Code API", URL: aicatalog.ClaudeModelsURL, Category: "AI-VPNOnly", EndpointOnly: true, ProviderProbe: aicatalog.ClaudeModels},
+	{Index: 45, Name: "Gemini API", URL: aicatalog.GeminiDiscoveryURL, Category: "AI-VPNOnly", EndpointOnly: true, ProviderProbe: aicatalog.GeminiDiscovery},
+	{Index: 60, Name: "Cursor HTTP/2", URL: aicatalog.CursorHTTP2URL, Category: "AI-VPNOnly", EndpointOnly: true, ProviderProbe: aicatalog.CursorHTTP2},
 	{Index: 35, Name: "Copilot proxy", URL: "https://copilot-proxy.githubusercontent.com", Category: "AI-VPNOnly"},
 	{Index: 36, Name: "Cursor API", URL: "https://api2.cursor.sh", Category: "AI-VPNOnly"},
 	{Index: 37, Name: "Canva", URL: "https://www.canva.com", Category: "VPNOnly"},
@@ -192,7 +195,7 @@ func (a *App) runClientQuickCheck(deep, readOnly bool, serviceCatalog []clientQu
 	for i := range catalog {
 		catalog[i].ServiceTag = clientQuickCheckServiceTag(catalog[i].Name)
 		parsedURL, _ := url.Parse(catalog[i].URL)
-		if parsedURL != nil && hostInCustomVPNList(parsedURL.Hostname(), settings.CustomVPNServices) {
+		if parsedURL != nil && (protectedServiceHost(parsedURL.Hostname()) || hostInCustomVPNList(parsedURL.Hostname(), settings.CustomVPNServices)) {
 			catalog[i].ExpectedRoute = clientQuickCheckRouteVPN
 		} else if NormalizeRoutingMode(settings.RoutingMode) == RoutingModeAllTraffic {
 			catalog[i].ExpectedRoute = catalogQuickCheckRoute(catalog[i], blockedDomains)
@@ -212,13 +215,26 @@ func (a *App) runClientQuickCheck(deep, readOnly bool, serviceCatalog []clientQu
 		services = append(services, catalog[i])
 	}
 	services = denseClientQuickCheckServices(services)
-	proxyURL := a.quickCheckProxyURL()
+	proxyURL, vpnCommand := a.quickCheckProxyURL()
 	results := make([]clientQuickCheckResult, len(services))
 	directClient := newQuickCheckHTTPClient(nil, settings.CustomVPNServices...)
 	var proxyClient *http.Client
 	if proxyURL != "" {
 		if proxyParsed, err := url.Parse(proxyURL); err == nil {
 			proxyClient = newQuickCheckHTTPClient(http.ProxyURL(proxyParsed))
+			transport := proxyClient.Transport.(*http.Transport)
+			dial := transport.DialContext
+			transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				conn, err := dial(ctx, network, address)
+				if err != nil {
+					return nil, err
+				}
+				if a.quickCheckVPNCommand() != vpnCommand || !loopbackPeerBelongsTo(conn, vpnCommand.Process.Pid) {
+					conn.Close()
+					return nil, errors.New("VPN probe socket does not belong to the connected session")
+				}
+				return conn, nil
+			}
 		}
 	}
 	zapretProxyAddress := ""
@@ -450,7 +466,7 @@ func (a *App) clientQuickCheckExpectedRoute(settings GlobalAppSettings, cache ma
 			}
 		}
 		if !FreeMethodsAllowed(settings) {
-			if a.quickCheckProxyURL() != "" {
+			if address, _ := a.quickCheckProxyURL(); address != "" {
 				return clientQuickCheckRouteVPN
 			}
 			return clientQuickCheckRouteDirect
@@ -491,12 +507,10 @@ func runSingleClientQuickCheck(
 	zapretClient *http.Client,
 ) clientQuickCheckResult {
 	expectedRoute := svc.ExpectedRoute
-	if expectedRoute == "" {
-		if strings.Contains(svc.Category, "VPNOnly") {
-			expectedRoute = clientQuickCheckRouteVPN
-		} else {
-			expectedRoute = clientQuickCheckRouteDirect
-		}
+	if aicatalog.VPNOnly(svc.ServiceTag) || strings.Contains(svc.Category, "VPNOnly") {
+		expectedRoute = clientQuickCheckRouteVPN
+	} else if expectedRoute == "" {
+		expectedRoute = clientQuickCheckRouteDirect
 	}
 	endpointOnly := svc.EndpointOnly || expectedRoute == clientQuickCheckRouteRU
 
@@ -614,10 +628,8 @@ func invokeQuickCheckURL(ctx context.Context, client *http.Client, svc clientQui
 		return clientQuickHTTPResult{TimeMS: time.Since(startedAt).Milliseconds(), Error: err.Error()}
 	}
 	req.Header.Set("User-Agent", "dropo-client-quick-check/2.0")
-	if svc.ClaudeAPI {
-		req.Header.Set("anthropic-version", "2023-06-01")
-	}
-	if svc.TLSReachability || svc.ClaudeAPI {
+	svc.ProviderProbe.Prepare(req)
+	if svc.TLSReachability || svc.ProviderProbe != 0 {
 		endpointClient := *client
 		endpointClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		client = &endpointClient
@@ -638,25 +650,12 @@ func invokeQuickCheckURL(ctx context.Context, client *http.Client, svc clientQui
 		return clientQuickHTTPResult{TimeMS: elapsed, Error: compactProbeError(err)}
 	}
 	defer resp.Body.Close()
-	if svc.ClaudeAPI {
-		// No credentials are needed to verify the HTTPS path to Anthropic.
-		// An edge error, redirect or proxy login page is not an API response.
-		const maxDocument = 4 << 10
-		var document struct {
-			Type  string
-			Error struct{ Type string }
+	if svc.ProviderProbe != 0 {
+		err := svc.ProviderProbe.Verify(resp)
+		result := clientQuickHTTPResult{Success: err == nil, Status: resp.StatusCode, TimeMS: time.Since(startedAt).Milliseconds()}
+		if err != nil {
+			result.Error = err.Error()
 		}
-		result := clientQuickHTTPResult{Status: resp.StatusCode}
-		if resp.StatusCode == http.StatusUnauthorized {
-			body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxDocument+1))
-			result.Success = readErr == nil && len(body) <= maxDocument &&
-				json.Unmarshal(body, &document) == nil &&
-				document.Type == "error" && document.Error.Type == "authentication_error"
-		}
-		if !result.Success {
-			result.Error = fmt.Sprintf("Unexpected Claude API response (HTTP %d)", resp.StatusCode)
-		}
-		result.TimeMS = time.Since(startedAt).Milliseconds()
 		return result
 	}
 	if svc.DiscoveryIssuer != "" {
@@ -676,6 +675,10 @@ func invokeQuickCheckURL(ctx context.Context, client *http.Client, svc clientQui
 		return result
 	}
 	_, _ = io.CopyN(io.Discard, resp.Body, 512)
+	if strings.Contains(svc.Category, "VPNOnly") && resp.StatusCode >= 400 &&
+		!(svc.Name == "Docker Hub" && resp.StatusCode == http.StatusUnauthorized) {
+		return clientQuickHTTPResult{Status: resp.StatusCode, TimeMS: elapsed, Error: resp.Status}
+	}
 	return clientQuickHTTPResult{
 		Success: resp.StatusCode >= 200 && resp.StatusCode < 500,
 		Status:  resp.StatusCode,
@@ -718,34 +721,28 @@ func clientQuickCheckZapretHTTPClient(serviceTag, proxyAddress string, tunPathAc
 	return nil
 }
 
-func (a *App) quickCheckProxyURL() string {
-	configPaths := make([]string, 0, 2)
-	if a.storage != nil {
-		configPaths = append(configPaths, filepath.Join(a.storage.GetResourcesPath(), "deep_windows_proxy_config.json"))
+func (a *App) quickCheckVPNCommand() *exec.Cmd {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.isRunning || a.vpnStopping.Load() || a.cmd == nil || a.cmd.Process == nil {
+		return nil
 	}
-	if a.storage != nil {
-		configPaths = append(configPaths, a.storage.ActiveConfigFilePath())
+	return a.cmd
+}
+
+func (a *App) quickCheckProxyURL() (string, *exec.Cmd) {
+	command := a.quickCheckVPNCommand()
+	if command == nil || len(command.Args) != 4 || command.Args[1] != "run" || command.Args[2] != "-c" {
+		return "", nil
 	}
-	if a.basePath != "" {
-		configPaths = append(configPaths,
-			filepath.Join(a.basePath, ResourcesFolder, "deep_windows_proxy_config.json"),
-			filepath.Join(a.basePath, ResourcesFolder, "active_config.json"),
-		)
+	config, err := readJSONConfig(command.Args[3])
+	if err != nil {
+		return "", nil
 	}
-	for _, configPath := range uniqueStrings(configPaths) {
-		if strings.TrimSpace(configPath) == "" {
-			continue
-		}
-		config, err := readJSONConfig(configPath)
-		if err != nil {
-			continue
-		}
-		port := quickCheckMixedInboundPort(config)
-		if port > 0 && loopbackPortReady(port, 250*time.Millisecond) {
-			return fmt.Sprintf("http://127.0.0.1:%d", port)
-		}
+	if port := quickCheckMixedInboundPort(config); port > 0 {
+		return fmt.Sprintf("http://127.0.0.1:%d", port), command
 	}
-	return ""
+	return "", nil
 }
 
 func quickCheckMixedInboundPort(config map[string]interface{}) int {

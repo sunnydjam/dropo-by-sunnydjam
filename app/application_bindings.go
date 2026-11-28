@@ -175,13 +175,17 @@ func applyWindowsProtectedProcessMatching(route map[string]any) {
 			}) {
 			continue
 		}
-		patterns := make([]string, 0, len(names))
-		for _, name := range names {
-			patterns = append(patterns, `(?i)(^|[\\/])`+regexp.QuoteMeta(name)+"$")
-		}
 		delete(rule, "process_name")
-		rule["process_path_regex"] = patterns
+		rule["process_path_regex"] = windowsProcessNamePatterns(names)
 	}
+}
+
+func windowsProcessNamePatterns(names []string) []string {
+	patterns := make([]string, 0, len(names))
+	for _, name := range names {
+		patterns = append(patterns, `(?i)(^|[\\/])`+regexp.QuoteMeta(name)+"$")
+	}
+	return patterns
 }
 
 func isCustomBindingTarget(services []aicatalog.CustomService, tag string) bool {

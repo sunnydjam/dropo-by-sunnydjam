@@ -281,7 +281,7 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
                 const SizedBox(height: 12),
                 Text(
                   widget.routingMode == 'all_traffic'
-                      ? 'Сейчас выбран режим «Всё через VPN». Индивидуальные маршруты сохраняются для режима выбранных сервисов.'
+                      ? 'Сейчас выбран режим «Автоматический». Индивидуальные маршруты сохраняются для режима выбранных сервисов.'
                       : 'В режиме выбранных сервисов остальные сайты и игры идут напрямую, если не заданы дополнительные правила.',
                   style: const TextStyle(color: _homeText, height: 1.5),
                 ),

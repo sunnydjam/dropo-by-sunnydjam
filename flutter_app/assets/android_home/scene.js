@@ -58,7 +58,7 @@
     $('.dp-services').textContent = text('Настроить маршруты', 'Configure routes');
     $('.dp-disconnect span').textContent = text('Отключить', 'Disconnect');
     service.textContent = text('Ручное', 'Manual');
-    all.textContent = text('Всё через VPN', 'All traffic via VPN');
+    all.textContent = text('Автоматический', 'Automatic');
     cancel.textContent = text('Отменить подключение', 'Cancel connection');
   }
 

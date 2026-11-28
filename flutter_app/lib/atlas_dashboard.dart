@@ -754,7 +754,7 @@ class _AtlasRouteControls extends StatelessWidget {
                     : 'Можно использовать бесплатный публичный источник или свою подписку',
                 child: _mode(
                   'all-vpn',
-                  'Всё через VPN',
+                  'Автоматический',
                   allTraffic,
                   () => c.onRoutingModeChanged('all_traffic'),
                   joined: !stacked,
@@ -763,9 +763,15 @@ class _AtlasRouteControls extends StatelessWidget {
               ),
             ];
             if (stacked) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [buttons[0], const SizedBox(height: 10), buttons[1]],
+              return IntrinsicHeight(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: buttons[0]),
+                    const SizedBox(height: 10),
+                    Expanded(child: buttons[1]),
+                  ],
+                ),
               );
             }
             return ClipRRect(
@@ -1026,7 +1032,7 @@ class _AtlasServiceRow extends StatelessWidget {
             message: !controls.connected
                 ? 'Сохранённая настройка · подключение выключено'
                 : allTraffic
-                ? 'Сейчас действует режим «Всё через VPN»'
+                ? 'Сейчас действует режим «Автоматический»'
                 : 'Маршрут по данным ядра: ${service.method}',
             child: Text(
               _homeRouteName(service),

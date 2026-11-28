@@ -19,7 +19,7 @@ import (
 
 const (
 	androidKnownDomainRegex = "^.+$"
-	androidConfigSchema     = "android-package-routing-v32-personal"
+	androidConfigSchema     = "android-package-routing-v33-protected-ai"
 )
 
 const androidSingBoxVersion = "1.14.4"
@@ -662,6 +662,9 @@ func buildAndroidRouteRules(routingMode string, hideRuTraffic bool, ruOutbound s
 	}
 	domains, packages := androidProtectedIdentities()
 	domains = append(domains, customDomains...)
+	voiceClients := []string{"com.openai.chatgpt", "com.android.chrome", "org.mozilla.firefox", "com.microsoft.emmx",
+		"com.brave.browser", "com.opera.browser", "com.vivaldi.browser", "com.yandex.browser"}
+	rules = append(rules, aicatalog.VoiceRule("package_name", voiceClients, "proxy"))
 	rules = append(rules, map[string]any{"domain_suffix": domains, "action": "route", "outbound": "proxy"}, map[string]any{"package_name": packages, "action": "route", "outbound": "proxy"})
 	if routingMode != "all_traffic" {
 		rules = append(rules,

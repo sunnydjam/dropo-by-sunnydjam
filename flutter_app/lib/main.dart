@@ -6711,7 +6711,7 @@ class _DropoHomePageState extends State<DropoHomePage>
         homeRoutesExpanded = mode == 'blocked_only';
         liveRoutesConfirmed = false;
         statusMessage = mode == 'all_traffic'
-            ? 'Сохранён режим «Всё через VPN»'
+            ? 'Сохранён режим «Автоматический»'
             : 'Сохранён режим «Ручное»';
         connectionHint = result['restarted'] == true
             ? 'Соединение автоматически переподключено.'

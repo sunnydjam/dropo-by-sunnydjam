@@ -86,6 +86,15 @@ function Test-OrdinaryHTTPS([string]$referenceIP = '', [switch]$IPv4) {
     $response = & curl.exe @arguments 'https://example.com/'
     return ($LASTEXITCODE -eq 0 -and [int]$response -ge 200 -and [int]$response -lt 400)
 }
+function Test-CatalogAlias([string]$name) {
+    $records = @(Resolve-DnsName -Name $name -Type A -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction SilentlyContinue |
+        Where-Object Type -eq 'A' | Select-Object -ExpandProperty IPAddress)
+    return $records.Count -gt 0 -and @($records | Where-Object { $_ -notmatch '^198\.19\.' }).Count -eq 0
+}
+function Test-FixtureApplication([string]$path, [string]$address) {
+    & $path -fs --noproxy '*' --connect-timeout 3 --max-time 5 -o NUL --resolve "example.com:443:$address" 'https://example.com/'
+    return $LASTEXITCODE -eq 0
+}
 function Get-OpenLoopbackPort {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     try {
@@ -234,13 +243,41 @@ try {
     $null = Wait-Status { param($s) $s.connected -and $s.vpnState -ne 'reconnecting' -and @(Get-OwnedSingBox 'active_config.json')[0].ProcessId -ne $transport[0].ProcessId }
     $checks.crashRetainsRouterProcess = @(Get-OwnedSingBox 'protected-router.json')[0].ProcessId -eq $guardPID
     Require-Success (Invoke-Bridge '/api/disconnect' @{}) 'Disconnect after recovery'
+
+    # Exercise both types of local catalog entries added after the router started.
+    if (!$referenceIP) { throw 'Could not resolve the ordinary application fixture destination.' }
+    $appFixture = Join-Path $Root 'DropoProtectedFixture.exe'
+    Copy-Item -LiteralPath (Get-Command curl.exe).Source -Destination $appFixture
+    $siteFixture = 'vpn-catalog-fixture.example'
+    Require-Success (Invoke-Core 'SetCustomVPNService' @('', 'Fixture service', $siteFixture, $false)) 'Add fixture service'
+    Require-Success (Invoke-Core 'SetApplicationBinding' @('', $appFixture, 'user-app-vpn')) 'Add fixture application'
+    $null = Wait-Status { param($s) Test-CatalogAlias $siteFixture } 15
+    $checks.protectedServiceAddedWhileRunning = $true
+    $checks.protectedApplicationAddedWhileRunning = !(Test-FixtureApplication $appFixture $referenceIP) -and
+        (Test-OrdinaryHTTPS $referenceIP)
+
     Require-Success (Invoke-Core 'SetProtectedRouting' @($false)) 'Disable protection'
     $null = Wait-Status { param($s) !$s.protectedRoutingReady }
     $disabled = Invoke-Core 'GetAppConfig'
     $checks.switchOff = !$disabled.protectedRoutingEnabled -and (Get-RouteIndex) -ne $routerIndex -and (Test-OrdinaryHTTPS)
+    $checks.switchOffReleasesProtectedApplication = Test-FixtureApplication $appFixture $referenceIP
+    $checks.switchOffDropsSyntheticServiceDNS = !(Test-CatalogAlias $siteFixture)
     Require-Success (Invoke-Core 'SetProtectedRouting' @($true)) 'Re-enable protection'
     $null = Wait-Status { param($s) $s.protectedRoutingReady }
     $checks.switchOn = (Get-InterfaceAlias (Get-RouteIndex)) -eq $routerAlias
+    $checks.switchOnRestoresCatalogPolicy = (Test-CatalogAlias $siteFixture) -and
+        !(Test-FixtureApplication $appFixture $referenceIP) -and (Test-OrdinaryHTTPS $referenceIP)
+
+    $activeRouter = @(Get-OwnedSingBox 'protected-router.json')
+    if ($activeRouter.Count -ne 1) { throw 'Expected one lab-owned protected router before crash.' }
+    Stop-Process -Id $activeRouter[0].ProcessId -Force
+    $null = Wait-Status {
+        param($s)
+        $replacement = @(Get-OwnedSingBox 'protected-router.json')
+        $s.protectedRoutingReady -and $replacement.Count -eq 1 -and $replacement[0].ProcessId -ne $activeRouter[0].ProcessId
+    }
+    $checks.routerRecoveryRestoresCatalogPolicy = (Test-CatalogAlias $siteFixture) -and
+        !(Test-FixtureApplication $appFixture $referenceIP) -and (Test-OrdinaryHTTPS $referenceIP)
     if (Test-Path -LiteralPath $fixtureLog) {
         $result.mockObservedProtectedFlow = [bool](Select-String -LiteralPath $fixtureLog -Pattern 'inbound connection to claude.ai:80' -SimpleMatch -Quiet)
         $result.mockFatal = @(Select-String -LiteralPath $fixtureLog -Pattern 'FATAL' | Select-Object -Last 2 -ExpandProperty Line)

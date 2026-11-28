@@ -202,7 +202,8 @@ func TestAIAndroidSelectiveRoutesAndDNS(t *testing.T) {
 				t.Errorf("missing VPN route for %s", pkg)
 			}
 		}
-		for _, suffix := range []string{"chatgpt.com", "oaiusercontent.com", "gemini.google.com", "githubcopilot.com", "deepseek.com", "mistral.ai"} {
+		for _, suffix := range []string{"chatgpt.com", "oaiusercontent.com", "gemini.google.com", "githubcopilot.com", "deepseek.com", "mistral.ai",
+			"cursorvm.com", "antigravity.google", "cloudcode-pa.googleapis.com", "businessaicode.eu.rep.googleapis.com"} {
 			if !androidContainsDomainRoute(config, suffix, "proxy") || !androidContainsDNSServer(config, suffix, "dns-remote") {
 				t.Errorf("missing VPN route or DNS for %s", suffix)
 			}

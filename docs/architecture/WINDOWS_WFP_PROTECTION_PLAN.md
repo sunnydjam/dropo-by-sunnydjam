@@ -15,8 +15,10 @@ It uses the VPN-only catalog, provides local synthetic DNS for catalog names,
 and sends recognized flows only to an authenticated loopback transport link.
 Ordinary traffic has a direct outbound. Disconnecting the VPN closes the
 transport link while keeping the router available. The Windows setting is in
-«Настройки → Ручное → Всегда через VPN». Closing the core ends this router, and the
-persistent WFP service described below is still a separate deliverable.
+«Настройки → Списки маршрутизации → Защита от блокировок». While enabled, the
+core attempts to restart an unexpectedly stopped router. A router failure can
+still leave a gap until recovery. Closing the core ends this router. The
+persistent WFP service described below is a separate deliverable.
 
 Run `tools/test-windows-protected-routing.ps1` in the dedicated Dropo Hyper-V
 guest using a hash-verified portable archive and a fresh isolated data folder.
@@ -45,6 +47,14 @@ blockers, and a separate selected-services reviewer requires matching plan
 revision, exact flow tuple, positively classified service evidence, and an
 existing VPN route decision. Neither reviewer installs filters or establishes
 a kill-switch guarantee.
+
+The isolated Hyper-V process-filter test exercises an experimental native
+transaction for exact EXE identities. It checks that a direct block remains
+after the installing process exits, that an unrelated EXE retains access, and
+that removing the owned policy restores access. The application switch still
+controls the independent Wintun router. Production use of these native rules
+requires a verified application inventory, tunnel-interface and work-network
+exceptions, and end-to-end switch, restart, and uninstall tests.
 
 ## Product boundary
 

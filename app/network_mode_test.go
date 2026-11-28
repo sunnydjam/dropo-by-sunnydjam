@@ -250,6 +250,7 @@ func TestDeepWindowsProxyFallbackConfigRemovesTunWithoutEnablingSystemProxy(t *t
 		"outbounds": []interface{}{
 			map[string]interface{}{"type": "direct", "tag": "direct"},
 			map[string]interface{}{"type": "urltest", "tag": "auto-select", "outbounds": []interface{}{"vless-fast"}},
+			map[string]interface{}{"type": "vless", "tag": "vless-fast"},
 		},
 	})
 

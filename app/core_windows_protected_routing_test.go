@@ -2,12 +2,18 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIndependentWindowsRouterUsesOnlyProtectedCatalog(t *testing.T) {
@@ -44,6 +50,87 @@ func TestIndependentWindowsRouterUsesOnlyProtectedCatalog(t *testing.T) {
 	}
 	if out, err := newBackgroundCommand(packages[0], "check", "-c", path).CombinedOutput(); err != nil {
 		t.Fatalf("bundled sing-box check: %v\n%s", err, out)
+	}
+}
+
+func TestDisconnectedWindowsRoutesOnlyRecognizedTrafficAwayFromDirect(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows runtime")
+	}
+	packages, _ := filepath.Glob(filepath.Join("..", "dependencies", "sing-box-v"+SingBoxVersion, "windows-amd64", "sing-box-*", "sing-box.exe"))
+	if len(packages) == 0 {
+		t.Skip("bundled Windows sing-box runtime is unavailable")
+	}
+	directHits := make(chan string, 7)
+	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.Host)
+		directHits <- host
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer direct.Close()
+	proxyPort, err := findAvailableTCPPort("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkPort, err := findAvailableTCPPort("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use only loopback exits. An unavailable SOCKS listener represents the
+	// remote tunnel being stopped. The physical Windows routes stay untouched.
+	config := buildWindowsProtectedRouterConfig(protectedRouterLink{Port: linkPort, Password: "local-fixture"})
+	config["inbounds"] = []any{map[string]any{"type": "mixed", "listen": "127.0.0.1", "listen_port": proxyPort}}
+	config["outbounds"].([]any)[0] = map[string]any{
+		"type": "http", "tag": "direct", "server": "127.0.0.1", "server_port": direct.Listener.Addr().(*net.TCPAddr).Port,
+	}
+	path := filepath.Join(t.TempDir(), "offline.json")
+	if err := writeJSONConfig(path, config); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newBackgroundCommand(packages[0], "run", "-c", path)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	proxy := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", fmt.Sprint(proxyPort))}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		conn, err := net.DialTimeout("tcp4", proxy.Host, 50*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("loopback router did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	transport := &http.Transport{Proxy: http.ProxyURL(proxy)}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
+	for host, shouldOpen := range map[string]bool{
+		"ordinary.example": true, "accounts.google.com": true, "api.github.com": true,
+		"api.openai.com": false, "api.anthropic.com": false,
+		"cloudcode-pa.googleapis.com": false, "agent.eu.cursorvm.com": false,
+	} {
+		result, _ := client.Get("http://" + host + "/")
+		if result != nil {
+			result.Body.Close()
+		}
+		opened := false
+		select {
+		case got := <-directHits:
+			if got != host {
+				t.Errorf("direct saw %s while checking %s", got, host)
+			}
+			opened = true
+		default:
+		}
+		if opened != shouldOpen {
+			t.Errorf("%s: reached ordinary exit=%v, want %v", host, opened, shouldOpen)
+		}
 	}
 }
 

@@ -254,14 +254,14 @@ void main() {
     final selective = snapshot.scopeDescription('blocked_only');
     expect(selective, contains('«Ручное»'));
     expect(selective, contains('не описывает прямой трафик'));
-    expect(selective, isNot(contains('«Всё через VPN»')));
+    expect(selective, isNot(contains('«Автоматический»')));
     final full = snapshot.scopeDescription('all_traffic');
-    expect(full, contains('«Всё через VPN»'));
+    expect(full, contains('«Автоматический»'));
     expect(full, contains('не проверка всех сайтов'));
     expect(full, isNot(contains('«Ручное»')));
     final unknown = snapshot.scopeDescription('unknown-mode');
     expect(unknown, contains('только к проверяемому VPN-источнику'));
-    expect(unknown, isNot(contains('«Всё через VPN»')));
+    expect(unknown, isNot(contains('«Автоматический»')));
     expect(unknown, isNot(contains('«Ручное»')));
   });
 
@@ -399,7 +399,7 @@ void main() {
     expect(
       find.descendant(
         of: explanation,
-        matching: find.textContaining('В режиме «Всё через VPN»'),
+        matching: find.textContaining('В режиме «Автоматический»'),
       ),
       findsOneWidget,
     );

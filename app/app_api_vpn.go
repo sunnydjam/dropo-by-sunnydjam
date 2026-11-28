@@ -1045,7 +1045,7 @@ func pinSelectiveVPNInbound(config map[string]interface{}) error {
 	}
 	outbounds, _ := config["outbounds"].([]interface{})
 	terminal := NoRouteOutboundTag
-	if outboundTagExists(outbounds, "auto-select") {
+	if protectedLinkUsesVPN(outbounds, "auto-select", map[string]bool{}) {
 		terminal = "auto-select"
 	}
 	if terminal == NoRouteOutboundTag && !outboundTagExists(outbounds, terminal) {
@@ -1107,7 +1107,7 @@ func addSelectivePACInbound(config map[string]any, port int) {
 		}
 	}
 	fallback := NoRouteOutboundTag
-	if outboundTagExists(config["outbounds"].([]any), "auto-select") {
+	if protectedLinkUsesVPN(config["outbounds"].([]any), "auto-select", map[string]bool{}) {
 		fallback = "auto-select"
 	}
 	if fallback == "auto-select" {

@@ -101,6 +101,7 @@ func TestWindowsServiceRoutingDataplane(t *testing.T) {
 				}
 			}
 			applyApplicationBindings(config, GlobalAppSettings{RoutingMode: mode, FreeAccessMethods: map[string]string{"youtube": FreeAccessMethodDirect}, ApplicationBindings: []applicationBinding{{Path: bound, Service: "discord"}, {Path: directApp, Service: "youtube"}}})
+			applyWindowsProtectedEgress(config)
 			applyWindowsProtectedProcessMatching(config["route"].(map[string]any))
 			path := filepath.Join(fixture, "config.json")
 			if err = writeJSONConfig(path, config); err != nil {
@@ -214,6 +215,8 @@ func TestWindowsServiceRoutingDataplane(t *testing.T) {
 			defer transport.CloseIdleConnections()
 			client := http.Client{Transport: transport, Timeout: 2 * time.Second}
 			cases := map[string]string{"vk.com": "direct", "www.ozon.ru": "direct", "online.sberbank.ru": "direct", "ordinary.example": "direct", "rutracker.org": "proxy", "api.anthropic.com": "proxy", "chatgpt.com": "proxy", "gemini.google.com": "proxy", "slack.com": "proxy", "youtube.com": "proxy", "discord.com": "proxy", "gateway.discord.gg": "proxy", "c-arn02-85d3b23f.discord.media": "proxy", "discord.media.ordinary.example": "direct", "twitch.tv": "direct", "gql.twitch.tv": "proxy", "facetime.apple.com": "direct"}
+			cases["cloudcode-pa.googleapis.com"] = "proxy"
+			cases["workspace.eu.cursorvm.com"] = "proxy"
 			if mode == RoutingModeBlockedOnly {
 				cases["youtube.com"] = "direct"
 				cases["twitch.tv"] = "proxy"

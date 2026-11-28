@@ -97,7 +97,7 @@ func clientQuickCheckServiceTag(name string) string {
 		return "openai"
 	case value == "claude code api":
 		return "claude"
-	case value == "copilot proxy" || value == "cursor api":
+	case value == "copilot proxy" || value == "cursor api" || value == "cursor http/2" || value == "gemini api":
 		return "ai-other"
 	case value == "canva":
 		return "canva"

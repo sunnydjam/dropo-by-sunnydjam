@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"dropocore/aicatalog"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,10 +20,53 @@ import (
 	traffic "dropo/trafficorchestrator"
 )
 
+func TestQuickCheckDoesNotUseStaleMixedPortWithoutVPN(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	resources := t.TempDir()
+	app := &App{storage: &Storage{resourcesPath: resources}}
+	path := filepath.Join(resources, "active_config.json")
+	if err := writeJSONConfig(path, map[string]any{"inbounds": []any{
+		map[string]any{"type": "mixed", "listen_port": listener.Addr().(*net.TCPAddr).Port},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if address, command := app.quickCheckProxyURL(); address != "" || command != nil {
+		t.Fatal("diagnostics accepted a foreign loopback listener with VPN off")
+	}
+}
+
+func TestVPNProbeChecksExactWindowsSocketOwner(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows TCP endpoint lookup")
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client, err := net.Dial("tcp4", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	server, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if !loopbackPeerBelongsTo(client, os.Getpid()) || loopbackPeerBelongsTo(client, os.Getpid()+1) {
+		t.Fatal("wrong owner for connected IPv4 loopback peer")
+	}
+}
+
 func TestClaudeQuickCheckRequiresAnthropicResponseOverVPN(t *testing.T) {
 	var probe clientQuickCheckService
 	for _, service := range clientQuickCheckServices {
-		if service.ClaudeAPI {
+		if service.ProviderProbe == aicatalog.ClaudeModels {
 			probe = service
 			break
 		}

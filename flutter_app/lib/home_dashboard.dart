@@ -299,7 +299,7 @@ class _HomeConnectionPanel extends StatelessWidget {
         : connected
         ? 'Подключение активно. Доступность сервисов проверяется отдельно.'
         : 'Выберите режим и нажмите «Подключить».';
-    final mode = routingMode == 'all_traffic' ? 'Всё через VPN' : 'Ручное';
+    final mode = routingMode == 'all_traffic' ? 'Автоматический' : 'Ручное';
     if (atlas) {
       return _AtlasConnectionPanel(
         title: title,
@@ -515,7 +515,7 @@ class _HomeRouteControls extends StatelessWidget {
                   child: _HomeRoutingModeButton(
                     key: const ValueKey('home-routing-all-vpn'),
                     icon: Icons.shield_outlined,
-                    label: 'Всё через VPN',
+                    label: 'Автоматический',
                     selected: routingMode == 'all_traffic',
                     enabled: enabled,
                     onPressed: () => onRoutingModeChanged('all_traffic'),
@@ -801,7 +801,7 @@ class _HomeRouteServiceRow extends StatelessWidget {
                   : !connected
                   ? 'Применится при подключении'
                   : allTraffic
-                  ? 'Сейчас действует режим «Всё через VPN»'
+                  ? 'Сейчас действует режим «Автоматический»'
                   : _homeServiceConnectionCaption(service.method),
               style: const TextStyle(
                 color: _homeMuted,

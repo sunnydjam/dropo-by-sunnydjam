@@ -1194,25 +1194,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Windows VPN-only offline protection can be toggled', (
-    tester,
-  ) async {
-    final bridge = _ProtectedSettingsBridge();
-    await _pumpHome(tester, bridge, size: const Size(760, 560));
-    await openSection(tester, 'settings');
-    await _tap(tester, 'link-manual-routing');
-    await _tap(tester, 'routing-tab-protected');
+  testWidgets(
+    'Automatic routing defaults to Windows offline protection and respects the switch',
+    (tester) async {
+      final bridge = _ProtectedSettingsBridge();
+      await bridge.setRoutingMode('all_traffic');
+      await _pumpHome(tester, bridge, size: const Size(760, 560));
+      await openSection(tester, 'settings');
+      await _tap(tester, 'link-manual-routing');
+      await _tap(tester, 'routing-tab-protected');
 
-    const key = 'protect-vpn-only-when-off';
-    final control = find.byKey(const ValueKey(key));
-    expect(tester.widget<SwitchListTile>(control).value, isTrue);
-    await _tap(tester, key);
-    expect(bridge.enabled, isFalse);
-    expect(tester.widget<SwitchListTile>(control).value, isFalse);
-    await _tap(tester, key);
-    expect(bridge.enabled, isTrue);
-    expect(tester.widget<SwitchListTile>(control).value, isTrue);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+      const key = 'protect-vpn-only-when-off';
+      final control = find.byKey(const ValueKey(key));
+      expect(tester.widget<SwitchListTile>(control).value, isTrue);
+      await _tap(tester, key);
+      expect(bridge.enabled, isFalse);
+      expect(tester.widget<SwitchListTile>(control).value, isFalse);
+      await _tap(tester, key);
+      expect(bridge.enabled, isTrue);
+      expect(tester.widget<SwitchListTile>(control).value, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   for (final mobile in [false, true]) {
     for (final scale in [1.0, 1.5, 2.0]) {

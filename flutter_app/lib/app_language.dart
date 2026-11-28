@@ -124,6 +124,7 @@ const _englishUi = <String, String>{
   'Отключить': 'Disconnect',
   'Выбранные сервисы': 'Selected services',
   'Весь трафик': 'All traffic',
+  'Автоматический': 'Automatic',
   'Политика конфиденциальности': 'Privacy policy',
   'Удаление аккаунта': 'Account deletion',
   'Закрыть': 'Close',

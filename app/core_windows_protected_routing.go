@@ -43,6 +43,38 @@ type windowsProtectedRouter struct {
 	lastNotice      atomic.Int64
 }
 
+func (a *App) monitorWindowsProtectedRouter() {
+	ticks := time.NewTicker(2 * time.Second)
+	defer ticks.Stop()
+	for range ticks.C {
+		if a.isShuttingDown() {
+			return
+		}
+		a.recoverWindowsProtectedRouter()
+	}
+}
+
+func (a *App) recoverWindowsProtectedRouter() {
+	a.settingsPolicyMu.Lock()
+	defer a.settingsPolicyMu.Unlock()
+	if a.isShuttingDown() || a.storage.GetAppSettings().DisableProtectedRouting {
+		return
+	}
+	pid, previousError := a.protectedRouter.status()
+	if pid != 0 {
+		return
+	}
+	if err := a.startWindowsProtectedRouter(); err != nil {
+		if err.Error() != previousError {
+			a.writeLog("[ProtectedRouting] " + err.Error())
+		}
+		return
+	}
+	if previousError != "" && !a.isShuttingDown() {
+		a.writeLog("[ProtectedRouting] local protection restored")
+	}
+}
+
 func (r *windowsProtectedRouter) linkSnapshot() (protectedRouterLink, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -299,6 +331,7 @@ func buildWindowsProtectedRouterConfig(link protectedRouterLink, customPath ...s
 		map[string]any{"protocol": "dns", "action": "hijack-dns"},
 		map[string]any{"ip_is_private": true, "outbound": direct},
 		map[string]any{"domain_suffix": LocalDomainSuffixes, "outbound": direct},
+		windowsChatGPTVoiceRule(windowsProtectedLinkOutbound),
 	}
 	dnsRules := []any{
 		map[string]any{"domain_suffix": LocalDomainSuffixes, "server": "network-dns"},
