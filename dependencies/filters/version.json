@@ -11,6 +11,8 @@
       "pages.dev",
       "workers.dev"
     ],
+    "dropo_domains_file": "scripts/filters/dropo-domains.lst",
+    "dropo_domains_sha256": "fc8008054faf4d8a406504f48a046927411fbd9e7e81761cefe8ad0b6507331f",
     "max_ip_host_bits": 4,
     "specific_ip_rule_sets": [
       "refilter_ips",
@@ -22,8 +24,8 @@
     "domains_all": {
       "file": "domains_all.lst",
       "source_url": "https://github.com/1andrevich/Re-filter-lists/releases/download/25112026/domains_all.lst",
-      "sha256": "f1f3833e05c969d46b707c17368867541ca7036917bd4f6b51e9c74d50656299",
-      "entries": 81458
+      "sha256": "3658ab115b0d2007ae88a3dab6e6fdc5d6cc5e883c7f4710ecc0aa2d9d2cd9f5",
+      "entries": 81460
     },
     "ipsum": {
       "file": "ipsum.lst",
@@ -34,8 +36,8 @@
     "refilter_domains": {
       "file": "refilter_domains.srs",
       "source_url": "https://github.com/1andrevich/Re-filter-lists/releases/download/25112026/domains_all.lst",
-      "sha256": "ad4cc86b259b6b522f51ad222356e6683f227e79a7093f8fa6ab721f6468e382",
-      "entries": 81458
+      "sha256": "6647ee0d52a9bf5daf3bfc27a8677d0aecd38067c9fa0e7fb4c7084d61c8b7c6",
+      "entries": 81460
     },
     "refilter_ips": {
       "file": "refilter_ips.srs",

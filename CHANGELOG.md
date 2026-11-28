@@ -2,6 +2,10 @@
 
 Significant changes in the `Dropo by sunnydjam` fork are documented here.
 
+## 4.0.12 — Windows
+
+- В локальный каталог блокировок Dropo добавлены `pypi.org` и `files.pythonhosted.org`. Индекс PyPI и загрузки пакетов используют VPN в режимах «Автоматический» и «Ручное».
+
 ## 4.0.11 — Windows и Android Preview
 
 - В Windows привязка браузера «Через VPN» сохраняет приоритет, когда для сайта выбран Zapret.

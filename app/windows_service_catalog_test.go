@@ -217,6 +217,9 @@ func TestWindowsServiceRoutingDataplane(t *testing.T) {
 			cases := map[string]string{"vk.com": "direct", "www.ozon.ru": "direct", "online.sberbank.ru": "direct", "ordinary.example": "direct", "rutracker.org": "proxy", "api.anthropic.com": "proxy", "chatgpt.com": "proxy", "gemini.google.com": "proxy", "slack.com": "proxy", "youtube.com": "proxy", "discord.com": "proxy", "gateway.discord.gg": "proxy", "c-arn02-85d3b23f.discord.media": "proxy", "discord.media.ordinary.example": "direct", "twitch.tv": "direct", "gql.twitch.tv": "proxy", "facetime.apple.com": "direct"}
 			cases["cloudcode-pa.googleapis.com"] = "proxy"
 			cases["workspace.eu.cursorvm.com"] = "proxy"
+			cases["pypi.org"] = "proxy"
+			cases["files.pythonhosted.org"] = "proxy"
+			cases["pypi.org.ordinary.example"] = "direct"
 			if mode == RoutingModeBlockedOnly {
 				cases["youtube.com"] = "direct"
 				cases["twitch.tv"] = "proxy"
@@ -280,7 +283,7 @@ func TestWindowsServiceRoutingDataplane(t *testing.T) {
 			}
 			awaitCustomExit([]aicatalog.CustomService{{Domains: []string{"media.vk.com"}}}, "vpn-fixture")
 			vpnExit.Close()
-			for _, host := range []string{"chatgpt.com", "rutracker.org", "media.vk.com", "vk.com"} {
+			for _, host := range []string{"chatgpt.com", "rutracker.org", "pypi.org", "files.pythonhosted.org", "media.vk.com", "vk.com"} {
 				resp, _ := client.Get("http://" + host + "/")
 				if resp != nil {
 					resp.Body.Close()
