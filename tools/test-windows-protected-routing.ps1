@@ -68,8 +68,8 @@ function Get-OwnedSingBox($role) {
         $_.ParentProcessId -eq $core.Id -and $_.CommandLine -like "*$role*"
     }
 }
-function Get-RouteIndex {
-    $ip = [BitConverter]::ToUInt32(([Net.IPAddress]'203.0.113.9').GetAddressBytes(), 0)
+function Get-RouteIndex([string]$address = '203.0.113.9') {
+    $ip = [BitConverter]::ToUInt32(([Net.IPAddress]$address).GetAddressBytes(), 0)
     [uint32]$index = 0
     if ([DropoLabProtectedRoute]::GetBestInterface($ip, [ref]$index) -eq 0) { return $index }
     return 0
@@ -222,8 +222,15 @@ try {
         }
         if ($checks.offlineProtectedDNS) {
             $aliasAddress = $addresses[0]
+            $result["cachedAliasRoute_$mode"] = Get-InterfaceAlias (Get-RouteIndex $aliasAddress)
             $body = & curl.exe -s --noproxy '*' --connect-timeout 4 --max-time 6 --resolve "claude.ai:80:$aliasAddress" 'http://claude.ai/dropo-protected-check'
             $checks["cachedProtectedDomainViaVPN_$mode"] = $LASTEXITCODE -eq 0 -and $body -eq 'dropo-vpn-only-fixture'
+            if (!$checks["cachedProtectedDomainViaVPN_$mode"]) {
+                $result["cachedAliasCurlExit_$mode"] = $LASTEXITCODE
+                $result["cachedAliasHTTPReply_$mode"] = [string]$body
+                $result["cachedAliasCoreTrace_$mode"] = @((Invoke-Bridge '/api/logs?lastN=80').logs |
+                    Where-Object { $_ -match 'protected-router-link|198\.19\.|claude\.ai|connection refused' } | Select-Object -Last 10)
+            }
         }
         Require-Success (Invoke-Bridge '/api/disconnect' @{}) "Disconnect $mode"
         $null = Wait-Status { param($s) !$s.connected -and $s.protectedRoutingReady }

@@ -34,6 +34,7 @@ func TestApplicationBindingEditsAndProtection(t *testing.T) {
 		}
 	}
 	call("", path, personalAppVPN, true)
+	requireProtectedBindingOnDisk(t, store.GetResourcesPath(), path)
 	call(path, "", "", true)
 	if !apiResultSucceeded(a.SetPersonalAddress("Example.ORG", false)) || !apiResultSucceeded(a.SetPersonalAddress("8.8.8.8", false)) || apiResultSucceeded(a.SetPersonalAddress("10.0.0.1", false)) {
 		t.Fatal("personal address validation")
@@ -56,11 +57,7 @@ func TestApplicationBindingEditsAndProtection(t *testing.T) {
 	if !slices.Equal(prefs.ApplicationBindings, []applicationBinding{{Path: path, Service: "claude"}}) {
 		t.Fatalf("persisted bindings: %v", prefs.ApplicationBindings)
 	}
-	data, err := os.ReadFile(customVPNRuleSetPath(store.GetResourcesPath()))
-	var parsed struct{ Rules []map[string][]string }
-	if err != nil || json.Unmarshal(data, &parsed) != nil || len(parsed.Rules) != 1 || !slices.Contains(parsed.Rules[0]["process_path_regex"], applicationPathPattern(path)) {
-		t.Fatalf("offline guard missing bound executable: %s, %v", data, err)
-	}
+	requireProtectedBindingOnDisk(t, store.GetResourcesPath(), path)
 	call(path, "", "", true)
 	result := a.SetCustomVPNService("", "Protected test", "example.org", false)
 	if !apiResultSucceeded(result) {
@@ -73,6 +70,15 @@ func TestApplicationBindingEditsAndProtection(t *testing.T) {
 	}
 	if len(store.GetAppSettings().ApplicationBindings) != 0 {
 		t.Fatal("binding retained")
+	}
+}
+
+func requireProtectedBindingOnDisk(t *testing.T, resources, path string) {
+	t.Helper()
+	data, err := os.ReadFile(customVPNRuleSetPath(resources))
+	var parsed struct{ Rules []map[string][]string }
+	if err != nil || json.Unmarshal(data, &parsed) != nil || len(parsed.Rules) != 1 || !slices.Contains(parsed.Rules[0]["process_path_regex"], applicationPathPattern(path)) {
+		t.Fatalf("offline guard missing bound executable: %s, %v", data, err)
 	}
 }
 

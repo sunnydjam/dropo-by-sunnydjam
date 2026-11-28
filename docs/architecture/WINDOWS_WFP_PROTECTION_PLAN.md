@@ -28,7 +28,10 @@ HTTPS with the VPN off and in both routing modes, and TLS classification for
 two names at the same IPv4 address. It connects an isolated loopback VLESS
 peer to verify forwarding of a cached protected address in both modes.
 Manual Stop and a forced transport crash must retain the router, while
-toggling the feature off restores the original Windows route. Physical
+toggling the feature off restores the original Windows route. The fixture adds
+a local executable and domain while the router is running, checks the toggle
+against both entries, and checks policy restoration after a forced router exit.
+Physical
 packet capture across TCP/QUIC and IPv4/IPv6, enterprise DNS, and other VPN
 coexistence remain part of the release acceptance below.
 

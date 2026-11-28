@@ -70,7 +70,7 @@ func customVPNRuleSetPath(resources string) string {
 func writeCustomVPNRuleSet(path string, services []aicatalog.CustomService, bindings ...applicationBinding) error {
 	rules := []any{}
 	for _, binding := range bindings {
-		if aicatalog.VPNOnly(binding.Service) || isCustomBindingTarget(services, binding.Service) {
+		if binding.Service == personalAppVPN || aicatalog.VPNOnly(binding.Service) || isCustomBindingTarget(services, binding.Service) {
 			rules = append(rules, map[string]any{"process_path_regex": []string{applicationPathPattern(binding.Path)}})
 		}
 	}

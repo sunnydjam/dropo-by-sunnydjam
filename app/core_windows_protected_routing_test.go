@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,11 @@ func TestIndependentWindowsRouterUsesOnlyProtectedCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := buildWindowsProtectedRouterConfig(protectedRouterLink{Port: 43125, Password: "local-fixture"}, custom)
+	inbound := config["inbounds"].([]any)[0].(map[string]any)
+	ranges := interfaceStringSlice(inbound["route_address"])
+	if !slices.Contains(ranges, windowsProtectedFakeIPv4) || !slices.Contains(ranges, windowsProtectedFakeIPv6) {
+		t.Fatalf("independent router must own the synthetic ranges even with a second TUN active: %v", ranges)
+	}
 	route := config["route"].(map[string]any)
 	if route["final"] != "direct" {
 		t.Fatal("ordinary traffic must leave the router directly")

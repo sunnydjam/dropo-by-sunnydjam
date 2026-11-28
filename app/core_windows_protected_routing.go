@@ -379,8 +379,11 @@ func buildWindowsProtectedRouterConfig(link protectedRouterLink, customPath ...s
 		"log": map[string]any{"level": "info", "disabled": false},
 		"inbounds": []any{map[string]any{
 			"type": "tun", "tag": "protected-tun", "interface_name": windowsProtectedRouterInterface,
-			"address":    []string{"172.23.250.1/30", "fdfe:dcba:9877::1/126"},
-			"auto_route": true, "stack": "system", "mtu": 1500,
+			"address": []string{"172.23.250.1/30", "fdfe:dcba:9877::1/126"},
+			// More-specific routes keep already issued addresses on this router
+			// while the second TUN installs its own active-session routes.
+			"route_address": []string{"0.0.0.0/0", "::/0", windowsProtectedFakeIPv4, windowsProtectedFakeIPv6},
+			"auto_route":    true, "stack": "system", "mtu": 1500,
 		}},
 		"outbounds": []any{
 			map[string]any{"type": "direct", "tag": direct},
