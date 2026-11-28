@@ -1,8 +1,17 @@
 # Bundled runtime source build
 
-The Windows sidecars retain the reviewed sing-box 1.14.4 and Xray 26.10.31
+The Windows sidecars use the reviewed sing-box 1.14.4 and Xray 26.10.31
 upstream source releases. This module overrides vulnerable transitive versions
-and builds with Go 1.27.4. It does not modify upstream module-cache source files.
+and builds with Go 1.27.4. For sing-box the recipe stages a private copy of
+the verified module. The three TCP lifecycle hooks expose typed ordinary-route
+failures, successful traffic after a failure, and demand for a temporary
+VPN route. Only the parent core consumes these bounded private pipe events.
+The compiled binary domain matcher also owns a bounded, per-instance memo
+of exact lookup results. Reloading the matcher replaces this memo.
+The outbound check requires the actual destination name or TLS server name
+for a temporary match on shared addresses. Its regression test, the source
+additions and the preparation script are hash-locked and accompany
+the GPL runtime in the corresponding source archive.
 The sing-box feature tags match the reviewed official Windows binary.
 
 `runtime.lock.json` pins the upstream module checksums, complete go.mod/go.sum

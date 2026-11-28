@@ -72,7 +72,7 @@ try {
         $inputStream = [IO.File]::OpenRead($Source); $outputStream = $entry.Open()
         try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose(); $inputStream.Dispose() }
     }
-    foreach ($file in @('go.mod','go.sum','runtime.lock.json','README.md')) {
+    foreach ($file in @('go.mod','go.sum','runtime.lock.json','README.md','recovery-overlay.ps1','recovery.go.txt','domain-cache.go.txt','recovery_test.go.txt')) {
         Add-SourceFile (Join-Path $moduleRoot $file) "build/tools/runtime-source/$file"
     }
     Add-SourceFile (Join-Path $repo 'version.json') 'build/version.json'

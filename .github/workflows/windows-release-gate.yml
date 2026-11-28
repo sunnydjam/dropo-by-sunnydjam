@@ -102,7 +102,7 @@ jobs:
       - name: Compile WinDivert capture filter with pinned runtime
         shell: powershell
         working-directory: app
-        run: go test ./trafficorchestrator -run '^TestWinDivertCaptureFilterCompilesWithBundledRuntime$' -count=1
+        run: go test ./trafficorchestrator -run '^(TestWinDivertCaptureFilterCompilesWithBundledRuntime|TestOrdinaryMemoRespectsFullIdentityAndPlanRevision)$' -count=1
       - name: Exercise both service routing modes using the packaged runtime
         shell: pwsh
         working-directory: app
@@ -110,7 +110,7 @@ jobs:
           $binaries = @(Get-ChildItem '../release/dropo-*/dropo/resources/bin/sing-box.exe')
           if ($binaries.Count -ne 1) { throw 'Expected one packaged sing-box executable' }
           $env:DROPO_TEST_SINGBOX = $binaries[0].FullName
-          go test -count=1 -v -run '^(TestWindowsServiceRoutingDataplane|TestWindowsApplicationUDPRouting|TestSelectiveBundledPACAndScopedIPRoutes)$' .
+          go test -count=1 -v -run '^(TestWindowsServiceRoutingDataplane|TestWindowsApplicationUDPRouting|TestSelectiveBundledPACAndScopedIPRoutes|TestRecoveryWindowsDataplane|TestRecoveryHistoryNetworkTTLAndCancellation|TestRecoveryDifferentialProbe|TestRecoveryBoundedAndFenced|TestRecoveryStorageLimitsAndUnknownNetwork)$' .
           if ($LASTEXITCODE -ne 0) { throw 'Windows catalog routing regression' }
       - name: Verify reproducible Windows rebuild
         shell: powershell

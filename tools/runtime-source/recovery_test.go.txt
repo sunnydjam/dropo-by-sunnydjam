@@ -1,0 +1,33 @@
+package route
+
+import (
+	"net/netip"
+	"testing"
+
+	"github.com/sagernet/sing-box/adapter"
+)
+
+func TestDropoTrustedTemporaryDomain(t *testing.T) {
+	for _, tc := range []struct {
+		dest, name, protocol string
+		want                 bool
+	}{
+		{"192.0.2.1", "shared.example", "", false},
+		{"192.0.2.1", "", "tls", false},
+		{"192.0.2.1", "site.example", "tls", true},
+		{"site.example", "", "", true},
+		{"site.example", "other.example", "", false},
+		{"site.example", "SIte.Example.", "", true},
+	} {
+		m := adapter.InboundContext{Domain: tc.name, Protocol: tc.protocol}
+		m.Destination.Port = 443
+		if ip, err := netip.ParseAddr(tc.dest); err == nil {
+			m.Destination.Addr = ip
+		} else {
+			m.Destination.Fqdn = tc.dest
+		}
+		if dropoTrustedMatch(&m) != tc.want {
+			t.Fatal(tc)
+		}
+	}
+}

@@ -68,6 +68,7 @@ type GlobalAppSettings struct {
 	RoutingMode             RoutingMode               `json:"routing_mode"` // persisted choice; fresh Windows installs start in all_traffic
 	NetworkMode             NetworkMode               `json:"network_mode"` // Windows desktop always migrates to windows_unified
 	DisableProtectedRouting bool                      `json:"disable_protected_routing,omitempty"`
+	DisableRouteRecovery    bool                      `json:"disable_route_recovery,omitempty"`
 	ApplicationBindings     []applicationBinding      `json:"application_bindings,omitempty"`
 	PersonalAddresses       blockedlist.Personal      `json:"personal_addresses,omitempty"`
 	CustomVPNServices       []aicatalog.CustomService `json:"custom_vpn_services,omitempty"`

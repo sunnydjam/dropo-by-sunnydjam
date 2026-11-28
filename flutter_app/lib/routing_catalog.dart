@@ -354,6 +354,13 @@ class _BlockedCatalogPageState extends State<_BlockedCatalogPage> {
           },
         ),
         if (editError.isNotEmpty) Text(editError),
+        if (Platform.isWindows)
+          _TemporaryRoutes(
+            bridge: widget.bridge,
+            onPermanent: () => setState(() {
+              page = fetch(query);
+            }),
+          ),
         _CatalogAddButton(
           buttonKey: const ValueKey('add-personal-address'),
           label: 'Добавить домен или IP-адрес',
@@ -368,6 +375,149 @@ class _BlockedCatalogPageState extends State<_BlockedCatalogPage> {
             icon: Icons.manage_search,
             child: content,
           );
+  }
+}
+
+class _TemporaryRoutes extends StatefulWidget {
+  const _TemporaryRoutes({required this.bridge, required this.onPermanent});
+  final CoreBridge bridge;
+  final VoidCallback onPermanent;
+  @override
+  State<_TemporaryRoutes> createState() => _TemporaryRoutesState();
+}
+
+class _TemporaryRoutesState extends State<_TemporaryRoutes> {
+  bool expanded = false, busy = false;
+  Timer? refresh;
+  Map<String, dynamic>? state;
+  String error = '';
+
+  Future<void> load() async {
+    if (busy) return;
+    busy = true;
+    try {
+      final data = await widget.bridge.callMap('RouteRecoverySettings');
+      if (data['success'] != true) {
+        throw StateError(
+          data['error']?.toString() ?? 'Не удалось загрузить маршруты',
+        );
+      }
+      if (mounted) {
+        setState(() {
+          state = data;
+          error = '';
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = _cleanError(e));
+    } finally {
+      busy = false;
+    }
+  }
+
+  Future<void> change(String method, List<dynamic> args) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final data = await widget.bridge.callMap(
+        method,
+        args: args,
+        timeout: const Duration(minutes: 2),
+      );
+      if (data['success'] != true) {
+        throw StateError(
+          data['error']?.toString() ?? 'Не удалось изменить маршрут',
+        );
+      }
+      if (method == 'SetPersonalAddress') {
+        if (mounted) widget.onPermanent();
+        final removed = await widget.bridge.callMap(
+          'EditRecoveredRoute',
+          args: [args.first, 'remove'],
+        );
+        if (removed['success'] != true) {
+          throw StateError(
+            removed['error']?.toString() ??
+                'Не удалось удалить временную запись',
+          );
+        }
+      }
+      busy = false;
+      if (mounted) await load();
+    } catch (e) {
+      if (mounted) setState(() => error = _cleanError(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    refresh?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+    title: const Text('Временно через VPN'),
+    onExpansionChanged: (open) {
+      refresh?.cancel();
+      setState(() => expanded = open);
+      if (open) {
+        unawaited(load());
+        refresh = Timer.periodic(const Duration(seconds: 15), (_) => load());
+      }
+    },
+    children: [
+      if (expanded && state == null && error.isEmpty)
+        const LinearProgressIndicator(),
+      if (error.isNotEmpty) Text(error),
+      if (state != null) ...[
+        SwitchListTile(
+          title: const Text('Автоматически восстанавливать доступ'),
+          subtitle: const Text(
+            'Если сайт доступен только через VPN, запомнить его для этой сети на 12–24 часа.',
+          ),
+          value: state!['enabled'] == true,
+          onChanged: busy ? null : (on) => change('SetRouteRecovery', [on]),
+        ),
+        if ((state!['items'] as List? ?? []).isEmpty)
+          const ListTile(title: Text('Для этой сети временных маршрутов нет')),
+        for (final item in (state!['items'] as List? ?? []).whereType<Map>())
+          ListTile(
+            leading: const Icon(Icons.timer_outlined),
+            title: Text(item['host'].toString()),
+            subtitle: Text(_expiry(item['confirmed'].toString())),
+            trailing: PopupMenuButton<String>(
+              enabled: !busy,
+              onSelected: (action) => action == 'keep'
+                  ? change('SetPersonalAddress', [item['host'], false])
+                  : change('EditRecoveredRoute', [item['host'], action]),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'check',
+                  enabled:
+                      state!['connected'] == true && state!['enabled'] == true,
+                  child: const Text('Проверить сейчас'),
+                ),
+                const PopupMenuItem(
+                  value: 'keep',
+                  child: Text('Всегда через VPN'),
+                ),
+                const PopupMenuItem(value: 'remove', child: Text('Удалить')),
+              ],
+            ),
+          ),
+      ],
+    ],
+  );
+
+  String _expiry(String iso) {
+    final end = DateTime.tryParse(
+      iso,
+    )?.add(const Duration(hours: 24)).toLocal();
+    if (end == null) return 'Сбой прямого соединения';
+    return 'Сбой прямого соединения · до ${end.day}.${end.month} ${end.hour}:${end.minute.toString().padLeft(2, '0')}';
   }
 }
 

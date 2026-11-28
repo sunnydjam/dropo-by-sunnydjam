@@ -167,6 +167,14 @@ func (a *App) startProtectedRouterWorker(role int, customPath string) (startErr 
 	access := newClashAPIAccess()
 	profile := protectedRouterProfiles[role]
 	config := buildWindowsProtectedRouterConfig(link, role, customPath)
+	activeSet := filepath.Join(a.storage.GetResourcesPath(), recoverySet+".json")
+	// Also enforce the transient decision while a failed transport restarts.
+	if _, err := os.Stat(activeSet); err == nil {
+		guardRoute := config["route"].(map[string]any)
+		config["outbounds"] = append(config["outbounds"].([]any), map[string]any{"type": "selector", "tag": "dropo-guard-recovered", "outbounds": []string{windowsProtectedLinkOutbound}})
+		guardRoute["rule_set"] = append(guardRoute["rule_set"].([]any), map[string]any{"tag": recoverySet, "type": "local", "format": "source", "path": activeSet})
+		guardRoute["rules"] = append(guardRoute["rules"].([]any), map[string]any{"rule_set": []string{recoverySet}, "network": "tcp", "port": 443, "outbound": "dropo-guard-recovered"})
+	}
 	if !windowsPhysicalIPv6Available() {
 		config["dns"].(map[string]any)["strategy"] = "ipv4_only"
 	}

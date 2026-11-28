@@ -1,0 +1,150 @@
+package route
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+)
+
+// Events are private to the parent process, independent of log level. Never
+// block the packet path on a full pipe. Ordinary successful traffic generates
+// no IPC or payload inspection. A valid hostname must come from the client's
+// named destination or an actual TLS handshake (never reverse-DNS inference).
+var dropoNonce = os.Getenv("DROPO_RECOVERY_SESSION")
+var dropoEvents = make(chan string, 64)
+var dropoWriter sync.Once
+var dropoFailureCount atomic.Int32
+var dropoRecent = struct {
+	sync.Mutex
+	failed  map[string]time.Time
+	touched map[string]time.Time
+}{failed: make(map[string]time.Time), touched: make(map[string]time.Time)}
+
+func dropoHost(m *adapter.InboundContext) string {
+	if m == nil || m.Destination.Port != 443 {
+		return ""
+	}
+	name := m.Destination.Fqdn
+	if m.Protocol == "tls" && m.Domain != "" {
+		name = m.Domain
+	}
+	if len(name) > 253 || !strings.Contains(name, ".") {
+		return ""
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-') {
+			return ""
+		}
+	}
+	return strings.ToLower(strings.TrimSuffix(name, "."))
+}
+
+func dropoTrustedMatch(m *adapter.InboundContext) bool {
+	host := dropoHost(m)
+	return host != "" && (m.Domain == "" || strings.EqualFold(strings.TrimSuffix(m.Domain, "."), host))
+}
+
+func dropoEmit(event, host string) {
+	dropoWriter.Do(func() {
+		go func() {
+			for line := range dropoEvents {
+				fmt.Fprintln(os.Stderr, line)
+			}
+		}()
+	})
+	select {
+	case dropoEvents <- "@dropo-route " + dropoNonce + " " + event + " " + host:
+	default:
+	}
+}
+
+func dropoNetworkError(err error) bool {
+	var e net.Error
+	return errors.Is(err, syscall.WSAECONNRESET) || errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &e) && e.Timeout())
+}
+
+func dropoDialFailure(m *adapter.InboundContext, err error) {
+	if dropoNonce == "" || m == nil || m.RouteOutbound != "dropo-ordinary" || !dropoNetworkError(err) {
+		return
+	}
+	host := dropoHost(m)
+	if host == "" {
+		return
+	}
+	dropoRecent.Lock()
+	defer dropoRecent.Unlock()
+	now := time.Now()
+	if until := dropoRecent.failed[host]; now.Before(until) {
+		return
+	}
+	if len(dropoRecent.failed) >= 256 {
+		for k, t := range dropoRecent.failed {
+			if !now.Before(t) {
+				delete(dropoRecent.failed, k)
+			}
+		}
+	}
+	if len(dropoRecent.failed) >= 256 {
+		return
+	}
+	dropoRecent.failed[host] = now.Add(time.Minute)
+	dropoFailureCount.Store(int32(len(dropoRecent.failed)))
+	dropoEmit("fail", host)
+}
+
+func dropoReadOutcome(m *adapter.InboundContext, count int64, err error) {
+	if dropoNonce == "" || m == nil || m.RouteOutbound != "dropo-ordinary" {
+		return
+	}
+	if count == 0 {
+		dropoDialFailure(m, err)
+		return
+	}
+	if dropoFailureCount.Load() == 0 {
+		return
+	}
+	host := dropoHost(m)
+	dropoRecent.Lock()
+	defer dropoRecent.Unlock()
+	if _, ok := dropoRecent.failed[host]; ok {
+		delete(dropoRecent.failed, host)
+		dropoFailureCount.Store(int32(len(dropoRecent.failed)))
+		dropoEmit("ok", host)
+	}
+}
+
+func dropoRouted(m *adapter.InboundContext) {
+	if dropoNonce == "" || m.RouteOutbound != "dropo-recovered" {
+		return
+	}
+	host := dropoHost(m)
+	if host == "" {
+		return
+	}
+	dropoRecent.Lock()
+	defer dropoRecent.Unlock()
+	now := time.Now()
+	if now.Before(dropoRecent.touched[host]) {
+		return
+	}
+	if len(dropoRecent.touched) >= 256 {
+		for k, t := range dropoRecent.touched {
+			if !now.Before(t) {
+				delete(dropoRecent.touched, k)
+			}
+		}
+	}
+	if len(dropoRecent.touched) >= 256 {
+		return
+	}
+	dropoRecent.touched[host] = now.Add(time.Minute)
+	dropoEmit("used", host)
+}

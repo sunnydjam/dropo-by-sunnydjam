@@ -130,6 +130,16 @@ func TestWindowsServiceRoutingDataplane(t *testing.T) {
 					t.Fatalf("PAC listener: %q %v", pacAddr, err)
 				}
 			}
+			live, err := readJSONConfig(path)
+			if err != nil || !addRecoveryRules(live, fixture) {
+				t.Fatalf("configure recovery: %v", err)
+			}
+			if err = writeJSONConfig(filepath.Join(fixture, recoverySet+".json"), map[string]any{"version": 4, "rules": []any{map[string]any{"domain": []string{"recovery.example", "youtube.com"}}}}); err != nil {
+				t.Fatal(err)
+			}
+			if err = writeJSONConfig(path, live); err != nil {
+				t.Fatal(err)
+			}
 			cmd := exec.Command(binary, "run", "-c", path)
 			var logs bytes.Buffer
 			cmd.Stdout = &logs
@@ -170,6 +180,21 @@ func TestWindowsServiceRoutingDataplane(t *testing.T) {
 					}
 				case <-time.After(time.Second):
 					t.Fatalf("%s did not reach %s: %v %s", filepath.Base(c.process), c.exit, err, output)
+				}
+			}
+			for _, item := range []struct{ host, exe, want string }{
+				{"recovery.example", unrelatedApp, "vpn-fixture"}, {"another.recovery.example", unrelatedApp, "direct"},
+				{"recovery.example", directApp, map[bool]string{true: "direct", false: "vpn-fixture"}[mode == RoutingModeBlockedOnly]},
+				{"api.anthropic.com", directApp, "vpn-fixture"}, {"youtube.com", unrelatedApp, map[bool]string{true: "direct", false: "vpn-fixture"}[mode == RoutingModeBlockedOnly]},
+			} {
+				output, _ := exec.Command(item.exe, "--disable", "--noproxy", "", "--proxy", "http://"+addr, "--max-time", "3", "https://"+item.host+"/").CombinedOutput()
+				select {
+				case got := <-observed:
+					if got != item.want {
+						t.Fatalf("%s via %s: %s want %s", item.host, item.exe, got, item.want)
+					}
+				case <-time.After(time.Second):
+					t.Fatalf("no exit for %s: %s", item.host, output)
 				}
 			}
 			if mode == RoutingModeBlockedOnly {

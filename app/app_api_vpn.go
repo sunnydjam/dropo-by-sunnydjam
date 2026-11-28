@@ -561,6 +561,25 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 	a.updateBusy(busyID, "Запускаем sing-box...")
 	cmd := exec.Command(singboxPath, "run", "-c", configPath)
 
+	recovery, err := a.prepareRecovery(configPath)
+	if err != nil {
+		// Configuration replacement is atomic. An optional history I/O failure
+		// must not disable the protected catalogs or the VPN itself.
+		a.writeLog("Временные маршруты недоступны: " + err.Error())
+		if a.storage != nil {
+			_ = clearRecoverySnapshot(a.storage.GetResourcesPath())
+		}
+	}
+	if recovery != nil {
+		cmd.Env = append(os.Environ(), "DROPO_RECOVERY_SESSION="+recovery.token)
+		defer func() {
+			if !startupSucceeded {
+				_ = recovery.setEnabled(false)
+				recovery.close()
+			}
+		}()
+	}
+
 	// WireGuard is now handled by Native WireGuard Manager, not sing-box
 	// No need for ENABLE_DEPRECATED_WIREGUARD_OUTBOUND
 
@@ -603,7 +622,7 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 		close(exited)
 	}()
 	go a.logOutput(stdout, "sing-box/out")
-	go a.logOutput(stderr, "sing-box/log")
+	go a.logOutput(stderr, "sing-box/log", recovery)
 	a.updateBusy(busyID, "Проверяем готовность VPN-ядра...")
 	if err := waitForSingBoxReady(a.clashAPIAccessSnapshot(), exited, func() bool {
 		return a.vpnStartIntentCurrent(expectedIntent)
@@ -756,6 +775,11 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 	a.writeLog("VPN started successfully")
 	a.AddToLogBuffer("VPN запущен")
 	startupSucceeded = true
+	if recovery != nil {
+		recovery.ready.Store(true)
+		a.recovery.Store(recovery)
+		go recovery.monitor()
+	}
 	a.startVPNSourceMonitor()
 	deferDiscordMonitor := false
 	if runtime.GOOS == "windows" && a.storage != nil {
@@ -1359,6 +1383,11 @@ func (a *App) handleSingBoxExit(cmd *exec.Cmd, done chan error, exited <-chan er
 	a.mu.Lock()
 	wasStoppedManually := a.stoppedManually
 	isCurrentProcess := a.cmd == cmd
+	if isCurrentProcess {
+		if r := a.recovery.Load(); r != nil {
+			r.suspend()
+		}
+	}
 	if !isCurrentProcess || wasStoppedManually {
 		a.mu.Unlock()
 		if isCurrentProcess && a.trafficStats != nil {
@@ -1975,7 +2004,7 @@ func (a *App) autoUpdateSubscriptionBeforeStart(busyID string) error {
 }
 
 // logOutput reads and logs process output
-func (a *App) logOutput(reader io.Reader, prefix string) {
+func (a *App) logOutput(reader io.Reader, prefix string, observers ...*routeRecovery) {
 	a.writeLog(fmt.Sprintf("[%s] Log reader started", prefix))
 
 	// Read the logging preference once up front instead of per line: sing-box at
@@ -1991,6 +2020,9 @@ func (a *App) logOutput(reader io.Reader, prefix string) {
 	scanner.Buffer(make([]byte, 0, 4096), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
+		if len(observers) > 0 && observers[0].event(line) {
+			continue
+		}
 
 		if loggingEnabled {
 			a.writeLog(fmt.Sprintf("[%s] %s", prefix, line))
@@ -2100,6 +2132,16 @@ func (a *App) startVPNForReconnect() map[string]interface{} {
 // stopVPN performs one serialized stop. preserveIntent is true only for a
 // transactional reconnect and keeps RestoreVPNOnStartup unchanged.
 func (a *App) stopVPN(preserveIntent bool) map[string]interface{} {
+	if preserveIntent {
+		if r := a.recovery.Load(); r != nil {
+			r.suspend()
+		}
+	} else if r := a.recovery.Swap(nil); r != nil {
+		if err := r.setEnabled(false); err != nil {
+			a.writeLog(err.Error())
+		}
+		r.close()
+	}
 	busyID := a.beginBusyTagged("vpn-disconnect", "Отключаем VPN...")
 	defer a.endBusy(busyID)
 

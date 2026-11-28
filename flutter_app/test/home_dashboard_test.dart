@@ -128,6 +128,8 @@ class _ProtectedSettingsBridge extends _HomeBridge {
 }
 
 class _CatalogBridge extends _HomeBridge {
+  bool recoveryEnabled = true;
+  final temporary = <String>['asset.example.org'];
   final queries = <String>[];
   final addresses = <String>[];
   final apps = <Map<String, String>>[];
@@ -143,6 +145,25 @@ class _CatalogBridge extends _HomeBridge {
       } else {
         addresses.add(args[0] as String);
       }
+      return {'success': true};
+    }
+    if (method == 'RouteRecoverySettings') {
+      return {
+        'success': true,
+        'enabled': recoveryEnabled,
+        'connected': true,
+        'items': [
+          for (final h in temporary)
+            {'host': h, 'confirmed': '2026-11-28T12:00:00Z'},
+        ],
+      };
+    }
+    if (method == 'SetRouteRecovery') {
+      recoveryEnabled = args.single as bool;
+      return {'success': true};
+    }
+    if (method == 'EditRecoveredRoute') {
+      if (args.last == 'remove') temporary.remove(args.first);
       return {'success': true};
     }
     if (method == 'SearchBlockedCatalog') {
@@ -1972,6 +1993,39 @@ void main() {
     await _tap(tester, 'save-personal-address');
     expect(bridge.addresses, isEmpty);
     expect(find.text('Записей в каталоге: 99000'), findsOneWidget);
+    if (Platform.isWindows) {
+      final entry = find.text('Временно через VPN');
+      await tester.ensureVisible(entry);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.text('asset.example.org'), findsOneWidget);
+      final toggle = find.widgetWithText(
+        SwitchListTile,
+        'Автоматически восстанавливать доступ',
+      );
+      await tester.ensureVisible(toggle);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(bridge.recoveryEnabled, isFalse);
+      final actions = find.descendant(
+        of: find.widgetWithText(ListTile, 'asset.example.org'),
+        matching: find.byType(PopupMenuButton<String>),
+      );
+      await tester.ensureVisible(actions);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Всегда через VPN').last);
+      await tester.pumpAndSettle();
+      expect(bridge.addresses, contains('asset.example.org'));
+      expect(bridge.temporary, isEmpty);
+      await tester.ensureVisible(entry);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets(

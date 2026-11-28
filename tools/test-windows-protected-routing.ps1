@@ -30,6 +30,8 @@ $fixtureVPN = $null
 $fixtureHTTP = $null
 $checks = [ordered]@{}
 $result = [ordered]@{ success = $false; checks = $checks; cleaned = $false }
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$previousAutostart = (Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).dropo
 
 Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
@@ -216,6 +218,11 @@ try {
         Require-Success (Invoke-Bridge '/api/connect' @{}) "Connect $mode"
         $null = Wait-Status { param($s) $s.connected -and $s.protectedRoutingReady }
         $result["route_$mode"] = Get-InterfaceAlias (Get-RouteIndex)
+        $temporary = Invoke-Core 'RouteRecoverySettings'
+        $checks["recoveryReady_$mode"] = $temporary.success -and $temporary.enabled -and $temporary.connected
+        Require-Success (Invoke-Core 'SetRouteRecovery' @($false)) 'Disable temporary routes'
+        $checks["recoveryOff_$mode"] = !(Invoke-Core 'RouteRecoverySettings').enabled -and (Invoke-Bridge '/api/status').connected
+        Require-Success (Invoke-Core 'SetRouteRecovery' @($true)) 'Restore temporary routing'
         $checks["ordinaryHTTPS_$mode"] = Test-OrdinaryHTTPS
         if (!$checks["ordinaryHTTPS_$mode"]) {
             $result["ordinaryDNS_$mode"] = @(Resolve-DnsName -Name 'example.com' -Type A -DnsOnly -ErrorAction SilentlyContinue |
@@ -380,7 +387,15 @@ try {
         Stop-Process -Id $core.Id -Force
         $null = $core.WaitForExit(5000)
     }
-    $result.cleaned = [bool]$core -and $core.HasExited -and
+    $fixtureShell = Join-Path (Split-Path -Parent $exe.DirectoryName) 'dropo.exe'
+    $fixtureRunCommands = @("$fixtureShell --autostart", ('"' + $fixtureShell + '" --autostart'))
+    $currentAutostart = (Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).dropo
+    if ($currentAutostart -cin $fixtureRunCommands -and $currentAutostart -cne $previousAutostart) {
+        if ($null -eq $previousAutostart) { Remove-ItemProperty -LiteralPath $runKey -Name dropo }
+        else { Set-ItemProperty -LiteralPath $runKey -Name dropo -Value $previousAutostart }
+    }
+    $result.autostartRestored = (Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).dropo -ceq $previousAutostart
+    $result.cleaned = $result.autostartRestored -and [bool]$core -and $core.HasExited -and
         !(Get-NetAdapter -Name $routerAlias,$reserveAlias -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')
 }
 [PSCustomObject]$result

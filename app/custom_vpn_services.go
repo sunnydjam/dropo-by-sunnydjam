@@ -40,6 +40,13 @@ func (a *App) SetCustomVPNService(id, name, domains string, remove bool) map[str
 	}
 	settings := previous
 	settings.CustomVPNServices = next
+	if r := a.recovery.Load(); r != nil {
+		r.mu.Lock()
+		r.editing = true
+		r.cancelJobs()
+		r.mu.Unlock()
+		defer func() { r.mu.Lock(); r.editing = false; r.mu.Unlock() }()
+	}
 	if remove {
 		settings.ApplicationBindings = slices.DeleteFunc(slices.Clone(previous.ApplicationBindings), func(b applicationBinding) bool { return b.Service == id })
 	}

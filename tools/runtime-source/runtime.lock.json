@@ -2,6 +2,10 @@
   "schemaVersion": 1,
   "toolchain": "go1.27.4",
   "files": {
+    "recovery.go.txt": "578a342e98c62aceb5390753e277104f0ee7d89d6e567ae64cc7506b2aa846fe",
+    "domain-cache.go.txt": "966b56042c2f136f2873ca56f651d0f9f28397f74eb37a80cb23cbe25d91be2f",
+    "recovery-overlay.ps1": "64651c692b508c99eb937303b106747c6dfdb224875a19c6b10ecba54fd0ade5",
+    "recovery_test.go.txt": "7a3ec74dd958a084dd699bce9054a1732ec21ca60439063938d820b7ce1d3ef5",
     "go.mod": "639f779ff4b1f29423b9a54edffc0bea4b9003b1b115744c04153d0d5d94da7c",
     "go.sum": "b7e0181152658c74d7fb501f8d426454b8a44290dfcac47e64166bb283bfa02e"
   },
@@ -15,8 +19,9 @@
       "ldflags": "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=1.14.4",
       "destination": "dependencies/sing-box-v1.14.4/windows-amd64/sing-box-1.14.4-windows-amd64/sing-box.exe",
       "originalExecutableSha256": "8f30682ee198855440d2a7fe070d5d3653793b2d01bb8c85eea88f93bbe7c8b9",
-      "executableSha256": "6df82794bb5b7d30a9c5a3e18b7dd6880d58edfc5d4f0a5241febecd1c009445",
+      "executableSha256": "cffff64257103b8c4742be00622e3e0a519e1f6fea02736ad20acf5bb44cd447",
       "previousExecutableSha256": [
+        "6df82794bb5b7d30a9c5a3e18b7dd6880d58edfc5d4f0a5241febecd1c009445",
         "b09b3ec9192e29dc21d67e72e0f3ecc3174a7fe266ec3b9a65cd33d615fc1abe",
         "a78252fcaa0e7a100efb6edd1330a9aace935b2a5e4b0eb31fff6aa8ccad16df"
       ]

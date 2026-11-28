@@ -2,9 +2,11 @@ package trafficorchestrator
 
 import (
 	"fmt"
+	"hash/maphash"
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
 
 type compiledServiceRule struct {
@@ -22,11 +24,21 @@ type compiledServiceRule struct {
 // Classifier is immutable and safe for concurrent use. A new classifier is
 // built off-path and swapped together with its TrafficPlan revision.
 type Classifier struct {
+	seed         maphash.Seed
+	ordinary     [1024]atomic.Pointer[ordinaryFlowKey]
 	revision     uint64
 	rules        []compiledServiceRule
 	protected    []compiledServiceRule
 	workNetworks []compiledWorkNetwork
 	directRules  []compiledWorkNetwork
+}
+
+// Unmatched flows depend on every scalar in FlowEvidence. Keep bounded,
+// revision-local negative results. Fingerprint-bearing flows take the full path.
+type ordinaryFlowKey struct {
+	network                    Network
+	port                       int
+	destination, host, process string
 }
 
 type compiledWorkNetwork struct {
@@ -41,7 +53,7 @@ func NewClassifier(plan TrafficPlan) (*Classifier, error) {
 	if err := ValidatePlan(plan); err != nil {
 		return nil, err
 	}
-	classifier := &Classifier{revision: plan.Revision, rules: make([]compiledServiceRule, 0, len(plan.Services))}
+	classifier := &Classifier{seed: maphash.MakeSeed(), revision: plan.Revision, rules: make([]compiledServiceRule, 0, len(plan.Services))}
 	for _, service := range plan.Services {
 		compiled := compiledServiceRule{
 			rule:         service,
@@ -106,6 +118,23 @@ func (c *Classifier) Classify(flow FlowEvidence) Classification {
 	if c == nil || (flow.Network != NetworkTCP && flow.Network != NetworkUDP) || flow.Port < 1 || flow.Port > 65535 {
 		return Classification{}
 	}
+	if len(flow.Fingerprints) == 0 && flow.Host != "" && len(flow.Host) <= 253 && len(flow.ProcessName) <= 512 && len(flow.Destination) <= 64 {
+		key := ordinaryFlowKey{flow.Network, flow.Port, flow.Destination, flow.Host, flow.ProcessName}
+		slot := &c.ordinary[maphash.Comparable(c.seed, key)%uint64(len(c.ordinary))]
+		if known := slot.Load(); known != nil && *known == key {
+			return Classification{}
+		}
+		result := c.classify(flow)
+		if !result.Matched && !result.WorkNetwork && !result.Direct {
+			entry := key
+			slot.Store(&entry)
+		}
+		return result
+	}
+	return c.classify(flow)
+}
+
+func (c *Classifier) classify(flow FlowEvidence) Classification {
 	host := normalizeHost(flow.Host)
 	processName := normalizeProcessIdentity(flow.ProcessName)
 	fingerprints := stringSet(flow.Fingerprints, normalizeToken)

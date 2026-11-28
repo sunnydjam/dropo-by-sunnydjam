@@ -71,6 +71,7 @@ type App struct {
 	byeDPI                 *ByeDPIManager          // Free access (DPI-bypass) process manager
 	trafficEngine          *NativeTrafficManager
 	protectedRouter        windowsProtectedRouter
+	recovery               atomic.Pointer[routeRecovery]
 	tgwsproxy              *TgWsProxyManager  // Telegram MTProto-over-WebSocket proxy sidecar
 	xrayBridge             *XrayBridgeManager // Xray bridge for VLESS xhttp profiles
 	lastRouteProbe         map[string]routeProbeServiceResult
@@ -193,6 +194,9 @@ func (a *App) startup(ctx context.Context) {
 		}
 
 		if runtime.GOOS == "windows" && a.storage != nil {
+			if err := clearRecoverySnapshot(a.storage.GetResourcesPath()); err != nil {
+				a.writeLog(err.Error())
+			}
 			a.recoverWindowsProtectedRouter()
 			go a.monitorWindowsProtectedRouter()
 		}
