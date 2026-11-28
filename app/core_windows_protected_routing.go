@@ -339,6 +339,9 @@ func buildWindowsProtectedRouterConfig(link protectedRouterLink, customPath ...s
 	}
 	resolver := dnspolicy.EnsurePreferredDialResolver(dns, "dns-direct")
 	dnspolicy.ConfigureRuntimeFailover(dns)
+	route := map[string]any{"auto_detect_interface": true, "final": direct, "rules": routeRules,
+		"default_domain_resolver": resolver, "rule_set": ruleSets}
+	applyWindowsProtectedProcessMatching(route)
 	return map[string]any{
 		"log": map[string]any{"level": "info", "disabled": false},
 		"inbounds": []any{map[string]any{
@@ -354,8 +357,7 @@ func buildWindowsProtectedRouterConfig(link protectedRouterLink, customPath ...s
 				"username": windowsProtectedLinkInbound, "password": link.Password,
 			},
 		},
-		"route": map[string]any{"auto_detect_interface": true, "final": direct, "rules": routeRules,
-			"default_domain_resolver": resolver, "rule_set": ruleSets},
-		"dns": dns,
+		"route": route,
+		"dns":   dns,
 	}
 }

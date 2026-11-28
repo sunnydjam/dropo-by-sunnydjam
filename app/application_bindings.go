@@ -162,6 +162,28 @@ func isProtectedApplicationRule(rule map[string]any) bool {
 	return false
 }
 
+// sing-box compares process_name case-sensitively. Windows installers can
+// report Claude.exe or claude.exe for the same executable identity.
+func applyWindowsProtectedProcessMatching(route map[string]any) {
+	rules, _ := route["rules"].([]any)
+	for _, raw := range rules {
+		rule, _ := raw.(map[string]any)
+		names := interfaceStringSlice(rule["process_name"])
+		if len(names) == 0 || rule["process_path_regex"] != nil ||
+			!slices.ContainsFunc(DefaultFreeAccessServices, func(svc FreeAccessService) bool {
+				return aicatalog.VPNOnly(svc.Tag) && slices.Equal(names, svc.ProcessNames)
+			}) {
+			continue
+		}
+		patterns := make([]string, 0, len(names))
+		for _, name := range names {
+			patterns = append(patterns, `(?i)(^|[\\/])`+regexp.QuoteMeta(name)+"$")
+		}
+		delete(rule, "process_name")
+		rule["process_path_regex"] = patterns
+	}
+}
+
 func isCustomBindingTarget(services []aicatalog.CustomService, tag string) bool {
 	return slices.ContainsFunc(services, func(s aicatalog.CustomService) bool { return s.ID == tag })
 }

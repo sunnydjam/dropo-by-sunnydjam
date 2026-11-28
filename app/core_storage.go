@@ -970,6 +970,8 @@ func (s *Storage) writeActiveConfig(ctx context.Context) (string, error) {
 				}
 				runtimeConfig = withCustomVPNRules(runtimeConfig, ruleSet)
 				applyApplicationBindings(runtimeConfig, s.data.App)
+				route, _ := runtimeConfig["route"].(map[string]any)
+				applyWindowsProtectedProcessMatching(route)
 				s.data.App.PersonalAddresses.Apply(runtimeConfig)
 			}
 			data, err := json.MarshalIndent(runtimeConfig, "", "  ")

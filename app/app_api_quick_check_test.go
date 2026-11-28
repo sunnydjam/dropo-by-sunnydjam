@@ -15,6 +15,59 @@ import (
 	traffic "dropo/trafficorchestrator"
 )
 
+func TestClaudeQuickCheckRequiresAnthropicResponseOverVPN(t *testing.T) {
+	var probe clientQuickCheckService
+	for _, service := range clientQuickCheckServices {
+		if service.ClaudeAPI {
+			probe = service
+			break
+		}
+	}
+	probe.ServiceTag = clientQuickCheckServiceTag(probe.Name)
+	if probe.URL != "https://api.anthropic.com/v1/models" || probe.ServiceTag != "claude" || !probe.EndpointOnly {
+		t.Fatalf("missing Claude API endpoint check: %+v", probe)
+	}
+	if catalogQuickCheckRoute(probe, nil) != clientQuickCheckRouteVPN ||
+		(&App{}).clientQuickCheckExpectedRoute(GlobalAppSettings{}, nil, probe) != clientQuickCheckRouteVPN {
+		t.Fatal("Claude API must be checked through VPN in both modes")
+	}
+	const authError = `{"type":"error","error":{"type":"authentication_error"}}`
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		ok     bool
+	}{
+		{"Anthropic authorization response", http.StatusUnauthorized, authError, true},
+		{"intercepted", http.StatusUnauthorized, "Proxy login", false},
+		{"blocked", http.StatusForbidden, authError, false},
+		{"redirect", http.StatusFound, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("anthropic-version") != "2023-06-01" || r.Header.Get("Authorization") != "" || r.Header.Get("x-api-key") != "" {
+					t.Error("unexpected Claude API request headers")
+				}
+				if tc.status == http.StatusFound {
+					w.Header().Set("Location", "/redirected")
+					if r.URL.Path == "/redirected" {
+						t.Error("API probe followed a redirect")
+					}
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			probe := probe
+			probe.URL = server.URL + "/v1/models"
+			got := runSingleClientQuickCheck(context.Background(), probe, server.Client(), server.Client(), nil)
+			if got.Success != tc.ok || got.ProxyStatus != tc.status || !got.ProxyChecked || got.NormalChecked || got.RouteVerified {
+				t.Fatalf("unexpected Claude API result: %+v", got)
+			}
+		})
+	}
+}
+
 func TestQuickCheckDistinguishesTLSReachabilityFromVerifiedHTTPS(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

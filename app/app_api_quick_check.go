@@ -45,6 +45,7 @@ type clientQuickCheckService struct {
 	EndpointOnly    bool
 	TLSReachability bool
 	DiscoveryIssuer string
+	ClaudeAPI       bool
 }
 
 type clientQuickHTTPResult struct {
@@ -125,6 +126,7 @@ var clientQuickCheckServices = []clientQuickCheckService{
 	{Index: 32, Name: "TikTok", URL: "https://www.tiktok.com", Category: "Blocked"},
 	{Index: 33, Name: "ChatGPT", URL: "https://chatgpt.com", Category: "AI-VPNOnly"},
 	{Index: 34, Name: "OpenAI API", URL: "https://api.openai.com", Category: "AI-VPNOnly"},
+	{Index: 44, Name: "Claude Code API", URL: "https://api.anthropic.com/v1/models", Category: "AI-VPNOnly", EndpointOnly: true, ClaudeAPI: true},
 	{Index: 35, Name: "Copilot proxy", URL: "https://copilot-proxy.githubusercontent.com", Category: "AI-VPNOnly"},
 	{Index: 36, Name: "Cursor API", URL: "https://api2.cursor.sh", Category: "AI-VPNOnly"},
 	{Index: 37, Name: "Canva", URL: "https://www.canva.com", Category: "VPNOnly"},
@@ -612,7 +614,10 @@ func invokeQuickCheckURL(ctx context.Context, client *http.Client, svc clientQui
 		return clientQuickHTTPResult{TimeMS: time.Since(startedAt).Milliseconds(), Error: err.Error()}
 	}
 	req.Header.Set("User-Agent", "dropo-client-quick-check/2.0")
-	if svc.TLSReachability {
+	if svc.ClaudeAPI {
+		req.Header.Set("anthropic-version", "2023-06-01")
+	}
+	if svc.TLSReachability || svc.ClaudeAPI {
 		endpointClient := *client
 		endpointClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		client = &endpointClient
@@ -633,6 +638,27 @@ func invokeQuickCheckURL(ctx context.Context, client *http.Client, svc clientQui
 		return clientQuickHTTPResult{TimeMS: elapsed, Error: compactProbeError(err)}
 	}
 	defer resp.Body.Close()
+	if svc.ClaudeAPI {
+		// No credentials are needed to verify the HTTPS path to Anthropic.
+		// An edge error, redirect or proxy login page is not an API response.
+		const maxDocument = 4 << 10
+		var document struct {
+			Type  string
+			Error struct{ Type string }
+		}
+		result := clientQuickHTTPResult{Status: resp.StatusCode}
+		if resp.StatusCode == http.StatusUnauthorized {
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxDocument+1))
+			result.Success = readErr == nil && len(body) <= maxDocument &&
+				json.Unmarshal(body, &document) == nil &&
+				document.Type == "error" && document.Error.Type == "authentication_error"
+		}
+		if !result.Success {
+			result.Error = fmt.Sprintf("Unexpected Claude API response (HTTP %d)", resp.StatusCode)
+		}
+		result.TimeMS = time.Since(startedAt).Milliseconds()
+		return result
+	}
 	if svc.DiscoveryIssuer != "" {
 		// These public documents exercise the launcher's identity service without a login.
 		const maxDocument = 64 << 10

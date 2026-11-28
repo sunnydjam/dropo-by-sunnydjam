@@ -93,12 +93,15 @@ func TestWindowsServiceRoutingDataplane(t *testing.T) {
 			}
 			directApp := filepath.Join(fixture, "direct-app.exe")
 			protectedApp := filepath.Join(fixture, "protected-app.exe")
-			for _, path := range []string{bound, unbound, directApp, protectedApp} {
+			claudeApp := filepath.Join(fixture, "claude.exe")
+			unrelatedApp := filepath.Join(fixture, "not-claude.exe")
+			for _, path := range []string{bound, unbound, directApp, protectedApp, claudeApp, unrelatedApp} {
 				if err = os.WriteFile(path, curl, 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
 			applyApplicationBindings(config, GlobalAppSettings{RoutingMode: mode, FreeAccessMethods: map[string]string{"youtube": FreeAccessMethodDirect}, ApplicationBindings: []applicationBinding{{Path: bound, Service: "discord"}, {Path: directApp, Service: "youtube"}}})
+			applyWindowsProtectedProcessMatching(config["route"].(map[string]any))
 			path := filepath.Join(fixture, "config.json")
 			if err = writeJSONConfig(path, config); err != nil {
 				t.Fatal(err)
@@ -152,6 +155,21 @@ func TestWindowsServiceRoutingDataplane(t *testing.T) {
 					t.Fatal("mixed listener did not start")
 				}
 				time.Sleep(20 * time.Millisecond)
+			}
+			for _, c := range []struct{ process, exit string }{
+				{claudeApp, "vpn-fixture"},
+				{unrelatedApp, "direct"},
+			} {
+				// No Anthropic domain or application TLS SNI is available on this flow.
+				output, err := exec.Command(c.process, "--disable", "--noproxy", "", "--proxy", "http://"+addr, "--max-time", "3", "http://192.0.2.20/").CombinedOutput()
+				select {
+				case got := <-observed:
+					if got != c.exit {
+						t.Fatalf("%s routed to %s, want %s", filepath.Base(c.process), got, c.exit)
+					}
+				case <-time.After(time.Second):
+					t.Fatalf("%s did not reach %s: %v %s", filepath.Base(c.process), c.exit, err, output)
+				}
 			}
 			if mode == RoutingModeBlockedOnly {
 				plan := traffic.TrafficPlan{Services: []traffic.ServiceRule{
