@@ -362,7 +362,9 @@ class _AtlasConnectionPanel extends StatelessWidget {
               height: 20,
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                value: MediaQuery.disableAnimationsOf(context) ? 0.65 : null,
+                value: !motionEnabled || MediaQuery.disableAnimationsOf(context)
+                    ? 0.65
+                    : null,
               ),
             )
           : Icon(

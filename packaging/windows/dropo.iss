@@ -82,7 +82,7 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Create /F /TN ""dropo-background-c
 Filename: "{app}\dropo.exe"; Description: "Запустить dropo"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: not IsFromUpdate
 ; Updater hand-off also works for older installed clients using --from-update.
 ; Do not add postinstall/skipifsilent: automatic updates have no finish page.
-Filename: "{app}\dropo.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: IsFromUpdate
+Filename: "{app}\dropo.exe"; Parameters: "--after-update"; WorkingDir: "{app}"; Flags: nowait hidewizard runasoriginaluser; Check: IsFromUpdate
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM dropo-ui.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopDropoUI"
@@ -134,22 +134,24 @@ begin
   end;
 end;
 
-procedure CloseInstalledUpdateUI();
+procedure CloseInstalledWindowOwners();
 var
   Locator, Services, Processes, Process: Variant;
   I: Integer;
   Handle: THandle;
-  Name, Expected: String;
+  Name, ExpectedUI, ExpectedLauncher: String;
   Size: LongWord;
 begin
   { WM_CLOSE can hide Dropo in the tray rather than release the Flutter DLL.
-    Only terminate the exact installed UI, never by basename or a shell command.
+    Older launchers wait for the UI and can hold dropo.exe while showing an
+    exit error. Close only the window owners from this installation.
     Re-query its image through the opened handle to avoid a PID-reuse race. }
-  Expected := UpdateLongPath(ExpandConstant('{app}\resources\dropo-ui.exe'));
+  ExpectedUI := UpdateLongPath(ExpandConstant('{app}\resources\dropo-ui.exe'));
+  ExpectedLauncher := UpdateLongPath(ExpandConstant('{app}\dropo.exe'));
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Services := Locator.ConnectServer('', 'root\CIMV2');
-    Processes := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name=''dropo-ui.exe''');
+    Processes := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name=''dropo-ui.exe'' OR Name=''dropo.exe''');
     for I := 0 to Processes.Count - 1 do begin
       Process := Processes.ItemIndex(I);
       Handle := OpenUpdateProcess($00101001, False, Process.ProcessId);
@@ -159,8 +161,10 @@ begin
           SetLength(Name, Size);
           if QueryUpdateProcessName(Handle, 0, Name, Size) then begin
             SetLength(Name, Size);
-            if CompareText(UpdateLongPath(Name), Expected) = 0 then begin
-              Log('Closing mapped installed Flutter UI: ' + Name);
+            Name := UpdateLongPath(Name);
+            if (CompareText(Name, ExpectedUI) = 0) or
+               (CompareText(Name, ExpectedLauncher) = 0) then begin
+              Log('Closing installed window owner before update: ' + Name);
               if TerminateUpdateProcess(Handle, 0) then
                 WaitForUpdateProcess(Handle, 5000);
             end;
@@ -171,7 +175,7 @@ begin
       end;
     end;
   except
-    Log('Could not close installed UI: ' + GetExceptionMessage);
+    Log('Could not close installed window owners: ' + GetExceptionMessage);
   end;
 end;
 
@@ -192,7 +196,9 @@ var
   Attempt: Integer;
 begin
   if RuntimeUnlocked then exit;
-  CloseInstalledUpdateUI();
+  if not CanReplaceRuntimeFile(ExpandConstant('{app}\dropo.exe')) or
+     not CanReplaceRuntimeFile(ExpandConstant('{app}\resources\dropo-ui.exe')) then
+    CloseInstalledWindowOwners();
   { BeforeInstall runs after Restart Manager closes owners, before payload copy.
     A blocked DLL must not leave a new version label with the old Dart snapshot. }
   for Attempt := 1 to 40 do begin
@@ -240,6 +246,16 @@ begin
       Result := True;
       exit;
     end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  { Restart Manager sends WM_CLOSE, which a tray client can cancel. A confirmed
+    in-app update already has its own core shutdown; release the old window
+    owners before Restart Manager starts waiting on that cancelled close. }
+  if IsFromUpdate() and FileExists(ExpandConstant('{app}\dropo.exe')) then
+    CloseInstalledWindowOwners();
 end;
 
 function InitializeSetup(): Boolean;

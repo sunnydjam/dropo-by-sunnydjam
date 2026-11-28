@@ -55,9 +55,14 @@ func main() {
 	}
 	cmd := exec.Command(uiPath, uiArgs...)
 	cmd.Dir = filepath.Dir(uiPath)
-	if err := cmd.Run(); err != nil {
+	// Setup can close a running UI during replacement. The launcher reports
+	// creation failures only; keeping it mapped until the UI exits also keeps
+	// the installed launcher itself locked throughout the update.
+	if err := cmd.Start(); err != nil {
 		_ = showLauncherError(fmt.Sprintf("Не удалось запустить dropo:\n%v", err))
+		os.Exit(1)
 	}
+	_ = cmd.Process.Release()
 }
 
 func hasLauncherArg(want string) bool {

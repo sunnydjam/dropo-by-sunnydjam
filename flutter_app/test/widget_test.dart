@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dropo/main.dart';
 import 'package:material_ui/material_ui.dart';
@@ -697,7 +698,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(connect);
       await tester.pump();
-
+      expect(find.byKey(const ValueKey('full-vpn-onboarding')), findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
       expect(find.byKey(const ValueKey('full-vpn-onboarding')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('onboarding-own-source')),
@@ -1106,6 +1109,79 @@ void main() {
       ),
       contains('другим приложением'),
     );
+  });
+
+  group('Windows update hand-off', () {
+    const old = {
+      'bridge': 'dropo-core',
+      'version': {'version': '4.0.13', 'buildHash': 'old'},
+    };
+    const current = {
+      'bridge': 'dropo-core',
+      'version': {'version': '4.0.14', 'buildHash': 'new'},
+    };
+    var launches = 0;
+    setUp(() => launches = 0);
+    Future<void> attach(
+      Map<String, dynamic>? initial,
+      List<Map<String, dynamic>?> responses, {
+      bool afterUpdate = true,
+    }) {
+      return waitForMatchingCore(
+        initial: initial,
+        expectedVersion: '4.0.14',
+        expectedBuildHash: 'new',
+        afterUpdate: afterUpdate,
+        pollInterval: Duration.zero,
+        launch: () async {
+          launches++;
+        },
+        probe: () async => responses.removeAt(0),
+      );
+    }
+
+    test(
+      'waits for retiring core, starts replacement once and accepts its build',
+      () async {
+        await attach(old, [old, null, null, current]);
+        expect(launches, 1);
+      },
+    );
+    test('already starting replacement needs no additional launch', () async {
+      await attach(old, [current]);
+      expect(launches, 0);
+    });
+    test(
+      'foreign listener and normal incompatible launch fail immediately',
+      () async {
+        await expectLater(
+          attach({'bridge': 'other'}, []),
+          throwsA(isA<HttpException>()),
+        );
+        await expectLater(
+          attach(old, [], afterUpdate: false),
+          throwsA(isA<HttpException>()),
+        );
+        expect(launches, 0);
+      },
+    );
+    test('permanently stale core times out without elevation', () async {
+      await expectLater(
+        waitForMatchingCore(
+          initial: old,
+          probe: () async => old,
+          launch: () async {
+            launches++;
+          },
+          expectedVersion: '4.0.14',
+          expectedBuildHash: 'new',
+          afterUpdate: true,
+          timeout: Duration.zero,
+        ),
+        throwsA(isA<HttpException>()),
+      );
+      expect(launches, 0);
+    });
   });
 
   test('MockCoreBridge exposes an autonomous Android UI backend', () async {

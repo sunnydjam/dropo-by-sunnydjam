@@ -121,7 +121,7 @@ func (m *NativeTrafficManager) ConfigureSelectiveSession(proxyAddress, pacAddres
 	}
 	// Compile a representative filter before mutating manager state. The real
 	// relay chooses its port at StartPlan and the exact same builder is rerun.
-	if _, err := traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(catalog, 32000, captureProtocolEvidence, zapretConnectSourcePorts); err != nil {
+	if _, err := traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(catalog, traffic.RelayPorts{TCP: 32000, UDP: 32000}, captureProtocolEvidence, zapretConnectSourcePorts); err != nil {
 		return fmt.Errorf("validate selective capture catalog: %w", err)
 	}
 	m.mu.Lock()
@@ -142,13 +142,13 @@ func (m *NativeTrafficManager) ConfigureSelectiveSession(proxyAddress, pacAddres
 func (m *NativeTrafficManager) coversSelectiveSettings(settings GlobalAppSettings) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.engine == nil || m.selective == nil || m.relay == nil {
+	if m.engine == nil || m.selective == nil || m.relay == nil || m.udpRelay == nil {
 		return false
 	}
 	current := m.selective.catalog
 	required := append(append([]traffic.ServiceRule(nil), current...), nativeSelectiveCaptureCatalogForSettings(settings)...)
 	filter := func(rules []traffic.ServiceRule) (string, error) {
-		return traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(rules, m.relay.Port(), m.selective.captureProtocolEvidence, zapretConnectSourcePorts)
+		return traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(rules, traffic.RelayPorts{TCP: m.relay.Port(), UDP: m.udpRelay.Port()}, m.selective.captureProtocolEvidence, zapretConnectSourcePorts)
 	}
 	existing, err := filter(current)
 	if err != nil {
@@ -267,14 +267,10 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 		}
 		if err == nil {
 			udpRegistry := traffic.NewUDPRedirectRegistry()
-			udpRelay, err = traffic.StartUDPRelay(udpRegistry, m.selective.proxyAddress, relay.Port(), m.log)
-			if err != nil {
-				_ = relay.Close()
-				relay = nil
-			}
+			udpRelay, err = traffic.StartUDPRelay(udpRegistry, m.selective.proxyAddress, m.log)
 			var udpRedirector *traffic.UDPPacketRedirector
 			if err == nil {
-				udpRedirector, err = traffic.NewUDPPacketRedirector(udpRegistry, relay.Port())
+				udpRedirector, err = traffic.NewUDPPacketRedirector(udpRegistry, udpRelay.Port())
 			}
 			var redirector *traffic.TCPPacketRedirector
 			if err == nil {
@@ -282,12 +278,13 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 			}
 			if err == nil {
 				var filter string
-				filter, err = traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(m.selective.catalog, relay.Port(), m.selective.captureProtocolEvidence, zapretConnectSourcePorts)
+				ports := traffic.RelayPorts{TCP: relay.Port(), UDP: udpRelay.Port()}
+				filter, err = traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(m.selective.catalog, ports, m.selective.captureProtocolEvidence, zapretConnectSourcePorts)
 				if err == nil {
 					processor, err = traffic.NewProcessorWithScopedZapretRuntime(plan, traffic.NewWindowsFlowIdentityResolver(), redirector, udpRedirector, directory, zapretConnectSourcePorts)
 				}
 				if err == nil {
-					backend, err = traffic.OpenSelectiveWinDivertBackend(m.dllPath(), filter, relay.Port())
+					backend, err = traffic.OpenSelectiveWinDivertBackend(m.dllPath(), filter, ports)
 				}
 			}
 		}
@@ -377,7 +374,7 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 	m.openCount++
 	mode := "tun-sidecar"
 	if m.selective != nil {
-		mode = fmt.Sprintf("selective relay=%d scoped_zapret=%s protocol_evidence=%t", relay.Port(), zapretProxy.Address(), m.selective.captureProtocolEvidence)
+		mode = fmt.Sprintf("selective tcp_relay=%d udp_relay=%d scoped_zapret=%s protocol_evidence=%t", relay.Port(), udpRelay.Port(), zapretProxy.Address(), m.selective.captureProtocolEvidence)
 		if resolver != nil {
 			m.log(fmt.Sprintf("selective DNS cache refreshed; primed %d native-app host(s), temporarily disabled %d conflicting hosts mapping(s)", resolver.PrimedMappings(), resolver.DisabledMappings()))
 		}

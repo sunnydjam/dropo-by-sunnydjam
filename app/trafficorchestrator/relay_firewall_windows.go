@@ -16,8 +16,8 @@ import (
 // The global WinDivert owner reserves these two stable firewall rule names.
 const relayFirewallRulePrefix = "Dropo selective relay {13f840f4-22d6-4e11-a855-2d3f889ea786} "
 
-func OpenSelectiveWinDivertBackend(dll, filter string, port int) (*WinDivertBackend, error) {
-	if port < 1 || port > 65535 {
+func OpenSelectiveWinDivertBackend(dll, filter string, ports RelayPorts) (*WinDivertBackend, error) {
+	if !ports.valid() {
 		return nil, errors.New("invalid relay firewall port")
 	}
 	b, err := OpenWinDivertBackendWithFilter(dll, filter)
@@ -25,7 +25,7 @@ func OpenSelectiveWinDivertBackend(dll, filter string, port int) (*WinDivertBack
 		return nil, err
 	}
 	b.relayFirewall = true
-	if err = configureRelayFirewall(port); err != nil {
+	if err = configureRelayFirewall(ports); err != nil {
 		return nil, errors.Join(fmt.Errorf("configure selective relay firewall: %w", err), b.Close())
 	}
 	return b, nil
@@ -40,7 +40,7 @@ func firewallDispatch(name string) (*ole.IDispatch, error) {
 	return unknown.QueryInterface(ole.IID_IDispatch)
 }
 
-func configureRelayFirewall(port int) error {
+func configureRelayFirewall(ports RelayPorts) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED)
@@ -70,7 +70,11 @@ func configureRelayFirewall(port int) error {
 		return err
 	}
 	var cleanup error
-	for _, protocol := range []int32{6, 17} {
+	for _, binding := range []struct {
+		protocol int32
+		port     int
+	}{{6, ports.TCP}, {17, ports.UDP}} {
+		protocol, port := binding.protocol, binding.port
 		name := relayFirewallRulePrefix + strconv.Itoa(int(protocol))
 		// Remove the previous lease before adding a port, including after a
 		// process crash. Never leave a second allowed port for the same core.

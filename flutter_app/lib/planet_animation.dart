@@ -184,7 +184,7 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
         widget.motionEnabled &&
         _visible &&
         TickerMode.valuesOf(context).enabled &&
-        (ModalRoute.isCurrentOf(context) ?? true) &&
+        (widget.connecting || (ModalRoute.isCurrentOf(context) ?? true)) &&
         !MediaQuery.disableAnimationsOf(context);
     if (animate && !_controller.isAnimating) {
       _controller.repeat();

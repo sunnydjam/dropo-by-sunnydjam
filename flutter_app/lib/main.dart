@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
+
 import 'account_session_store.dart';
 import 'owned_http_transport.dart';
 
@@ -107,6 +108,59 @@ String? coreCompatibilityError(
 }
 
 @visibleForTesting
+Future<void> waitForMatchingCore({
+  required Map<String, dynamic>? initial,
+  required Future<Map<String, dynamic>?> Function() probe,
+  required Future<void> Function() launch,
+  required String expectedVersion,
+  required String expectedBuildHash,
+  required bool afterUpdate,
+  Duration timeout = const Duration(seconds: 30),
+  Duration pollInterval = const Duration(milliseconds: 200),
+}) async {
+  var info = initial;
+  var started = false;
+  final elapsed = Stopwatch()..start();
+  while (true) {
+    if (info != null) {
+      final error = coreCompatibilityError(
+        info,
+        expectedVersion: expectedVersion,
+        expectedBuildHash: expectedBuildHash,
+      );
+      if (error == null) return;
+      if (!afterUpdate ||
+          info['bridge'] != 'dropo-core' ||
+          elapsed.elapsed >= timeout) {
+        throw HttpException('Не удалось подключиться к ядру Dropo: $error.');
+      }
+    } else if (!started) {
+      await launch();
+      started = true;
+      // Allow startup its own budget after the user answers a UAC prompt.
+      elapsed.reset();
+    }
+    final remaining = timeout - elapsed.elapsed;
+    if (remaining <= Duration.zero) {
+      throw const HttpException('dropo-core не ответил на локальном bridge');
+    }
+    await Future<void>.delayed(
+      pollInterval < remaining ? pollInterval : remaining,
+    );
+    final probeBudget = timeout - elapsed.elapsed;
+    if (probeBudget <= Duration.zero) {
+      throw const HttpException('Истекло время ожидания нового ядра Dropo');
+    }
+    info = await probe().timeout(
+      probeBudget,
+      onTimeout: () {
+        throw const HttpException('Истекло время ожидания нового ядра Dropo');
+      },
+    );
+  }
+}
+
+@visibleForTesting
 bool isConnectionBlockingBusyTask(String id) {
   return id == 'vpn-connect' || id == 'vpn-disconnect';
 }
@@ -140,9 +194,15 @@ ButtonStyle _withClickCursor(ButtonStyle style) {
   );
 }
 
-void main() {
+void main(List<String> arguments) {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const DropoApp());
+  runApp(
+    DropoApp(
+      bridge: createCoreBridge(
+        afterUpdate: arguments.contains('--after-update'),
+      ),
+    ),
+  );
 }
 
 final ValueNotifier<ThemeMode> _dropoThemeMode = ValueNotifier(
@@ -268,7 +328,7 @@ class _DropoAppState extends State<DropoApp> {
   }
 }
 
-CoreBridge createCoreBridge() {
+CoreBridge createCoreBridge({bool afterUpdate = false}) {
   final mode = _bridgeMode.toLowerCase();
   if (mode == 'mock') {
     return MockCoreBridge();
@@ -276,7 +336,7 @@ CoreBridge createCoreBridge() {
   if (mode != 'http' && Platform.isAndroid) {
     return ChannelCoreBridge();
   }
-  return HttpCoreBridge(_coreEndpoint);
+  return HttpCoreBridge(_coreEndpoint, afterUpdate: afterUpdate);
 }
 
 abstract class CoreBridge {
@@ -391,9 +451,11 @@ abstract class CoreBridge {
 }
 
 class HttpCoreBridge implements CoreBridge {
-  HttpCoreBridge(String endpoint) : baseUri = _normalizeEndpoint(endpoint);
+  HttpCoreBridge(String endpoint, {this.afterUpdate = false})
+    : baseUri = _normalizeEndpoint(endpoint);
 
   final Uri baseUri;
+  final bool afterUpdate;
   // Bridge token written by dropo-core next to its executable. Required on
   // state-changing (POST) endpoints; loaded lazily and cached once found.
   String? _token;
@@ -406,57 +468,36 @@ class HttpCoreBridge implements CoreBridge {
 
   @override
   Future<void> ensureStarted() async {
-    var info = await _probeInfo();
-    if (info == null) {
-      if (!Platform.isWindows) {
-        return;
-      }
-
-      final exeDir = File(Platform.resolvedExecutable).parent;
-      final launcher = await _findLauncherExecutable(exeDir);
-      if (!await launcher.exists()) {
-        throw const HttpException('dropo launcher was not found');
-      }
-      final result = await Process.run(launcher.path, const [
-        '--start-core',
-      ], workingDirectory: launcher.parent.path);
-      if (result.exitCode != 0) {
-        throw HttpException(
-          'failed to start elevated dropo core: ${result.stderr}',
-        );
-      }
-
-      for (var i = 0; i < 80; i++) {
-        info = await _probeInfo();
-        if (info != null) {
-          break;
+    final info = await _probeInfo();
+    if (info == null && !Platform.isWindows) return;
+    await waitForMatchingCore(
+      initial: info,
+      probe: _probeInfo,
+      expectedVersion: _bundledAppVersion,
+      expectedBuildHash: _bundledBuildHash,
+      afterUpdate: afterUpdate,
+      launch: () async {
+        final exeDir = File(Platform.resolvedExecutable).parent;
+        final launcher = await _findLauncherExecutable(exeDir);
+        if (!await launcher.exists()) {
+          throw const HttpException('dropo launcher was not found');
         }
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      }
-    }
-
-    info ??= await _probeInfo();
-    if (info != null) {
-      final compatibilityError = coreCompatibilityError(
-        info,
-        expectedVersion: _bundledAppVersion,
-        expectedBuildHash: _bundledBuildHash,
-      );
-      if (compatibilityError != null) {
-        throw HttpException(
-          'Уже запущено другое ядро Dropo: $compatibilityError. '
-          'Полностью закройте предыдущую Dropo и запустите эту сборку снова.',
-        );
-      }
-      unawaited(
-        _postMap(
-          '/api/tray/ensure',
-          timeout: const Duration(seconds: 3),
-        ).catchError((_) => <String, dynamic>{}),
-      );
-      return;
-    }
-    throw const HttpException('dropo-core не ответил на локальном bridge');
+        final result = await Process.run(launcher.path, const [
+          '--start-core',
+        ], workingDirectory: launcher.parent.path);
+        if (result.exitCode != 0) {
+          throw HttpException(
+            'failed to start elevated dropo core: ${result.stderr}',
+          );
+        }
+      },
+    );
+    unawaited(
+      _postMap(
+        '/api/tray/ensure',
+        timeout: const Duration(seconds: 3),
+      ).catchError((_) => <String, dynamic>{}),
+    );
   }
 
   @override
@@ -472,9 +513,8 @@ class HttpCoreBridge implements CoreBridge {
       File('${exeDir.parent.path}${sep}dropo.exe'),
       File('${exeDir.parent.parent.path}${sep}dropo.exe'),
     ];
-    final current = File(
-      Platform.resolvedExecutable,
-    ).absolute.path.toLowerCase();
+    final current = File(Platform.resolvedExecutable).absolute.path
+        .toLowerCase();
     for (final candidate in candidates) {
       if (candidate.absolute.path.toLowerCase() != current &&
           await candidate.exists()) {
@@ -1085,7 +1125,7 @@ class HttpCoreBridge implements CoreBridge {
 
   Future<Map<String, dynamic>?> _probeInfo() async {
     try {
-      return await _getMap('/api/info');
+      return await _getMap('/api/info', authenticated: false);
     } catch (_) {
       return null;
     }
@@ -1095,6 +1135,7 @@ class HttpCoreBridge implements CoreBridge {
     String path, {
     Map<String, String> query = const {},
     Duration timeout = const Duration(seconds: 4),
+    bool authenticated = true,
   }) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 1);
     try {
@@ -1107,9 +1148,9 @@ class HttpCoreBridge implements CoreBridge {
       // health-probe GETs simply ignore the header. Retry once with a fresh
       // token if a guarded endpoint rejects a stale one (core was relaunched).
       for (var attempt = 0; attempt < 2; attempt++) {
-        await _ensureToken();
+        if (authenticated) await _ensureToken();
         final request = await client.getUrl(uri);
-        if (_token != null) {
+        if (authenticated && _token != null) {
           request.headers.set('X-Dropo-Token', _token!);
         }
         try {
@@ -1119,7 +1160,7 @@ class HttpCoreBridge implements CoreBridge {
           final tokenRejected =
               error.message.contains('X-Dropo-Token') ||
               error.message.contains('missing or invalid');
-          if (attempt == 0 && tokenRejected) {
+          if (authenticated && attempt == 0 && tokenRejected) {
             _token = null;
             await Future<void>.delayed(const Duration(milliseconds: 150));
             continue;
@@ -4001,7 +4042,8 @@ class _DropoHomePageState extends State<DropoHomePage>
   bool homeRoutesExpanded = false;
   bool preparingFullVpnSource = false;
   int connectionAttempt = 0;
-  bool _androidAwaitingPermission = false;
+  bool _connectionPreflight = false;
+  bool _takeoffBeforePrompt = false;
   bool _androidCancelPending = false;
   int _androidConnectionAttempt = 0;
   DateTime? _androidConnectedAt;
@@ -5275,12 +5317,49 @@ class _DropoHomePageState extends State<DropoHomePage>
   }
 
   Future<void> _toggleConnection({bool? requestedTarget}) async {
-    if (controlsDisabled || connectionBusy) {
+    if (controlsDisabled || connectionBusy || _connectionPreflight) {
       return;
     }
     final target = requestedTarget ?? !status.connected;
     if (status.connected == target) return;
     _androidHaptic(impact: true);
+    if (!target) {
+      await _changeConnection(false);
+      return;
+    }
+    setState(() {
+      _connectionPreflight = true;
+      _takeoffBeforePrompt = true;
+      connectionHintDanger = false;
+      connectionAttempt++;
+    });
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || controlsDisabled || connectionBusy || status.connected) {
+        return;
+      }
+      await _changeConnection(true);
+    } finally {
+      if (mounted) setState(() => _connectionPreflight = false);
+    }
+  }
+
+  // Leave the first part of takeoff visible before the first prompt. A start
+  // without a prompt proceeds as soon as the home screen has painted.
+  Future<bool> _readyForConnectionPrompt() async {
+    if (!mounted || quitting) return false;
+    if (_takeoffBeforePrompt) {
+      _takeoffBeforePrompt = false;
+      if (windowVisible &&
+          !appConfig.reduceMotion &&
+          !MediaQuery.disableAnimationsOf(context)) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    }
+    return mounted && !quitting;
+  }
+
+  Future<void> _changeConnection(bool target) async {
     final androidAttempt = _androidConnectionAttempt;
     if (target && _isAndroidPlatform) {
       if (!await _ensureAndroidVpnDisclosure()) {
@@ -5343,7 +5422,7 @@ class _DropoHomePageState extends State<DropoHomePage>
         busyTasks[target ? 'vpn-connect' : 'vpn-disconnect'] = target
             ? 'Запускаем VPN и безопасные маршруты...'
             : 'Останавливаем VPN...';
-        if (target) connectionAttempt++;
+        _connectionPreflight = false;
         statusMessage = target ? 'Подключаем VPN' : 'Отключаем VPN';
         connectionHint = target
             ? 'Проверяем конфигурацию и запускаем VPN.'
@@ -5498,12 +5577,11 @@ class _DropoHomePageState extends State<DropoHomePage>
   Future<bool> _ensureAndroidVpnDisclosure() async {
     setState(() {
       preparingFullVpnSource = true;
-      _androidAwaitingPermission = true;
     });
     try {
       final store = VpnDisclosureConsentStore();
       if (await store.isAccepted()) return true;
-      if (!mounted || quitting) return false;
+      if (!await _readyForConnectionPrompt() || !mounted) return false;
       final accepted = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -5527,7 +5605,6 @@ class _DropoHomePageState extends State<DropoHomePage>
       if (mounted) {
         setState(() {
           preparingFullVpnSource = false;
-          _androidAwaitingPermission = false;
         });
       }
     }
@@ -5536,9 +5613,9 @@ class _DropoHomePageState extends State<DropoHomePage>
   Future<bool> _ensureAndroidVpnPermission(ChannelCoreBridge bridge) async {
     setState(() {
       preparingFullVpnSource = true;
-      _androidAwaitingPermission = true;
     });
     try {
+      if (!await _readyForConnectionPrompt()) return false;
       final result = await bridge.prepareAndroidVpnPermission();
       if (!mounted || quitting) return false;
       if (result['success'] == true) return true;
@@ -5568,7 +5645,6 @@ class _DropoHomePageState extends State<DropoHomePage>
       if (mounted) {
         setState(() {
           preparingFullVpnSource = false;
-          _androidAwaitingPermission = false;
         });
       }
     }
@@ -5623,6 +5699,7 @@ class _DropoHomePageState extends State<DropoHomePage>
         unawaited(_guestIdentity.restore());
         return true;
       }
+      if (!await _readyForConnectionPrompt() || !mounted) return false;
       final action = await showDialog<_VpnOnboardingAction>(
         context: context,
         barrierDismissible: false,
@@ -5695,6 +5772,7 @@ class _DropoHomePageState extends State<DropoHomePage>
             'Закройте найденные VPN или сторонние packet-filter процессы и запустите dropo снова.';
         routeProbeActive = false;
       });
+      if (!await _readyForConnectionPrompt()) return false;
       final continueAnyway = await _showExternalVpnConflictDialog(info);
       if (continueAnyway) {
         if (mounted) {
@@ -6837,7 +6915,11 @@ class _DropoHomePageState extends State<DropoHomePage>
               ? 'Откройте диагностику подключения для подробностей.'
               : status.error.trim())
         : '';
-    final powerEnabled = !controlsDisabled && !connectionBusy;
+    final powerEnabled =
+        !controlsDisabled && !connectionBusy && !_connectionPreflight;
+    final starting =
+        !status.connected &&
+        (_connectionPreflight || busyTasks.containsKey('vpn-connect'));
     final hintDanger =
         connectionHintDanger ||
         status.hasError ||
@@ -6888,14 +6970,12 @@ class _DropoHomePageState extends State<DropoHomePage>
                 connected: online && status.connected,
                 connectedAt: _androidConnectedAt,
                 connecting:
-                    (preparingFullVpnSource && !_androidAwaitingPermission) ||
-                    status.connecting ||
-                    busyTasks.containsKey('vpn-connect'),
+                    starting || status.connecting || preparingFullVpnSource,
                 disconnecting:
                     _androidCancelPending ||
                     status.disconnecting ||
                     busyTasks.containsKey('vpn-disconnect'),
-                busy: isBusy || preparingFullVpnSource,
+                busy: isBusy || _connectionPreflight || preparingFullVpnSource,
                 enabled: powerEnabled,
                 canCancel:
                     online &&
@@ -6939,10 +7019,8 @@ class _DropoHomePageState extends State<DropoHomePage>
                         status: status,
                         online: online,
                         booting: booting,
-                        busy: isBusy,
-                        starting:
-                            busyTasks.containsKey('vpn-connect') &&
-                            !status.connected,
+                        busy: isBusy || _connectionPreflight,
+                        starting: starting,
                         disconnecting:
                             status.disconnecting ||
                             busyTasks.containsKey('vpn-disconnect'),
@@ -7013,8 +7091,8 @@ class _DropoHomePageState extends State<DropoHomePage>
         status: status,
         online: online,
         booting: booting,
-        busy: isBusy,
-        starting: busyTasks.containsKey('vpn-connect') && !status.connected,
+        busy: isBusy || _connectionPreflight,
+        starting: starting,
         disconnecting: busyTasks.containsKey('vpn-disconnect'),
         routingMode: appConfig.routingMode,
         enabled: powerEnabled,

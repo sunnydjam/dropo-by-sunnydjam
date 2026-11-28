@@ -265,7 +265,8 @@ class _HomeConnectionPanel extends StatelessWidget {
     final checking = status.connected && status.sourceVerification == 'pending';
     final failed = status.connected && status.sourceVerification == 'failed';
     final danger =
-        !booting && (!online || status.hasError || operationError || failed);
+        !booting &&
+        (!online || (status.hasError && !starting) || operationError || failed);
     final connected = online && status.connected && !checking && !danger;
     final stopping = disconnecting || status.disconnecting;
     final title = booting
@@ -276,11 +277,11 @@ class _HomeConnectionPanel extends StatelessWidget {
         ? 'Не удалось подключиться'
         : checking
         ? 'Проверяем соединение…'
-        : status.hasError || operationError
+        : danger
         ? 'Требуется внимание'
         : stopping
         ? 'Отключение'
-        : status.connecting
+        : starting || status.connecting
         ? 'Подключение'
         : connected
         ? 'Подключено'

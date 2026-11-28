@@ -40,7 +40,7 @@ func TestInstallerRelaunchesOnlyUpdatedLauncherWithoutFinishPage(t *testing.T) {
 					t.Fatalf("automatic relaunch must open without user interaction: %s", line)
 				}
 			}
-			for _, required := range []string{`WorkingDir: "{app}"`, "nowait", "runasoriginaluser"} {
+			for _, required := range []string{`WorkingDir: "{app}"`, `Parameters: "--after-update"`, "nowait", "hidewizard", "runasoriginaluser"} {
 				if !strings.Contains(line, required) {
 					t.Fatalf("automatic relaunch missing %q: %s", required, line)
 				}
@@ -85,8 +85,10 @@ func TestInstallerGuardsMappedFlutterFilesBeforePayloadCopy(t *testing.T) {
 	for _, required := range []string{
 		"CloseApplicationsFilter=*.exe,*.dll,*.so",
 		"BeforeInstall: EnsureRuntimeUnlocked",
+		"function PrepareToInstall(var NeedsRestart: Boolean): String;",
 		"QueryFullProcessImageNameW@kernel32.dll",
-		"CompareText(UpdateLongPath(Name), Expected) = 0",
+		"CompareText(Name, ExpectedUI) = 0",
+		"CompareText(Name, ExpectedLauncher) = 0",
 		"resources\\flutter_windows.dll",
 		"resources\\data\\app.so",
 		"refusing a partial update",

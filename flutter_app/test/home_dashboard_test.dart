@@ -89,6 +89,12 @@ class _HomeBridge extends MockCoreBridge {
   }
 }
 
+class _ConflictingVpnBridge extends _HomeBridge {
+  @override
+  Future<VpnConflictInfo> externalVpnConflicts() async =>
+      VpnConflictInfo.fromJson({'hasConflicts': true});
+}
+
 class _ProtectedSettingsBridge extends _HomeBridge {
   bool enabled = true;
   final custom = <String, Map<String, dynamic>>{};
@@ -629,6 +635,46 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('dropo/core'), null);
   });
+
+  testWidgets(
+    'mascot takes off before conflict prompt and can retry after cancel',
+    (tester) async {
+      final bridge = _ConflictingVpnBridge();
+      await _pumpHome(tester, bridge, motion: true);
+      final button = find.byKey(const ValueKey('home-connect'));
+      final dialog = find.text('Работает другой VPN или packet-filter');
+      String stage() => atlasPlanetFlightStageForTesting(
+        tester
+            .widget<CustomPaint>(
+              find.byKey(const ValueKey('atlas-planet-motion')),
+            )
+            .foregroundPainter!,
+      );
+      await tester.tap(button);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(stage(), 'launch');
+      expect(dialog, findsNothing);
+      expect(bridge.toggles, 0);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(dialog, findsOneWidget);
+      expect(stage(), isIn(['launch', 'orbit']));
+      await tester.tap(find.text('Отмена'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(stage(), 'resting');
+      expect(bridge.toggles, 0);
+      await _tap(tester, 'home-connect');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Понятно, включить'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(bridge.toggles, 1);
+      expect(bridge.connected, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   test('traffic capability keeps unavailable counters distinct from zero', () {
     final unavailable = TrafficDataInfo.fromJson({
