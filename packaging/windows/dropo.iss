@@ -320,7 +320,9 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usUninstall then begin
+  { Runtime shutdown is performed by UninstallRun. A starting core can
+    resynchronize the Run entry until those commands have finished. }
+  if CurUninstallStep = usPostUninstall then begin
     RegDeleteValue(HKCU, DropoRunRegistryPath, 'dropo');
     RegDeleteValue(HKCU, DropoRegistryPath, 'InstallerAutoStartChoice');
     RegDeleteValue(HKCU, DropoRegistryPath, 'InstallerBackgroundCoreChoice');

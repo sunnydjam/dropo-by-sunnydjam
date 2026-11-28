@@ -247,17 +247,22 @@ function Invoke-WindowsInstallSmoke {
     if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
         throw "Installer did not create an uninstaller."
     }
-    $process = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -WindowStyle Hidden -Wait -PassThru
+    $uninstallLog = Join-Path $GateRoot 'uninstall.log'
+    $process = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$uninstallLog`"") -WindowStyle Hidden -Wait -PassThru
     if ($process.ExitCode -ne 0) {
+        Get-Content -LiteralPath $uninstallLog -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
         throw "Uninstaller smoke failed with exit code $($process.ExitCode)."
     }
     $runCommand = (Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "dropo" -ErrorAction SilentlyContinue).dropo
     if (-not [string]::IsNullOrWhiteSpace([string]$runCommand)) {
+        Get-Content -LiteralPath $uninstallLog -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
         throw "Uninstaller left the dropo UI autostart entry behind."
     }
     if (Get-ScheduledTask -TaskName "dropo-background-core" -ErrorAction SilentlyContinue) {
+        Get-Content -LiteralPath $uninstallLog -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
         throw "Uninstaller left the background-core task behind."
     }
+    Write-Host '[GATE] Uninstall cleared UI autostart and the background-core task.' -ForegroundColor Green
 }
 
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
