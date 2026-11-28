@@ -429,6 +429,7 @@ func (a *App) runDiscordRealtimeMonitor(ctx context.Context, controller *discord
 	ticker := time.NewTicker(discordRealtimePollInterval)
 	defer ticker.Stop()
 	var fetchFailures int
+	network := vpnSourceNetworkKey()
 	var lastFetchErrorLog time.Time
 	for {
 		select {
@@ -440,6 +441,12 @@ func (a *App) runDiscordRealtimeMonitor(ctx context.Context, controller *discord
 				return
 			}
 			now := time.Now()
+			if current := vpnSourceNetworkKey(); current != network {
+				controller.mu.Lock()
+				controller.resetRouteObservationLocked()
+				controller.mu.Unlock()
+				network = current
+			}
 			document, err := a.fetchClashConnections()
 			if !a.discordRealtimeSessionActive(controller, session) {
 				return
@@ -492,7 +499,7 @@ func (a *App) runDiscordRealtimeMonitor(ctx context.Context, controller *discord
 					return
 				}
 				if action.healthy {
-					a.commitDiscordRealtimeHealthyStrategy(session)
+					a.commitDiscordRealtimeHealthyStrategy(session, network)
 					a.writeLog(fmt.Sprintf("[DiscordRealtime] sustained bidirectional Discord media confirmed (upload=%d, download=%d, inbound_polls=%d); keeping the selected strategy", action.mediaUpload, action.mediaDownload, action.inboundPolls))
 					a.commitDiscordRealtimeSessionAction(session, func() { a.endBusy(discordRealtimeBusyID) })
 				}
@@ -1395,7 +1402,7 @@ func (a *App) scheduleDiscordRealtimeFailureRetry(session uint64, reason string)
 	}()
 }
 
-func (a *App) commitDiscordRealtimeHealthyStrategy(session uint64) {
+func (a *App) commitDiscordRealtimeHealthyStrategy(session uint64, network string) {
 	if a == nil || a.discordRealtime == nil {
 		return
 	}
@@ -1409,7 +1416,7 @@ func (a *App) commitDiscordRealtimeHealthyStrategy(session uint64) {
 		usingVPN := controller.fallbackVPN
 		controller.mu.Unlock()
 		if usingVPN {
-			a.cacheServiceMethod("discord", FreeAccessMethodVPN, "discord-live-media")
+			a.cacheServiceMethod(network, "discord", FreeAccessMethodVPN, "discord-live-media")
 			cached = true
 			return nil
 		}
@@ -1426,7 +1433,7 @@ func (a *App) commitDiscordRealtimeHealthyStrategy(session uint64) {
 		}
 		for _, method := range rankedMethodsForService("discord") {
 			if method.NativeStrategyID == selected {
-				a.cacheServiceMethod("discord", method.Tag, "discord-live-media")
+				a.cacheServiceMethod(network, "discord", method.Tag, "discord-live-media")
 				cached = true
 				break
 			}
@@ -1439,6 +1446,7 @@ func (a *App) commitDiscordRealtimeHealthyStrategy(session uint64) {
 }
 
 func (a *App) activateDiscordRealtimeFallback(session uint64, reason string) {
+	network := vpnSourceNetworkKey()
 	controller := a.discordRealtime
 	if !a.discordRealtimeSessionActive(controller, session) {
 		return
@@ -1476,7 +1484,7 @@ func (a *App) activateDiscordRealtimeFallback(session uint64, reason string) {
 					controller.initialBusy = false
 				}
 				controller.mu.Unlock()
-				a.cacheServiceMethodWithNextStrategy("discord", FreeAccessMethodVPN, "discord-local-batch-fallback", nextStrategyIndex)
+				a.cacheServiceMethodWithNextStrategy(network, "discord", FreeAccessMethodVPN, "discord-local-batch-fallback", nextStrategyIndex)
 			}
 			return nil
 		})
@@ -1510,7 +1518,7 @@ func (a *App) activateDiscordRealtimeFallback(session uint64, reason string) {
 		controller.initialIdle = time.Time{}
 		controller.automatic = false
 		controller.mu.Unlock()
-		a.cacheServiceMethodWithNextStrategy("discord", NoRouteOutboundTag, "discord-live-media-fallback", nextStrategyIndex)
+		a.cacheServiceMethodWithNextStrategy(network, "discord", NoRouteOutboundTag, "discord-live-media-fallback", nextStrategyIndex)
 		return nil
 	}); err != nil {
 		return

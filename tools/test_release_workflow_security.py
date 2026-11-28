@@ -135,7 +135,7 @@ class FlutterActionPins(unittest.TestCase):
                 text=WORKFLOW.with_name(name).read_text(encoding='utf-8')
                 self.assertEqual(text.count('uses: ./.github/actions/setup-flutter'),1)
                 self.assertNotIn('uses: subosito/flutter-action@',text)
-                self.assertRegex(text,r'uses: \./\.github/actions/setup-flutter\n\s+with:\n\s+flutter-version: "3\.47\.1"\n\s+channel: stable\n\s+cache: true')
+                self.assertRegex(text,r'uses: \./\.github/actions/setup-flutter\n\s+with:\n\s+flutter-version: "3\.50\.1"\n\s+channel: stable\n\s+cache: true')
                 self.assertLess(text.index('uses: actions/checkout@'),text.index('uses: ./.github/actions/setup-flutter'))
 
     def test_vendored_manifest_only_patches_cache_and_preserves_license(self):

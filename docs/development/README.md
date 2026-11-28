@@ -7,6 +7,9 @@
 | Проверить ссылки на файлы проекта | `pwsh -File tools/check-doc-links.ps1` |
 | Проверить общий код источников | `go -C app/mobile/dropocore test ./ownedprofile` |
 | Проверить bootstrap | `pwsh -File scripts/check/bootstrap.ps1` |
+| Проверить сроки, смену сети, повторную запись после ошибки и оба режима восстановления | `go -C app test . -run 'Test(NetworkMemory\|Recovery)' -count=1` |
+| Проверить ключ кэша и смену плана Windows | `go -C app test ./trafficorchestrator -run TestOrdinaryMemo -count=1` |
+| Пересобрать локальный движок сцены WebGL 2 после обновления Three.js | В `tools/android-scene-tests` выполнить `npm ci`, `npm run build:engine` и `npm test`. Для WebGL 1 сцена загружает совместимую версию из того же пакета приложения. |
 | Проверить Flutter | `Push-Location flutter_app`, затем `flutter test` и `Pop-Location` |
 | Собрать Windows | `pwsh -File scripts/build/build.ps1 -Build` |
 | Собрать Android Preview | `pwsh -File scripts/build/build.ps1 -AndroidPreview -AndroidArchitecture universal` |

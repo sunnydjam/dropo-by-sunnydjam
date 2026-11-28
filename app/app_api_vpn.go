@@ -832,7 +832,7 @@ func (a *App) prepareRoutingConfigForStart(configPath, busyID string) error {
 		}
 	}
 	a.updateBusy(busyID, "Сравниваем бесплатные методы с VPN/VLESS подпиской...")
-	cacheApplied, cacheFresh := false, false
+	cacheApplied := false
 	if hasVPNCandidates, err := configHasVPNProbeCandidates(configPath); err != nil {
 		a.writeLog(fmt.Sprintf("[RouteProbe] failed to inspect VPN candidates before start: %v", err))
 	} else if !hasVPNCandidates {
@@ -844,7 +844,6 @@ func (a *App) prepareRoutingConfigForStart(configPath, busyID string) error {
 			a.writeLog(fmt.Sprintf("[RouteProbe] startup VPN comparison failed: %v", err))
 		} else {
 			cacheApplied = true
-			cacheFresh = true
 			if err := a.saveRouteProbeCache(report); err != nil {
 				a.writeLog(fmt.Sprintf("[RouteProbe] failed to save startup comparison cache: %v", err))
 			}
@@ -857,15 +856,11 @@ func (a *App) prepareRoutingConfigForStart(configPath, busyID string) error {
 	if startupRouteProbeCacheApplyEnabled && !cacheApplied {
 		a.updateBusy(busyID, "Применяем сохраненный подбор маршрутов...")
 		var cacheErr error
-		cacheApplied, cacheFresh, cacheErr = a.applyCachedRouteProbeToConfig(configPath, true, activeFreeAccessTags)
+		cacheApplied, _, cacheErr = a.applyCachedRouteProbeToConfig(configPath, activeFreeAccessTags)
 		if cacheErr != nil {
 			a.writeLog(fmt.Sprintf("[RouteProbe] failed to apply discovery cache: %v", cacheErr))
 		} else if cacheApplied {
-			if cacheFresh {
-				a.writeLog("[RouteProbe] fresh discovery cache applied before start")
-			} else {
-				a.writeLog("[RouteProbe] stale discovery cache applied before start")
-			}
+			a.writeLog("[RouteProbe] fresh discovery cache applied before start")
 		} else {
 			a.writeLog("[RouteProbe] no discovery cache available; starting with resilient outbound groups")
 		}

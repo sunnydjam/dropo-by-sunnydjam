@@ -21,6 +21,10 @@ func (a *App) SetCustomVPNService(id, name, domains string, remove bool) map[str
 	defer a.settingsPolicyMu.Unlock()
 	a.vpnLifecycleMu.Lock()
 	defer a.vpnLifecycleMu.Unlock()
+	return a.setCustomVPNServiceLocked(id, name, domains, remove)
+}
+
+func (a *App) setCustomVPNServiceLocked(id, name, domains string, remove bool) map[string]any {
 	failure := func(err error) map[string]any {
 		return map[string]any{"success": false, "error": err.Error()}
 	}

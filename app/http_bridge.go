@@ -44,6 +44,7 @@ var bridgeCallableMethods = map[string]struct{}{
 	"SearchBlockedCatalog":            {},
 	"GetAppConfig":                    {},
 	"SetProtectedRouting":             {},
+	"NetworkMemory":                   {},
 	"RouteRecoverySettings":           {},
 	"SetRouteRecovery":                {},
 	"EditRecoveredRoute":              {},

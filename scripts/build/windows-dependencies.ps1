@@ -140,7 +140,13 @@ function Ensure-WireGuardWindowsDependency {
         }
         Assert-FileSHA256 -Path $candidate -ExpectedSHA256 $entry.Value -Label "WireGuard $($entry.Key)"
     }
+    $licensePath = Join-Path $wireGuardDir 'LICENSE'
+    $licenseUrl = "https://raw.githubusercontent.com/WireGuard/wireguard-windows/v$WireGuardVersion/COPYING"
     if ($complete) {
+        if (-not (Test-Path -LiteralPath $licensePath -PathType Leaf)) {
+            Download-File -Url $licenseUrl -Destination $licensePath
+        }
+        Assert-FileSHA256 -Path $licensePath -ExpectedSHA256 $VersionInfo.wireguard.licenseSha256 -Label 'WireGuard license'
         return
     }
 
@@ -197,7 +203,8 @@ function Ensure-WireGuardWindowsDependency {
             Assert-FileSHA256 -Path $sourceFile -ExpectedSHA256 $entry.Value -Label "WireGuard $($entry.Key)"
             Copy-Item -LiteralPath $sourceFile -Destination (Join-Path $wireGuardDir $entry.Key)
         }
-        Download-File -Url "https://raw.githubusercontent.com/WireGuard/wireguard-windows/v$WireGuardVersion/COPYING" -Destination (Join-Path $wireGuardDir "LICENSE")
+        Download-File -Url $licenseUrl -Destination $licensePath
+        Assert-FileSHA256 -Path $licensePath -ExpectedSHA256 $VersionInfo.wireguard.licenseSha256 -Label 'WireGuard license'
         Write-Host "[OK] Downloaded and verified WireGuard for Windows v$WireGuardVersion" -ForegroundColor Green
     } finally {
         Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue

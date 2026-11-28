@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:dropo/account_session_store.dart';
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const endpoint = 'https://accounts.example.test';

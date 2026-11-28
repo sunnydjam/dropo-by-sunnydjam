@@ -104,6 +104,9 @@ const _englishUi = <String, String>{
   'Добавить сервис': 'Add service',
   'Добавить домен или IP-адрес': 'Add domain or IP address',
   'Защита от блокировок': 'Block protection',
+  'Сетевая память': 'Network memory',
+  'Сохранённые маршруты и сроки их действия': 'Saved routes and expiration',
+  'Временно через VPN': 'Temporarily via VPN',
   'Списки маршрутизации': 'Routing lists',
   'Приложения, защита от блокировок, домены и IP-адреса':
       'Applications, block protection, domains and IP addresses',

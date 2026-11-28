@@ -57,6 +57,7 @@ if tag := selectedOutbound.Tag(); tag == "dropo-recovered" || tag == "dropo-guar
     (Get-Item -LiteralPath $domainFile).IsReadOnly = $false
     [IO.File]::WriteAllText($domainFile,$domain,$utf8)
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'domain-cache.go.txt') -Destination (Join-Path $staged 'route/rule/dropo_domain_cache.go')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'domain-cache_test.go.txt') -Destination (Join-Path $staged 'route/rule/dropo_domain_cache_test.go')
     foreach ($file in @('go.mod','go.sum')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $Work }
     [IO.File]::AppendAllText((Join-Path $Work 'go.mod'), "`nreplace github.com/sagernet/sing-box => ./upstream`n",$utf8)
 }

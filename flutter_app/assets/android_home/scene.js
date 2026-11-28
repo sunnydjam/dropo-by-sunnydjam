@@ -599,7 +599,16 @@
     document.fonts.load('500 34px Caveat').catch(() => []),
   ]) : Promise.resolve();
   const images = Promise.all(Object.entries(window.DropoArt).map(async ([key, url]) => [key, await loadImage(url)]));
-  Promise.all([images, fonts]).then(([pairs]) => {
+  // Reuse the scene canvas so capability detection does not allocate an extra GPU context.
+  const gl2 = canvas.getContext('webgl2', {alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'low-power'});
+  const engine = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = gl2 ? 'vendor/three-0.187.0.min.js' : 'vendor/three-0.160.1.min.js';
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('3D engine unavailable'));
+    document.head.appendChild(script);
+  });
+  Promise.all([images, fonts, engine]).then(([pairs]) => {
     initWorld(Object.fromEntries(pairs));ready=true;lastView=restingView(connectionState());
     setPhase(connectionState()==='connecting'?'idle':connectionState());reconcile();lastPaint=-Infinity;wake();
   }).catch(error=>{status.textContent=text('Не удалось запустить сцену', 'Could not load the scene');main.dataset.error=error.message;ready=false;if(raf)cancelAnimationFrame(raf);raf=0;send('failed');});

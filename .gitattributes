@@ -8,5 +8,6 @@
 /tools/runtime-source/recovery.go.txt text eol=lf
 /tools/runtime-source/recovery_test.go.txt text eol=lf
 /tools/runtime-source/domain-cache.go.txt text eol=lf
+/tools/runtime-source/domain-cache_test.go.txt text eol=lf
 /tools/runtime-source/recovery-overlay.ps1 text eol=lf
 /dependencies/filters/*.lst text eol=lf

@@ -45,6 +45,8 @@ type clientQuickCheckService struct {
 	Regional        bool
 	EndpointOnly    bool
 	TLSReachability bool
+	TelegramWeb     bool
+	systemRoute     func(context.Context, string) error
 	DiscoveryIssuer string
 	ProviderProbe   aicatalog.Probe
 }
@@ -117,7 +119,9 @@ var clientQuickCheckServices = []clientQuickCheckService{
 	{Index: 22, Name: "LinkedIn", URL: "https://www.linkedin.com", Category: "Blocked"},
 	{Index: 23, Name: "Spotify", URL: "https://open.spotify.com", Category: "Blocked"},
 	{Index: 24, Name: "Twitch", URL: "https://www.twitch.tv", Category: "Blocked"},
-	{Index: 25, Name: "Telegram", URL: "https://telegram.org", Category: "Blocked"},
+	{Index: 25, Name: "Telegram Web K", URL: telegramWebPage, Category: "Blocked", TelegramWeb: true},
+	{Index: 61, Name: "Telegram Web K · сообщения (DC2)", URL: "wss://kws2.web.telegram.org/apiws", Category: "Blocked", TelegramWeb: true},
+	{Index: 62, Name: "Telegram Web K · медиа (DC4)", URL: "wss://kws4-1.web.telegram.org/apiws", Category: "Blocked", TelegramWeb: true},
 	{Index: 26, Name: "Signal", URL: "https://signal.org", Category: "Blocked"},
 	{Index: 27, Name: "WhatsApp Web", URL: "https://web.whatsapp.com", Category: "Blocked"},
 	{Index: 28, Name: "WhatsApp CDN", URL: "https://static.whatsapp.net", Category: "Blocked"},
@@ -216,6 +220,18 @@ func (a *App) runClientQuickCheck(deep, readOnly bool, serviceCatalog []clientQu
 	}
 	services = denseClientQuickCheckServices(services)
 	proxyURL, vpnCommand := a.quickCheckProxyURL()
+	if vpnCommand != nil && NormalizeRoutingMode(settings.RoutingMode) == RoutingModeAllTraffic {
+		routeCheck := telegramQuickCheckSystemRoute(vpnCommand.Args[3])
+		for i := range services {
+			svc := &services[i]
+			if svc.TelegramWeb && svc.ExpectedRoute == clientQuickCheckRouteVPN {
+				target, _ := url.Parse(svc.URL)
+				if target != nil && !protectedServiceHost(target.Hostname()) && !hostInCustomVPNList(target.Hostname(), settings.CustomVPNServices) {
+					svc.systemRoute = routeCheck
+				}
+			}
+		}
+	}
 	results := make([]clientQuickCheckResult, len(services))
 	directClient := newQuickCheckHTTPClient(nil, settings.CustomVPNServices...)
 	var proxyClient *http.Client
@@ -512,7 +528,7 @@ func runSingleClientQuickCheck(
 	} else if expectedRoute == "" {
 		expectedRoute = clientQuickCheckRouteDirect
 	}
-	endpointOnly := svc.EndpointOnly || expectedRoute == clientQuickCheckRouteRU
+	endpointOnly := svc.EndpointOnly || svc.TelegramWeb || expectedRoute == clientQuickCheckRouteRU
 
 	var normal clientQuickHTTPResult
 	var proxy clientQuickHTTPResult
@@ -575,6 +591,14 @@ func runSingleClientQuickCheck(
 	if endpointOnly {
 		checkScope = "endpoint_reachability"
 	}
+	if success && svc.systemRoute != nil && expectedRoute == clientQuickCheckRouteVPN {
+		if err := svc.systemRoute(ctx, svc.URL); err != nil {
+			success = false
+			statusText = "TUN_ROUTE_FAIL"
+			checkScope = "windows_ipv4_route"
+			normal.Error = err.Error()
+		}
+	}
 
 	return clientQuickCheckResult{
 		Index:         svc.Index,
@@ -622,6 +646,9 @@ func quickCheckRetryableError(errText string) bool {
 }
 
 func invokeQuickCheckURL(ctx context.Context, client *http.Client, svc clientQuickCheckService) clientQuickHTTPResult {
+	if svc.TelegramWeb {
+		return checkTelegramWeb(ctx, client, svc.URL)
+	}
 	startedAt := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, svc.URL, nil)
 	if err != nil {

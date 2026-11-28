@@ -22,7 +22,7 @@ const (
 	androidConfigSchema     = "android-package-routing-v33-protected-ai"
 )
 
-const androidSingBoxVersion = "1.14.4"
+const androidSingBoxVersion = "1.14.6"
 
 var safeTagChars = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
 

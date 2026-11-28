@@ -259,6 +259,13 @@ class _MinimalSettingsPage extends StatelessWidget {
           'Приложения, защита от блокировок, домены и IP-адреса',
           Icons.tune,
         ),
+        if (Platform.isWindows)
+          (
+            'network-memory',
+            'Сетевая память',
+            'Сохранённые маршруты и сроки их действия',
+            Icons.history,
+          ),
         ('help', 'Помощь', 'Решение проблем и диагностика', Icons.help_outline),
       ],
     };

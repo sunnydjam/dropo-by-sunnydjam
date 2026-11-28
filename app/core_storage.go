@@ -108,7 +108,7 @@ type GlobalAppSettings struct {
 	ActiveProfileID int `json:"active_profile_id"`
 
 	// WireGuard settings
-	WireGuardVersion string `json:"wireguard_version"` // Native WireGuard version (e.g., "0.5.3")
+	WireGuardVersion string `json:"wireguard_version"` // Native WireGuard version (e.g., "1.1.1")
 }
 
 // SettingsFile represents the complete settings.json structure.

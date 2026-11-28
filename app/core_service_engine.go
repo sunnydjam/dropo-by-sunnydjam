@@ -202,12 +202,17 @@ func (a *App) loadServiceStrategyCache() map[string]serviceStrategyCacheEntry {
 	if file.StrategiesVersion != serviceStrategiesVersion() {
 		return out
 	}
-	fingerprint := currentNetworkFingerprint()
+	fingerprint := vpnSourceNetworkKey()
+	now := time.Now()
 	for tag, entry := range file.Services {
+		// Earlier releases could certify Discord from UDP discovery alone.
+		if tag == "discord" && entry.Source == "native-multi-target-selector" {
+			continue
+		}
 		if entry.MethodTag == "" {
 			continue
 		}
-		if entry.NetworkFingerprint != "" && fingerprint != "" && entry.NetworkFingerprint != fingerprint {
+		if fingerprint == "" || entry.NetworkFingerprint != fingerprint || !validRouteMemoryTime(entry.UpdatedAt, now) {
 			continue
 		}
 		// A fallback is safe for bootstrap, but every new connected session removes
@@ -233,11 +238,11 @@ func (a *App) loadServiceStrategyCache() map[string]serviceStrategyCacheEntry {
 	return out
 }
 
-func (a *App) cacheServiceMethod(serviceTag, methodTag, source string) {
-	a.cacheServiceMethodWithNextStrategy(serviceTag, methodTag, source, -1)
+func (a *App) cacheServiceMethod(network, serviceTag, methodTag, source string) {
+	a.cacheServiceMethodWithNextStrategy(network, serviceTag, methodTag, source, -1)
 }
 
-func (a *App) cacheServiceMethodWithNextStrategy(serviceTag, methodTag, source string, nextStrategyIndex int) {
+func (a *App) cacheServiceMethodWithNextStrategy(network, serviceTag, methodTag, source string, nextStrategyIndex int) {
 	path := a.serviceStrategyCachePath()
 	if path == "" || serviceTag == "" || methodTag == "" {
 		return
@@ -245,6 +250,9 @@ func (a *App) cacheServiceMethodWithNextStrategy(serviceTag, methodTag, source s
 	a.serviceStrategyCacheMu.Lock()
 	defer a.serviceStrategyCacheMu.Unlock()
 
+	if network == "" || network != vpnSourceNetworkKey() {
+		return
+	}
 	file := serviceStrategyCacheFile{Version: serviceStrategyCacheVersion, Services: map[string]serviceStrategyCacheEntry{}}
 	if data, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(data, &file)
@@ -260,13 +268,13 @@ func (a *App) cacheServiceMethodWithNextStrategy(serviceTag, methodTag, source s
 		State:              serviceStrategyStateWorking,
 		Source:             source,
 		UpdatedAt:          now,
-		NetworkFingerprint: currentNetworkFingerprint(),
+		NetworkFingerprint: network,
 	}
 	if isFreeAccessFallbackTag(methodTag) {
 		entry.State = serviceStrategyStateFallback
 		if nextStrategyIndex >= 0 {
 			entry.NextStrategyIndex = normalizeServiceStrategyIndex(serviceTag, nextStrategyIndex)
-		} else if previous.NetworkFingerprint == "" || entry.NetworkFingerprint == "" || previous.NetworkFingerprint == entry.NetworkFingerprint {
+		} else if entry.NetworkFingerprint != "" && previous.NetworkFingerprint == entry.NetworkFingerprint && validRouteMemoryTime(previous.UpdatedAt, now) {
 			entry.NextStrategyIndex = normalizeServiceStrategyIndex(serviceTag, previous.NextStrategyIndex)
 		}
 	}
@@ -283,12 +291,12 @@ func (a *App) cacheServiceMethodWithNextStrategy(serviceTag, methodTag, source s
 // cacheWebValidatedServiceMethod records ordinary HTTP-validated services.
 // Discord is intentionally excluded: its strategy is only working after the
 // realtime monitor proves sustained bidirectional media on the same policy.
-func (a *App) cacheWebValidatedServiceMethod(serviceTag, methodTag, source string) {
+func (a *App) cacheWebValidatedServiceMethod(network, serviceTag, methodTag, source string) {
 	if strings.EqualFold(strings.TrimSpace(serviceTag), "discord") {
 		a.writeLog("[FreeAccess] discord web/API precheck passed; waiting for live voice media before caching the strategy")
 		return
 	}
-	a.cacheServiceMethod(serviceTag, methodTag, source)
+	a.cacheServiceMethod(network, serviceTag, methodTag, source)
 }
 
 func (a *App) removeServiceStrategyCacheEntry(serviceTag string) {
@@ -1069,6 +1077,7 @@ func (a *App) preferredCommonBlockedFallback() string {
 }
 
 func (a *App) applyCommonBlockedFallback(method string) {
+	network := vpnSourceNetworkKey()
 	if method == "" {
 		method = a.preferredCommonBlockedFallback()
 	}
@@ -1079,7 +1088,7 @@ func (a *App) applyCommonBlockedFallback(method string) {
 	persisted := a.persistCommonBlockedFallback(outbound)
 	switched := a.switchOutboundSelector(SmartBypassGroupTag, outbound)
 	if persisted || switched {
-		a.cacheServiceMethod(commonBlockedServiceTag, method, "common-fallback")
+		a.cacheServiceMethod(network, commonBlockedServiceTag, method, "common-fallback")
 		a.writeLog(fmt.Sprintf("[FreeAccess] bundled blocked catalog fallback -> %s (live=%t persisted=%t)", outbound, switched, persisted))
 	}
 }
@@ -1112,6 +1121,7 @@ func (a *App) persistCommonBlockedFallback(outboundTag string) bool {
 }
 
 func (a *App) selectCommonBlockedStrategy(busyID string, selections map[string]serviceWinwsSelection, session uint64) error {
+	network := vpnSourceNetworkKey()
 	catalog, err := a.loadBlockedCatalogCached()
 	if err != nil {
 		return err
@@ -1130,7 +1140,7 @@ func (a *App) selectCommonBlockedStrategy(busyID string, selections map[string]s
 	current := selections[commonBlockedServiceTag].Method
 	methods := commonBlockedSearchLadder(current)
 	runner := nativeProbeRunner{}
-	controller := nativeTrialController{manager: a.trafficEngine}
+	controller := nativeTrialController{app: a, session: session, network: network, revision: a.trafficEngine.CurrentPlan().Revision}
 	probeNames := make([]string, 0, len(targets))
 	for _, target := range targets {
 		probeNames = append(probeNames, strings.TrimPrefix(strings.TrimSuffix(target.URL, "/"), "https://"))
@@ -1184,7 +1194,7 @@ func (a *App) selectCommonBlockedStrategy(busyID string, selections map[string]s
 		}
 		selections[commonBlockedServiceTag] = serviceWinwsSelection{ServiceTag: commonBlockedServiceTag, Method: method}
 		_ = a.persistCommonBlockedFallback("direct")
-		a.cacheServiceMethod(commonBlockedServiceTag, method.Tag, "common-random-four")
+		a.cacheServiceMethod(network, commonBlockedServiceTag, method.Tag, "common-random-four")
 		a.writeLog(fmt.Sprintf("[FreeAccess] common blocked strategy = %s; all 4 random domains passed", method.Label))
 		return nil
 	}
@@ -1353,6 +1363,7 @@ func (a *App) firstRunServiceSearch(
 	session uint64,
 	batch serviceStrategyValidationBatch,
 ) ([]string, error) {
+	network := vpnSourceNetworkKey()
 	ladders := make(map[string][]ServiceBypassMethod, len(needSearch))
 	maxRounds := 0
 	extendedCampaign := false
@@ -1383,7 +1394,7 @@ func (a *App) firstRunServiceSearch(
 		if extendedCampaign && time.Now().After(campaignDeadline) {
 			for _, tag := range pending {
 				if err := a.commitRouteStrategySession(session, func() error {
-					a.applyServiceFreeFallback(tag, nextServiceStrategyIndexAfterLadder(tag, ladders[tag]))
+					a.applyServiceFreeFallback(network, tag, nextServiceStrategyIndexAfterLadder(tag, ladders[tag]))
 					return nil
 				}); err != nil {
 					return pending, err
@@ -1435,7 +1446,7 @@ func (a *App) firstRunServiceSearch(
 					if tag == "discord" {
 						a.seedDiscordRealtimeStrategyAttempts(ladders[tag], round)
 					}
-					a.cacheWebValidatedServiceMethod(tag, selections[tag].Method.Tag, "startup-validation")
+					a.cacheWebValidatedServiceMethod(network, tag, selections[tag].Method.Tag, "startup-validation")
 					if !a.switchServiceRoute(tag, "direct") {
 						return fmt.Errorf("activate confirmed startup strategy for %s", tag)
 					}
@@ -1486,7 +1497,7 @@ func (a *App) firstRunServiceSearch(
 					if tag == "discord" {
 						a.seedDiscordRealtimeStrategyAttempts(ladders[tag], round)
 					}
-					a.applyServiceFreeFallback(tag, nextServiceStrategyIndexAfterLadder(tag, ladders[tag]))
+					a.applyServiceFreeFallback(network, tag, nextServiceStrategyIndexAfterLadder(tag, ladders[tag]))
 					return nil
 				}); err != nil {
 					return pending, err
@@ -1875,7 +1886,7 @@ func (a *App) probeServicesThroughEngineForSession(serviceTags []string, session
 // the VPN subscription when one exists, otherwise leaves it direct. In pure
 // Windows Unified without a subscription this means the service stays direct
 // for the rest of this session; the next session continues at the saved cursor.
-func (a *App) applyServiceFreeFallback(serviceTag string, nextStrategyIndex ...int) {
+func (a *App) applyServiceFreeFallback(network, serviceTag string, nextStrategyIndex ...int) {
 	configPath := ""
 	if a.storage != nil {
 		configPath = a.storage.ActiveConfigFilePath()
@@ -1902,7 +1913,7 @@ func (a *App) applyServiceFreeFallback(serviceTag string, nextStrategyIndex ...i
 			Success:     true,
 		})
 		switched := a.switchServiceToVPNFallback(serviceTag)
-		a.cacheServiceMethodWithNextStrategy(serviceTag, FreeAccessMethodVPN, "fallback-vpn", nextIndex)
+		a.cacheServiceMethodWithNextStrategy(network, serviceTag, FreeAccessMethodVPN, "fallback-vpn", nextIndex)
 		switch {
 		case switched:
 			a.writeLog(fmt.Sprintf("[FreeAccess] %s (%s-blocked) routed to VPN subscription fallback", serviceTag, blockType))
@@ -1913,7 +1924,7 @@ func (a *App) applyServiceFreeFallback(serviceTag string, nextStrategyIndex ...i
 		}
 		return
 	}
-	a.cacheServiceMethodWithNextStrategy(serviceTag, NoRouteOutboundTag, "no-working-route", nextIndex)
+	a.cacheServiceMethodWithNextStrategy(network, serviceTag, NoRouteOutboundTag, "no-working-route", nextIndex)
 	a.applyServiceFallbackSelectionToConfig(configPath, routeProbeServiceResult{Tag: serviceTag, MethodTag: NoRouteOutboundTag, Success: true})
 	a.switchServiceRoute(serviceTag, NoRouteOutboundTag)
 	if serviceTag == "discord" {
@@ -1947,6 +1958,7 @@ func (a *App) applyServiceFallbackSelectionToConfig(configPath string, result ro
 // VPN/direct. Runs under the discovery lock so the quick-check feedback guard
 // suppresses spurious re-triggers.
 func (a *App) retunePerServiceStrategy(serviceTag, reason string, session uint64) error {
+	network := vpnSourceNetworkKey()
 	if !a.routeStrategySessionActive(session) {
 		return errRouteStrategySessionExpired
 	}
@@ -2015,7 +2027,7 @@ func (a *App) retunePerServiceStrategy(serviceTag, reason string, session uint64
 				return errRouteStrategySessionExpired
 			}
 			if err := a.commitRouteStrategySession(session, func() error {
-				a.cacheWebValidatedServiceMethod(serviceTag, selection.Method.Tag, "fallback-recovery")
+				a.cacheWebValidatedServiceMethod(network, serviceTag, selection.Method.Tag, "fallback-recovery")
 				if !a.switchServiceRoute(serviceTag, "direct") {
 					return fmt.Errorf("restore %s selector to confirmed transparent route", serviceTag)
 				}
@@ -2059,7 +2071,7 @@ func (a *App) retunePerServiceStrategy(serviceTag, reason string, session uint64
 	if ok {
 		selections[serviceTag] = serviceWinwsSelection{ServiceTag: serviceTag, HostlistPath: selections[serviceTag].HostlistPath, Method: method}
 		if err := a.commitRouteStrategySession(session, func() error {
-			a.cacheWebValidatedServiceMethod(serviceTag, method.Tag, "retune")
+			a.cacheWebValidatedServiceMethod(network, serviceTag, method.Tag, "retune")
 			return nil
 		}); err != nil {
 			return err
@@ -2072,7 +2084,7 @@ func (a *App) retunePerServiceStrategy(serviceTag, reason string, session uint64
 	} else {
 		nextIndex := nextServiceStrategyIndexAfterAttemptWindow(serviceTag, selection.Method.Tag, maxAutomaticServiceStrategies)
 		if err := a.commitRouteStrategySession(session, func() error {
-			a.applyServiceFreeFallback(serviceTag, nextIndex)
+			a.applyServiceFreeFallback(network, serviceTag, nextIndex)
 			return nil
 		}); err != nil {
 			return err

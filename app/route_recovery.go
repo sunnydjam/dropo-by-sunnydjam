@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ const recoverySoft = 12 * time.Hour
 const recoveryHard = 24 * time.Hour
 const recoverySet = "dropo-recovery-hosts"
 const recoveryLimit = 256
+const recoveryNetworkLimit = 4
 
 func clearRecoverySnapshot(dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -28,6 +30,7 @@ func clearRecoverySnapshot(dir string) error {
 type recoveryEntry struct {
 	Host      string    `json:"host"`
 	Confirmed time.Time `json:"confirmed"`
+	Expires   time.Time `json:"expires"`
 }
 type recoveryHistory map[string]map[string]time.Time
 type recoveryResult uint8
@@ -44,6 +47,7 @@ type routeRecovery struct {
 	mu          sync.Mutex
 	ctx         context.Context
 	cancel      context.CancelFunc
+	viewID      string
 	network     string
 	networkKey  func() string
 	enabled     bool
@@ -60,6 +64,7 @@ type routeRecovery struct {
 	report      func(string)
 	published   []string
 	initialized bool
+	dirty       bool
 	ready       atomic.Bool
 	editing     bool
 	exclude     []any
@@ -69,7 +74,7 @@ type recoveryJob struct{ cancel context.CancelFunc }
 func newRouteRecovery(dir, token string, enabled bool, network func() string, allowed func(string) bool, probe func(context.Context, string) recoveryResult, report func(string), exclude ...any) (*routeRecovery, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &routeRecovery{
-		dir: dir, token: token, enabled: enabled,
+		dir: dir, token: token, enabled: enabled, viewID: rand.Text(),
 		networkKey: network, network: network(), allowed: allowed, exclude: exclude,
 		probe: probe, report: report, ctx: ctx, cancel: cancel, now: time.Now,
 		slots: make(chan struct{}, 2), history: recoveryHistory{},
@@ -122,7 +127,7 @@ func (r *routeRecovery) prune() bool {
 			changed = true
 		}
 	}
-	for len(r.history) > 4 {
+	for len(r.history) > recoveryNetworkLimit {
 		var oldest string
 		var last time.Time
 		found := false
@@ -187,6 +192,7 @@ func (r *routeRecovery) save() error {
 	if err == nil {
 		err = atomicWriteFile(filepath.Join(r.dir, "recovery-history.json"), raw, 0600)
 	}
+	r.dirty = err != nil
 	return err
 }
 func (r *routeRecovery) cancelJobs() {
@@ -198,27 +204,32 @@ func (r *routeRecovery) cancelJobs() {
 	r.attempts = nil
 }
 func (r *routeRecovery) refreshNetwork(changedUnknown ...bool) {
-	key := r.networkKey()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ctx.Err() != nil {
 		return
 	}
-	if r.network != key || key == "" && len(changedUnknown) > 0 && changedUnknown[0] {
-		r.cancelJobs()
-		delete(r.history, "")
-		r.network = key
-	}
+	r.syncNetworkLocked(len(changedUnknown) > 0 && changedUnknown[0])
 	changed := r.prune()
 	if err := r.publish(); err != nil {
 		r.report(err.Error())
 	}
-	if changed {
+	if changed || r.dirty {
 		if err := r.save(); err != nil {
 			r.report(err.Error())
 		}
 	}
 }
+func (r *routeRecovery) syncNetworkLocked(unknownChanged bool) {
+	key := r.networkKey()
+	if key != r.network || (key == "" && unknownChanged) {
+		r.cancelJobs()
+		delete(r.history, "")
+		r.network = key
+		r.viewID = rand.Text()
+	}
+}
+
 func (r *routeRecovery) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -235,7 +246,13 @@ func (r *routeRecovery) suspend() {
 func (r *routeRecovery) setEnabled(on bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.syncNetworkLocked(false)
 	prior := r.enabled
+	if r.prune() || r.dirty {
+		if err := r.save(); err != nil {
+			r.report(err.Error())
+		}
+	}
 	r.enabled = on
 	if err := r.publish(); err != nil {
 		r.enabled = prior
@@ -252,6 +269,10 @@ func (r *routeRecovery) signal(event, host string, force bool) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.signalLocked(event, host, force)
+}
+
+func (r *routeRecovery) signalLocked(event, host string, force bool) bool {
 	if !r.enabled || r.editing || !r.ready.Load() || r.ctx.Err() != nil {
 		return false
 	}

@@ -10,7 +10,7 @@ const _atlasMuted = Color(0xFFADB8C2);
 const _atlasMint = Color(0xFF5CF0B0);
 
 class _RoutingReveal extends StatelessWidget {
-  const _RoutingReveal({required this.motion, required this.child});
+  const _RoutingReveal({super.key, required this.motion, required this.child});
   final Widget child;
   final bool motion;
   @override
@@ -34,6 +34,7 @@ class _RoutingReveal extends StatelessWidget {
 
 class _AtlasHomeLayout extends StatelessWidget {
   const _AtlasHomeLayout({
+    this.motion = true,
     required this.connection,
     required this.routes,
     required this.notices,
@@ -43,6 +44,7 @@ class _AtlasHomeLayout extends StatelessWidget {
     this.noticeLabel = 'Сообщения',
     this.turboOffer,
   });
+  final bool motion;
   final Widget connection, routes;
   final Widget? notices;
   final Widget? updateNotice;
@@ -147,6 +149,7 @@ class _AtlasHomeLayout extends StatelessWidget {
             left: 12,
             right: 12,
             child: _AtlasNoticeOverlay(
+              motion: motion,
               identity: notices!.key,
               collapsedLabel: noticeLabel,
               maxHeight:

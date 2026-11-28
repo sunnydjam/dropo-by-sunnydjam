@@ -281,9 +281,12 @@ class _BlockedCatalogPageState extends State<_BlockedCatalogPage> {
         TextField(
           controller: searchText,
           maxLength: 253,
-          buildCounter:
-              (_, {required currentLength, required isFocused, maxLength}) =>
-                  null,
+          buildCounter: (
+            _, {
+            required currentLength,
+            required isFocused,
+            maxLength,
+          }) => null,
           decoration: _catalogSearchDecoration(
             'Поиск домена, IP или подсети',
             onClear: searchText.text.isEmpty
@@ -354,13 +357,6 @@ class _BlockedCatalogPageState extends State<_BlockedCatalogPage> {
           },
         ),
         if (editError.isNotEmpty) Text(editError),
-        if (Platform.isWindows)
-          _TemporaryRoutes(
-            bridge: widget.bridge,
-            onPermanent: () => setState(() {
-              page = fetch(query);
-            }),
-          ),
         _CatalogAddButton(
           buttonKey: const ValueKey('add-personal-address'),
           label: 'Добавить домен или IP-адрес',
@@ -379,15 +375,14 @@ class _BlockedCatalogPageState extends State<_BlockedCatalogPage> {
 }
 
 class _TemporaryRoutes extends StatefulWidget {
-  const _TemporaryRoutes({required this.bridge, required this.onPermanent});
+  const _TemporaryRoutes({required this.bridge});
   final CoreBridge bridge;
-  final VoidCallback onPermanent;
   @override
   State<_TemporaryRoutes> createState() => _TemporaryRoutesState();
 }
 
 class _TemporaryRoutesState extends State<_TemporaryRoutes> {
-  bool expanded = false, busy = false;
+  bool busy = false;
   Timer? refresh;
   Map<String, dynamic>? state;
   String error = '';
@@ -409,7 +404,12 @@ class _TemporaryRoutesState extends State<_TemporaryRoutes> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = _cleanError(e));
+      if (mounted) {
+        setState(() {
+          state = null;
+          error = _cleanError(e);
+        });
+      }
     } finally {
       busy = false;
     }
@@ -429,19 +429,6 @@ class _TemporaryRoutesState extends State<_TemporaryRoutes> {
           data['error']?.toString() ?? 'Не удалось изменить маршрут',
         );
       }
-      if (method == 'SetPersonalAddress') {
-        if (mounted) widget.onPermanent();
-        final removed = await widget.bridge.callMap(
-          'EditRecoveredRoute',
-          args: [args.first, 'remove'],
-        );
-        if (removed['success'] != true) {
-          throw StateError(
-            removed['error']?.toString() ??
-                'Не удалось удалить временную запись',
-          );
-        }
-      }
       busy = false;
       if (mounted) await load();
     } catch (e) {
@@ -458,66 +445,190 @@ class _TemporaryRoutesState extends State<_TemporaryRoutes> {
   }
 
   @override
-  Widget build(BuildContext context) => ExpansionTile(
-    title: const Text('Временно через VPN'),
-    onExpansionChanged: (open) {
-      refresh?.cancel();
-      setState(() => expanded = open);
-      if (open) {
-        unawaited(load());
-        refresh = Timer.periodic(const Duration(seconds: 15), (_) => load());
-      }
-    },
-    children: [
-      if (expanded && state == null && error.isEmpty)
-        const LinearProgressIndicator(),
-      if (error.isNotEmpty) Text(error),
-      if (state != null) ...[
-        SwitchListTile(
-          title: const Text('Автоматически восстанавливать доступ'),
-          subtitle: const Text(
-            'Если сайт доступен только через VPN, запомнить его для этой сети на 12–24 часа.',
-          ),
-          value: state!['enabled'] == true,
-          onChanged: busy ? null : (on) => change('SetRouteRecovery', [on]),
-        ),
-        if ((state!['items'] as List? ?? []).isEmpty)
-          const ListTile(title: Text('Для этой сети временных маршрутов нет')),
-        for (final item in (state!['items'] as List? ?? []).whereType<Map>())
-          ListTile(
-            leading: const Icon(Icons.timer_outlined),
-            title: Text(item['host'].toString()),
-            subtitle: Text(_expiry(item['confirmed'].toString())),
-            trailing: PopupMenuButton<String>(
-              enabled: !busy,
-              onSelected: (action) => action == 'keep'
-                  ? change('SetPersonalAddress', [item['host'], false])
-                  : change('EditRecoveredRoute', [item['host'], action]),
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'check',
-                  enabled:
-                      state!['connected'] == true && state!['enabled'] == true,
-                  child: const Text('Проверить сейчас'),
-                ),
-                const PopupMenuItem(
-                  value: 'keep',
-                  child: Text('Всегда через VPN'),
-                ),
-                const PopupMenuItem(value: 'remove', child: Text('Удалить')),
-              ],
+  void initState() {
+    super.initState();
+    unawaited(load());
+    refresh = Timer.periodic(const Duration(seconds: 15), (_) => load());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final networkView = state?['networkView'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (state == null && error.isEmpty) const LinearProgressIndicator(),
+        if (error.isNotEmpty) Text(error),
+        if (state != null) ...[
+          SwitchListTile(
+            title: const Text('Автоматически восстанавливать доступ'),
+            subtitle: const Text(
+              'Если сайт доступен только через VPN, запомнить его для этой сети на 12–24 часа.',
             ),
+            value: state!['enabled'] == true,
+            onChanged: busy ? null : (on) => change('SetRouteRecovery', [on]),
           ),
+          if ((state!['items'] as List? ?? []).isEmpty)
+            const ListTile(
+              title: Text('Для этой сети временных маршрутов нет'),
+            ),
+          for (final item in (state!['items'] as List? ?? []).whereType<Map>())
+            _CatalogRow(
+              icon: const Icon(Icons.timer_outlined),
+              key: ValueKey('temporary-${item['host']}'),
+              title: item['host'].toString(),
+              subtitle: _expiry(item['expires'].toString()),
+              actions: PopupMenuButton<String>(
+                key: ValueKey(networkView),
+                enabled: !busy,
+                onSelected: (action) => change('EditRecoveredRoute', [
+                  item['host'],
+                  action,
+                  networkView,
+                ]),
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'check',
+                    enabled:
+                        state!['connected'] == true &&
+                        state!['enabled'] == true,
+                    child: const Text('Проверить сейчас'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'keep',
+                    child: Text('Всегда через VPN'),
+                  ),
+                  const PopupMenuItem(value: 'remove', child: Text('Удалить')),
+                ],
+              ),
+            ),
+        ],
       ],
-    ],
-  );
+    );
+  }
 
   String _expiry(String iso) {
-    final end = DateTime.tryParse(
-      iso,
-    )?.add(const Duration(hours: 24)).toLocal();
+    final end = DateTime.tryParse(iso)?.toLocal();
     if (end == null) return 'Сбой прямого соединения';
     return 'Сбой прямого соединения · до ${end.day}.${end.month} ${end.hour}:${end.minute.toString().padLeft(2, '0')}';
+  }
+}
+
+class _NetworkMemoryPage extends StatefulWidget {
+  const _NetworkMemoryPage({required this.bridge});
+  final CoreBridge bridge;
+
+  @override
+  State<_NetworkMemoryPage> createState() => _NetworkMemoryPageState();
+}
+
+class _NetworkMemoryPageState extends State<_NetworkMemoryPage> {
+  late final Timer timer;
+  Map<String, dynamic>? snapshot;
+  String error = '';
+  bool loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(load());
+    timer = Timer.periodic(const Duration(seconds: 15), (_) => load());
+  }
+
+  Future<void> load() async {
+    if (loading) return;
+    loading = true;
+    try {
+      final data = await widget.bridge.callMap('NetworkMemory');
+      if (data['success'] != true) {
+        throw StateError(data['error']?.toString() ?? 'Ошибка чтения');
+      }
+      if (mounted) {
+        setState(() {
+          snapshot = data;
+          error = '';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          snapshot = null;
+          error = _cleanError(e);
+        });
+      }
+    } finally {
+      loading = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (error.isNotEmpty) return Text(error);
+    final data = snapshot;
+    if (data == null) return const LinearProgressIndicator();
+    final limits = data['limits'] as Map;
+    final items = (data['items'] as List).whereType<Map>();
+    final strategies = (data['strategies'] as List).whereType<Map>();
+    final source = data['source'] as String?;
+    String until(dynamic value) {
+      final date = DateTime.tryParse(value.toString())?.toLocal();
+      if (date == null) return '';
+      final locale = MaterialLocalizations.of(context);
+      return '${locale.formatCompactDate(date)} ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(date))}';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Текущая сеть · автоматическое восстановление ${data['enabled'] == true ? 'включено' : 'выключено'}',
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Временный маршрут действует до ${limits['domainHours']} ч после подтверждения. Через ${limits['recheckHours']} ч первое обращение запускает перепроверку. Если прямой доступ восстановился, запись удаляется. Лимит — ${limits['domains']} доменов на сеть и ${limits['networks']} сети.',
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Результаты подбора стратегий действуют ${limits['strategyHours']} ч в той же сети и сбрасываются при изменении каталога стратегий. Последний успешный VPN-источник запоминается для ${limits['sourceNetworks']} сетей и проверяется при подключении. Для неопознанной сети временные домены живут только в текущем сеансе.',
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'При обновлении списка доменов быстрые результаты сопоставления в оперативной памяти пересчитываются. История посещений на диск не записывается.',
+        ),
+        const Divider(),
+        if (items.isEmpty && strategies.isEmpty && source == null)
+          const Text('Для этой сети записей пока нет'),
+        for (final item in items)
+          _CatalogRow(
+            title: item['host'].toString(),
+            icon: const Icon(Icons.timer_outlined),
+            subtitle: 'Временно через VPN · до ${until(item['expires'])}',
+          ),
+        for (final item in strategies)
+          _CatalogRow(
+            title: item['name'].toString(),
+            icon: const Icon(Icons.alt_route),
+            subtitle:
+                '${switch (item['kind']) {
+                  'fallback' => 'Резерв',
+                  'probe' => 'Проверка маршрута',
+                  _ => 'Стратегия',
+                }} · ${item['method']} · до ${until(item['expires'])}',
+          ),
+        if (source != null)
+          _CatalogRow(
+            title: source,
+            icon: const Icon(Icons.vpn_lock_outlined),
+            subtitle: 'Последний успешный VPN-источник',
+          ),
+      ],
+    );
   }
 }
 
@@ -698,9 +809,8 @@ class _ApplicationBindingDialogState extends State<_ApplicationBindingDialog> {
 
   Future<void> pick() async {
     try {
-      final selected = await const MethodChannel(
-        'dropo/application_picker',
-      ).invokeMethod<String>('pickExecutable');
+      final selected = await const MethodChannel('dropo/application_picker')
+          .invokeMethod<String>('pickExecutable');
       if (mounted && selected != null) setState(() => path.text = selected);
     } catch (e) {
       if (mounted) setState(() => error = _cleanError(e));

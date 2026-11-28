@@ -24,7 +24,7 @@ jobs:
           # Validate submitted history, excluding GitHub's temporary PR merge
           # commit. The actual commits must still pass the full metadata guard.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache: false
@@ -73,7 +73,7 @@ jobs:
       - name: Check Windows upload key safety guards
         shell: pwsh
         run: ./tools/test-android-upload-signing.ps1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache-dependency-path: |
@@ -94,7 +94,7 @@ jobs:
           }
           go vet ./...
           if ($LASTEXITCODE -ne 0) { throw "Desktop Go vet failed" }
-          go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           if ($LASTEXITCODE -ne 0) { throw "Desktop govulncheck failed" }
       - name: Bootstrap tests and vet
         shell: pwsh
@@ -150,7 +150,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-flutter
         with:
-          flutter-version: "3.47.1"
+          flutter-version: "3.50.1"
           channel: stable
           cache: true
       - name: Flutter analysis and tests
@@ -181,15 +181,15 @@ jobs:
           }
           # Flutter generates the ignored wrapper locally. A clean checkout
           # instead uses this pinned Gradle distribution without an Android SDK.
-          $gradleZip = Join-Path $env:RUNNER_TEMP 'gradle-9.1.0-bin.zip'
-          Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-9.1.0-bin.zip' -OutFile $gradleZip
-          $expected = 'a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806'
+          $gradleZip = Join-Path $env:RUNNER_TEMP 'gradle-9.9.3-bin.zip'
+          Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-9.9.3-bin.zip' -OutFile $gradleZip
+          $expected = '4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b'
           if ((Get-FileHash -LiteralPath $gradleZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
             throw 'Gradle distribution SHA-256 mismatch'
           }
           $gradleRoot = Join-Path $env:RUNNER_TEMP 'dropo-policy-gradle'
           Expand-Archive -LiteralPath $gradleZip -DestinationPath $gradleRoot
-          & (Join-Path $gradleRoot 'gradle-9.1.0/bin/gradle.bat') -p jvm-tests test --no-daemon
+          & (Join-Path $gradleRoot 'gradle-9.9.3/bin/gradle.bat') -p jvm-tests test --no-daemon
           if ($LASTEXITCODE -ne 0) { throw "Android policy tests failed" }
 
   go-race:
@@ -197,7 +197,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache-dependency-path: app/go.sum
@@ -239,9 +239,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "26"
           cache: npm
           cache-dependency-path: tools/android-scene-tests/package-lock.json
       - name: Install locked browser test dependencies
@@ -268,7 +268,7 @@ jobs:
             out: dropo-darwin-test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache-dependency-path: app/go.sum

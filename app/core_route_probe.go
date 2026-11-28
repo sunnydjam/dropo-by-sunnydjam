@@ -72,6 +72,7 @@ type routeProbeCandidateResult struct {
 }
 
 type routeProbeReport struct {
+	network    string
 	Services   []routeProbeServiceResult `json:"services"`
 	DurationMS int64                     `json:"durationMs"`
 	Reason     string                    `json:"reason,omitempty"`
@@ -79,6 +80,7 @@ type routeProbeReport struct {
 
 func (a *App) runRouteProbeAndApply(configPath string, activeFreeAccessTags []string, reason string) (*routeProbeReport, error) {
 	startedAt := time.Now()
+	network := vpnSourceNetworkKey()
 	config, err := readJSONConfig(configPath)
 	if err != nil {
 		return nil, err
@@ -115,6 +117,7 @@ func (a *App) runRouteProbeAndApply(configPath string, activeFreeAccessTags []st
 
 	if len(services) == 0 {
 		report := &routeProbeReport{
+			network:    network,
 			DurationMS: time.Since(startedAt).Milliseconds(),
 			Reason:     reason,
 		}
@@ -167,6 +170,7 @@ func (a *App) runRouteProbeAndApply(configPath string, activeFreeAccessTags []st
 	defer cleanupRouteProbeCandidates(candidates)
 
 	report := &routeProbeReport{
+		network:  network,
 		Services: make([]routeProbeServiceResult, 0, len(services)),
 		Reason:   reason,
 	}
@@ -185,6 +189,9 @@ func (a *App) runRouteProbeAndApply(configPath string, activeFreeAccessTags []st
 		a.emitRouteProbe("route-probe-service", result)
 	}
 
+	if vpnSourceNetworkKey() != network {
+		return nil, errors.New("network changed during route probes")
+	}
 	if changed := applyRouteProbeSelectionsToConfig(config, report.Services); changed {
 		if err := writeJSONConfig(configPath, config); err != nil {
 			report.DurationMS = time.Since(startedAt).Milliseconds()

@@ -1,6 +1,6 @@
 # Bundled runtime source build
 
-The Windows sidecars use the reviewed sing-box 1.14.4 and Xray 26.10.31
+The Windows sidecars use the reviewed sing-box 1.14.6 and Xray 26.11.9
 upstream source releases. This module overrides vulnerable transitive versions
 and builds with Go 1.27.4. For sing-box the recipe stages a private copy of
 the verified module. The three TCP lifecycle hooks expose typed ordinary-route

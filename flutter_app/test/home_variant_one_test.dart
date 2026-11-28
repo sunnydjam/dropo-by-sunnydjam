@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -167,9 +167,8 @@ Future<void> _capture(WidgetTester tester, String name) async {
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       await Directory(directory).create(recursive: true);
-      await File(
-        '$directory/$name.png',
-      ).writeAsBytes(data!.buffer.asUint8List());
+      await File('$directory/$name.png')
+          .writeAsBytes(data!.buffer.asUint8List());
     } finally {
       image.dispose();
     }
@@ -190,9 +189,9 @@ void main() {
     if (const bool.fromEnvironment('DROPO_UI_CAPTURE') && Platform.isWindows) {
       for (final family in ['Consolas', 'monospace']) {
         await (FontLoader(family)..addFont(
-              File(
-                'C:/Windows/Fonts/consola.ttf',
-              ).readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
+              File('C:/Windows/Fonts/consola.ttf')
+                  .readAsBytes()
+                  .then((bytes) => ByteData.sublistView(bytes)),
             ))
             .load();
       }
@@ -387,20 +386,17 @@ void main() {
     );
   }
 
-  test(
-    'account display strips controls, bounds public name and rejects bad username',
-    () {
-      final snapshot = AccountDisplaySnapshot.fromJson({
-        'displayName': '\u202eДжамуха\n\t${'я' * 100}',
-        'telegramUsername': 'https://untrusted.example/avatar.png',
-      });
-      expect(snapshot.displayName.runes.length, 80);
-      expect(snapshot.displayName, startsWith('Джамуха'));
-      expect(snapshot.displayName, isNot(contains('\u202e')));
-      expect(snapshot.telegramUsername, isEmpty);
-      expect(AccountDisplaySnapshot.fromJson({}).displayName, 'Аккаунт');
-    },
-  );
+  test('account display strips controls, bounds public name and rejects bad username', () {
+    final snapshot = AccountDisplaySnapshot.fromJson({
+      'displayName': '\u202eДжамуха\n\t${'я' * 100}',
+      'telegramUsername': 'https://untrusted.example/avatar.png',
+    });
+    expect(snapshot.displayName.runes.length, 80);
+    expect(snapshot.displayName, startsWith('Джамуха'));
+    expect(snapshot.displayName, isNot(contains('\u202e')));
+    expect(snapshot.telegramUsername, isEmpty);
+    expect(AccountDisplaySnapshot.fromJson({}).displayName, 'Аккаунт');
+  });
 
   for (final (size, mobile, scale) in [
     (const Size(684, 461), false, 1.0),
@@ -460,7 +456,12 @@ void main() {
         await tester.pumpAndSettle();
         if (scale == 1) {
           final tabBarRect = tester.getRect(manualTabs);
-          for (final tab in ['apps', 'protected', 'domains']) {
+          for (final tab in [
+            'apps',
+            'protected',
+            'domains',
+            if (Platform.isWindows) 'temporary',
+          ]) {
             final rect = tester.getRect(
               find.byKey(ValueKey('routing-tab-$tab')),
             );

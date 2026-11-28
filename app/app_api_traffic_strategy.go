@@ -70,22 +70,36 @@ func (a *App) SelectTrafficStrategy(input TrafficStrategyUtilityRequest) map[str
 	}
 	defer a.finishRouteProbeDiscovery()
 
-	previousRoute := a.currentServiceRoute(service.Tag)
-	if previousRoute != "" && previousRoute != "direct" && !a.switchServiceRoute(service.Tag, "direct") {
-		return map[string]interface{}{"success": false, "error": "failed to select direct route for validation"}
+	a.routeStrategyCommitMu.Lock()
+	session, parent := a.currentRouteStrategySession(), a.routeStrategyCtx
+	a.routeStrategyCommitMu.Unlock()
+	if parent == nil || !a.routeStrategySessionActive(session) {
+		return recoveryFailure(errRouteStrategySessionExpired)
 	}
-	runner := nativeProbeRunner{}
-	controller := nativeTrialController{manager: a.trafficEngine}
-	selector, _ := traffic.NewSelector(runner, controller)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(len(candidates)*len(targets)*attempts+2)*7*time.Second)
+	controller := &nativeTrialController{app: a, session: session, network: vpnSourceNetworkKey(), revision: a.trafficEngine.CurrentPlan().Revision}
+	ctx, cancel := context.WithTimeout(parent, time.Duration(len(candidates)*len(targets)*attempts+2)*7*time.Second)
 	defer cancel()
+	var previousRoute string
+	if err := controller.whileOwned(true, func(_ *NativeTrafficManager) error {
+		previousRoute = a.currentServiceRoute(service.Tag)
+		if previousRoute != "" && previousRoute != "direct" && !a.switchOutboundSelectorContext(ctx, ServiceBypassGroupTag(service.Tag), "direct") {
+			return errors.New("failed to select direct route for validation")
+		}
+		return nil
+	}); err != nil {
+		return recoveryFailure(err)
+	}
+	selector, _ := traffic.NewSelector(nativeProbeRunner{}, controller)
 	result, selectionErr := selector.Select(ctx, traffic.SelectionRequest{
 		ServiceID: service.Tag, Targets: targets, Candidates: candidates,
 		Attempts: attempts, RequiredSuccesses: required,
 	})
 	if selectionErr != nil {
 		if previousRoute != "" && previousRoute != "direct" {
-			_ = a.switchServiceRoute(service.Tag, previousRoute)
+			_ = controller.whileOwned(false, func(_ *NativeTrafficManager) error {
+				a.switchServiceRoute(service.Tag, previousRoute)
+				return nil
+			})
 		}
 		a.writeLog(fmt.Sprintf("[StrategySelector] %s: no common strategy for %d targets: %v", service.Tag, len(targets), selectionErr))
 		return map[string]interface{}{
@@ -100,31 +114,19 @@ func (a *App) SelectTrafficStrategy(input TrafficStrategyUtilityRequest) map[str
 			break
 		}
 	}
-	awaitingLiveMedia := service.Tag == "discord" && !hasRequiredDiscordMediaTarget(targets)
-	if awaitingLiveMedia {
-		a.removeServiceStrategyCacheEntry(service.Tag)
-		a.cacheWebValidatedServiceMethod(service.Tag, methodTag, "native-multi-target-selector")
-	} else {
-		a.cacheServiceMethod(service.Tag, methodTag, "native-multi-target-selector")
-	}
-	if awaitingLiveMedia {
-		a.writeLog(fmt.Sprintf("[StrategySelector] discord: provisionally selected %s for %d web/TCP target(s); waiting for required live media proof", result.Strategy.ID, len(targets)))
-	} else {
-		a.writeLog(fmt.Sprintf("[StrategySelector] %s: committed %s for all %d target(s)", service.Tag, result.Strategy.ID, len(targets)))
+	if err := controller.whileOwned(true, func(_ *NativeTrafficManager) error {
+		if service.Tag == "discord" {
+			a.removeServiceStrategyCacheEntry(service.Tag)
+		}
+		a.cacheWebValidatedServiceMethod(controller.network, service.Tag, methodTag, "native-multi-target-selector")
+		return nil
+	}); err != nil {
+		return recoveryFailure(err)
 	}
 	return map[string]interface{}{
 		"success": true, "service": service.Tag, "strategy": result.Strategy.ID,
 		"baseline": result.Baseline, "candidates": result.Candidates,
 	}
-}
-
-func hasRequiredDiscordMediaTarget(targets []traffic.ProbeTarget) bool {
-	for _, target := range targets {
-		if target.Kind == traffic.ProbeDiscordMedia && !target.Optional {
-			return true
-		}
-	}
-	return false
 }
 
 func buildTrafficProbeTargets(input TrafficStrategyUtilityRequest) ([]traffic.ProbeTarget, error) {
@@ -233,50 +235,84 @@ func selectCandidateStrategies(serviceTag string, ids []string) ([]traffic.Traff
 	return selected, nil
 }
 
-type nativeTrialController struct{ manager *NativeTrafficManager }
+type nativeTrialController struct {
+	app      *App
+	session  uint64
+	network  string
+	revision uint64
+}
 
-func (controller nativeTrialController) BeginTrial(_ context.Context, serviceID string, strategy traffic.TrafficStrategy) (traffic.StrategyTrial, error) {
-	if controller.manager == nil {
-		return nil, errors.New("traffic engine is not initialized")
-	}
-	previous := controller.manager.CurrentPlan()
-	trial := cloneTrafficPlan(previous)
-	trial.Revision++
-	found := false
-	for index := range trial.Selections {
-		if trial.Selections[index].ServiceID == serviceID {
-			trial.Selections[index].StrategyID = strategy.ID
-			found = true
-			break
+// Each trial owns only its original session and successive plan revisions.
+// Rollback may undo its own revision after a network change, but cannot start
+// an engine or overwrite another producer's revision.
+func (c *nativeTrialController) whileOwned(checkNetwork bool, action func(*NativeTrafficManager) error) error {
+	return c.app.commitRouteStrategySession(c.session, func() error {
+		m := c.app.trafficEngine
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.engine == nil || m.plan.Revision != c.revision {
+			return errRouteStrategySessionExpired
 		}
-	}
-	if !found {
-		return nil, fmt.Errorf("service %q is not present in the active traffic plan", serviceID)
-	}
-	if err := controller.manager.StartPlan(trial); err != nil {
+		if checkNetwork && c.network != vpnSourceNetworkKey() {
+			return errors.New("network changed during strategy validation")
+		}
+		return action(m)
+	})
+}
+
+func (c *nativeTrialController) BeginTrial(ctx context.Context, serviceID string, strategy traffic.TrafficStrategy) (traffic.StrategyTrial, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &nativePlanTrial{manager: controller.manager, previous: previous, trialRevision: trial.Revision}, nil
+	trial := &nativePlanTrial{controller: c}
+	err := c.whileOwned(true, func(m *NativeTrafficManager) error {
+		trial.previous = cloneTrafficPlan(m.plan)
+		next := cloneTrafficPlan(m.plan)
+		for i := range next.Selections {
+			if next.Selections[i].ServiceID != serviceID {
+				continue
+			}
+			next.Selections[i].StrategyID = strategy.ID
+			next.Revision++
+			if err := m.applyRunningPlanLocked(next); err != nil {
+				return err
+			}
+			c.revision = next.Revision
+			return nil
+		}
+		return fmt.Errorf("service %q is not present in the active traffic plan", serviceID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return trial, nil
 }
 
 type nativePlanTrial struct {
-	manager       *NativeTrafficManager
-	previous      traffic.TrafficPlan
-	trialRevision uint64
-	committed     bool
+	controller *nativeTrialController
+	previous   traffic.TrafficPlan
+	committed  bool
 }
 
-func (trial *nativePlanTrial) Commit() error {
-	trial.committed = true
-	return nil
+func (t *nativePlanTrial) Commit() error {
+	return t.controller.whileOwned(true, func(_ *NativeTrafficManager) error {
+		t.committed = true
+		return nil
+	})
 }
 
-func (trial *nativePlanTrial) Rollback() error {
-	if trial.committed {
+func (t *nativePlanTrial) Rollback() error {
+	if t.committed {
 		return nil
 	}
-	trial.previous.Revision = trial.trialRevision + 1
-	return trial.manager.StartPlan(trial.previous)
+	return t.controller.whileOwned(false, func(m *NativeTrafficManager) error {
+		t.previous.Revision = m.plan.Revision + 1
+		if err := m.applyRunningPlanLocked(t.previous); err != nil {
+			return err
+		}
+		t.controller.revision = t.previous.Revision
+		return nil
+	})
 }
 
 type nativeProbeRunner struct{}

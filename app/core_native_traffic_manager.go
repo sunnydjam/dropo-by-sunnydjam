@@ -222,36 +222,7 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.engine != nil {
-		if plan.Revision <= m.plan.Revision {
-			plan.Revision = m.plan.Revision + 1
-		}
-		previous := cloneTrafficPlan(m.plan)
-		overlayChanged := m.selective != nil && !sameSelectiveRoutingOverlay(previous, plan)
-
-		if err := m.engine.ApplyPlan(plan); err != nil {
-			return err
-		}
-		if overlayChanged {
-			if err := m.zapretProxy.Update(plan); err != nil {
-				m.rollbackSelectivePlan(previous, plan.Revision)
-				return fmt.Errorf("update scoped Zapret CONNECT routing: %w", err)
-			}
-			if err := m.resolver.Update(selectiveNameResolutionPlan{Plan: plan, Directory: m.fakeIPs}); err != nil {
-				m.rollbackSelectivePlan(previous, plan.Revision)
-				_ = m.zapretProxy.Update(previous)
-				return fmt.Errorf("update selective name resolution: %w", err)
-			}
-			if err := m.proxyPAC.Update(plan); err != nil {
-				m.rollbackSelectivePlan(previous, plan.Revision)
-				_ = m.zapretProxy.Update(previous)
-				_ = m.resolver.Update(selectiveNameResolutionPlan{Plan: m.plan, Directory: m.fakeIPs})
-				return fmt.Errorf("update selective PAC routing: %w", err)
-			}
-			m.log(fmt.Sprintf("selective routing overlay updated; VPN domains=%d native-app hosts=%d", m.proxyPAC.DomainCount(), m.resolver.PrimedMappings()))
-		}
-		m.plan = plan
-		m.activeTag = composedStrategyTag
-		return nil
+		return m.applyRunningPlanLocked(plan)
 	}
 	var (
 		processor   *traffic.Processor
@@ -415,6 +386,40 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 		}
 	}
 	m.log(fmt.Sprintf("single WinDivert owner active; mode=%s revision=%d services=%d workNetworks=%d", mode, plan.Revision, len(plan.Services), len(plan.WorkNetworks)))
+	return nil
+}
+
+// Caller holds m.mu and has verified an active engine.
+func (m *NativeTrafficManager) applyRunningPlanLocked(plan traffic.TrafficPlan) error {
+	if plan.Revision <= m.plan.Revision {
+		plan.Revision = m.plan.Revision + 1
+	}
+	previous := cloneTrafficPlan(m.plan)
+	overlayChanged := m.selective != nil && !sameSelectiveRoutingOverlay(previous, plan)
+
+	if err := m.engine.ApplyPlan(plan); err != nil {
+		return err
+	}
+	if overlayChanged {
+		if err := m.zapretProxy.Update(plan); err != nil {
+			m.rollbackSelectivePlan(previous, plan.Revision)
+			return fmt.Errorf("update scoped Zapret CONNECT routing: %w", err)
+		}
+		if err := m.resolver.Update(selectiveNameResolutionPlan{Plan: plan, Directory: m.fakeIPs}); err != nil {
+			m.rollbackSelectivePlan(previous, plan.Revision)
+			_ = m.zapretProxy.Update(previous)
+			return fmt.Errorf("update selective name resolution: %w", err)
+		}
+		if err := m.proxyPAC.Update(plan); err != nil {
+			m.rollbackSelectivePlan(previous, plan.Revision)
+			_ = m.zapretProxy.Update(previous)
+			_ = m.resolver.Update(selectiveNameResolutionPlan{Plan: m.plan, Directory: m.fakeIPs})
+			return fmt.Errorf("update selective PAC routing: %w", err)
+		}
+		m.log(fmt.Sprintf("selective routing overlay updated; VPN domains=%d native-app hosts=%d", m.proxyPAC.DomainCount(), m.resolver.PrimedMappings()))
+	}
+	m.plan = plan
+	m.activeTag = composedStrategyTag
 	return nil
 }
 

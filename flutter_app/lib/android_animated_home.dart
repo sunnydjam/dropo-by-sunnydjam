@@ -55,6 +55,7 @@ bool isAndroidSceneCriticalResource(String? url) {
     '/assets/android_home/scene.js',
     '/assets/android_home/scene.css',
     '/assets/android_home/vendor/three-0.160.1.min.js',
+    '/assets/android_home/vendor/three-0.187.0.min.js',
   ].any(path.endsWith);
 }
 

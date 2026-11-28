@@ -77,6 +77,7 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     ('app-settings', 'Приложение', Icons.settings_outlined),
     ('advanced', 'Дополнительно', Icons.tune),
     ('technical-settings', 'Сеть и диагностика', Icons.tune),
+    ('network-memory', 'Сетевая память', Icons.history),
     ('manual-routing', 'Списки маршрутизации', Icons.tune),
     ('routing-apps', 'Приложения', Icons.apps_rounded),
     ('blocked-catalog', 'Домены и IP-адреса', Icons.manage_search),
@@ -217,6 +218,7 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     'advanced': 'settings',
     'help': 'settings',
     'manual-routing': 'settings',
+    'network-memory': 'settings',
     'routing-apps': 'manual-routing',
     'blocked-catalog': 'manual-routing',
     'vpn-only-services': 'manual-routing',
@@ -978,6 +980,7 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                         left: railWidth + 8,
                         right: 8,
                         child: _AtlasNoticeOverlay(
+                          motion: widget.motionEnabled,
                           identity: widget.notice!.key,
                           maxHeight: 96,
                           collapsedLabel: 'Сообщения',
@@ -1032,6 +1035,7 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
 // collapses the presentation: errors and ongoing probes can still be opened.
 class _AtlasNoticeOverlay extends StatefulWidget {
   const _AtlasNoticeOverlay({
+    required this.motion,
     required this.child,
     required this.maxHeight,
     this.identity,
@@ -1039,6 +1043,7 @@ class _AtlasNoticeOverlay extends StatefulWidget {
   });
 
   final Widget child;
+  final bool motion;
   final double maxHeight;
   final Key? identity;
   final String collapsedLabel;
@@ -1089,53 +1094,57 @@ class _AtlasNoticeOverlayState extends State<_AtlasNoticeOverlay> {
   }
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.topRight,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 640),
-      child: Material(
-        key: const ValueKey('notice-overlay'),
-        elevation: 6,
-        color: _atlasSurface,
-        borderRadius: BorderRadius.circular(10),
-        clipBehavior: Clip.antiAlias,
-        child: _collapsed
-            ? TextButton.icon(
-                key: const ValueKey('reopen-notice'),
-                onPressed: _showDetails,
-                icon: const Icon(Icons.notifications_none, size: 18),
-                label: Text(widget.collapsedLabel),
-              )
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Semantics(
-                      liveRegion: true,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: widget.maxHeight,
+  Widget build(BuildContext context) => _RoutingReveal(
+    key: widget.identity,
+    motion: widget.motion,
+    child: Align(
+      alignment: Alignment.topRight,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
+        child: Material(
+          key: const ValueKey('notice-overlay'),
+          elevation: 6,
+          color: _atlasSurface,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: _collapsed
+              ? TextButton.icon(
+                  key: const ValueKey('reopen-notice'),
+                  onPressed: _showDetails,
+                  icon: const Icon(Icons.notifications_none, size: 18),
+                  label: Text(widget.collapsedLabel),
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: widget.maxHeight,
+                          ),
+                          child: SingleChildScrollView(child: widget.child),
                         ),
-                        child: SingleChildScrollView(child: widget.child),
                       ),
                     ),
-                  ),
-                  _AccessibleIconButton(
-                    key: const ValueKey('expand-notice'),
-                    tooltip: 'Открыть сообщение полностью',
-                    mouseCursor: SystemMouseCursors.click,
-                    onPressed: _showDetails,
-                    icon: const Icon(Icons.open_in_full, size: 16),
-                  ),
-                  _AccessibleIconButton(
-                    key: const ValueKey('dismiss-notice'),
-                    tooltip: 'Свернуть сообщение',
-                    mouseCursor: SystemMouseCursors.click,
-                    onPressed: () => setState(() => _collapsed = true),
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-                ],
-              ),
+                    _AccessibleIconButton(
+                      key: const ValueKey('expand-notice'),
+                      tooltip: 'Открыть сообщение полностью',
+                      mouseCursor: SystemMouseCursors.click,
+                      onPressed: _showDetails,
+                      icon: const Icon(Icons.open_in_full, size: 16),
+                    ),
+                    _AccessibleIconButton(
+                      key: const ValueKey('dismiss-notice'),
+                      tooltip: 'Свернуть сообщение',
+                      mouseCursor: SystemMouseCursors.click,
+                      onPressed: () => setState(() => _collapsed = true),
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+                  ],
+                ),
+        ),
       ),
     ),
   );

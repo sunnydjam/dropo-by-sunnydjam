@@ -18,7 +18,7 @@ function Assert-RuntimeHash([string]$Path, [string]$Expected) {
         throw "Runtime source checksum mismatch: $Path"
     }
 }
-foreach ($file in @('go.mod', 'go.sum','recovery.go.txt','domain-cache.go.txt','recovery-overlay.ps1','recovery_test.go.txt')) {
+foreach ($file in @('go.mod', 'go.sum','recovery.go.txt','domain-cache.go.txt','domain-cache_test.go.txt','recovery-overlay.ps1','recovery_test.go.txt')) {
     Assert-RuntimeHash (Join-Path $moduleRoot $file) $lock.files.$file
 }
 $version = Get-Content -LiteralPath (Join-Path $repo 'version.json') -Raw | ConvertFrom-Json
@@ -86,6 +86,8 @@ try {
         }
         try {
             if ($Component -eq 'singbox') {
+                & go test -mod=readonly ./upstream/route/rule/dropo_domain_cache.go ./upstream/route/rule/dropo_domain_cache_test.go
+                if ($LASTEXITCODE -ne 0) {throw 'Domain matcher cache regression test failed.'}
                 & go test -mod=readonly -run '^TestDropoTrustedTemporaryDomain$' ./upstream/route/dropo_recovery.go ./upstream/route/dropo_recovery_test.go
                 if ($LASTEXITCODE -ne 0) {throw 'Temporary route provenance test failed.'}
             }

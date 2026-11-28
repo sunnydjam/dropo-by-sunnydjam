@@ -266,7 +266,7 @@ func (p *recoveryProber) control(ctx context.Context) bool {
 	if p.networkKey != nil {
 		key = p.networkKey()
 	}
-	if p.controlNetwork == key && time.Now().Before(p.controlUntil) {
+	if key != "" && p.controlNetwork == key && time.Now().Before(p.controlUntil) {
 		return p.controlOK
 	}
 	const host = "example.com"
@@ -281,7 +281,11 @@ func (p *recoveryProber) control(ctx context.Context) bool {
 			break
 		}
 	}
-	p.controlUntil = time.Now().Add(30 * time.Second)
+	if ctx.Err() == nil && (p.networkKey == nil || key == p.networkKey()) {
+		p.controlUntil = time.Now().Add(30 * time.Second)
+	} else {
+		p.controlUntil = time.Time{}
+	}
 	return p.controlOK
 }
 func (p *recoveryProber) compare(ctx context.Context, host string) recoveryResult {

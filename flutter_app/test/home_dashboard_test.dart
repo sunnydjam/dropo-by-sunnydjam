@@ -3,10 +3,11 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'navigation_helpers.dart';
 
 class _HomeBridge extends MockCoreBridge {
@@ -128,6 +129,7 @@ class _ProtectedSettingsBridge extends _HomeBridge {
 }
 
 class _CatalogBridge extends _HomeBridge {
+  final kept = <String>[];
   bool recoveryEnabled = true;
   final temporary = <String>['asset.example.org'];
   final queries = <String>[];
@@ -147,14 +149,28 @@ class _CatalogBridge extends _HomeBridge {
       }
       return {'success': true};
     }
-    if (method == 'RouteRecoverySettings') {
+    if (method == 'RouteRecoverySettings' || method == 'NetworkMemory') {
       return {
         'success': true,
         'enabled': recoveryEnabled,
+        'networkView': 'test-network',
+        'limits': {
+          'domainHours': 24,
+          'recheckHours': 12,
+          'strategyHours': 24,
+          'domains': 256,
+          'networks': 4,
+          'sourceNetworks': 12,
+        },
+        'strategies': [],
         'connected': true,
         'items': [
           for (final h in temporary)
-            {'host': h, 'confirmed': '2026-11-28T12:00:00Z'},
+            {
+              'host': h,
+              'confirmed': '2026-11-28T12:00:00Z',
+              'expires': '2026-11-29T12:00:00Z',
+            },
         ],
       };
     }
@@ -163,7 +179,11 @@ class _CatalogBridge extends _HomeBridge {
       return {'success': true};
     }
     if (method == 'EditRecoveredRoute') {
-      if (args.last == 'remove') temporary.remove(args.first);
+      if (args.length != 3 || args[2] != 'test-network') {
+        return {'success': false, 'error': 'stale view'};
+      }
+      if (args[1] == 'keep') kept.add(args.first as String);
+      if (args[1] != 'check') temporary.remove(args.first);
       return {'success': true};
     }
     if (method == 'SearchBlockedCatalog') {
@@ -710,10 +730,8 @@ void main() {
     expect(report.routesVerified, isFalse);
     expect(report.sessionValid, isTrue);
     expect(
-      ConnectionHealthReport.fromJson({
-        'success': true,
-        'sessionValid': false,
-      }).sessionValid,
+      ConnectionHealthReport.fromJson({'success': true, 'sessionValid': false})
+          .sessionValid,
       isFalse,
     );
 
@@ -1310,9 +1328,8 @@ void main() {
         final image = await boundary.toImage(pixelRatio: 1);
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         await Directory('build/ui-review').create(recursive: true);
-        await File(
-          'build/ui-review/home-$state.png',
-        ).writeAsBytes(bytes!.buffer.asUint8List());
+        await File('build/ui-review/home-$state.png')
+            .writeAsBytes(bytes!.buffer.asUint8List());
         image.dispose();
       });
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1959,6 +1976,25 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Network memory uses the current backend snapshot without edit actions',
+    (tester) async {
+      final bridge = _CatalogBridge();
+      await _pumpHome(tester, bridge, size: const Size(900, 720));
+      await _tap(tester, 'nav-settings');
+      await _tap(tester, 'link-network-memory');
+      expect(find.text('asset.example.org'), findsOneWidget);
+      expect(find.textContaining('24 ч'), findsWidgets);
+      expect(find.byType(SwitchListTile), findsNothing);
+      expect(find.byType(PopupMenuButton<String>), findsNothing);
+      bridge.temporary.clear();
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pump();
+      expect(find.text('Для этой сети записей пока нет'), findsOneWidget);
+    },
+    skip: !Platform.isWindows,
+  );
+
   testWidgets('Home routing tabs add local entries inline', (tester) async {
     final bridge = _CatalogBridge();
     await _pumpHome(tester, bridge, size: const Size(684, 461));
@@ -2010,7 +2046,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.recoveryEnabled, isFalse);
       final actions = find.descendant(
-        of: find.widgetWithText(ListTile, 'asset.example.org'),
+        of: find.byKey(const ValueKey('temporary-asset.example.org')),
         matching: find.byType(PopupMenuButton<String>),
       );
       await tester.ensureVisible(actions);
@@ -2019,12 +2055,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Всегда через VPN').last);
       await tester.pumpAndSettle();
-      expect(bridge.addresses, contains('asset.example.org'));
+      expect(bridge.kept, contains('asset.example.org'));
+      expect(bridge.addresses, isNot(contains('asset.example.org')));
       expect(bridge.temporary, isEmpty);
-      await tester.ensureVisible(entry);
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(entry);
-      await tester.pumpAndSettle();
+      expect(
+        find.text('Для этой сети временных маршрутов нет'),
+        findsOneWidget,
+      );
     }
   });
 
@@ -2335,9 +2372,8 @@ void main() {
         final image = await boundary.toImage(pixelRatio: 1);
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         await Directory(captureDir).create(recursive: true);
-        await File(
-          '$captureDir/$state.png',
-        ).writeAsBytes(bytes!.buffer.asUint8List());
+        await File('$captureDir/$state.png')
+            .writeAsBytes(bytes!.buffer.asUint8List());
         image.dispose();
       });
       await tester.pumpWidget(const SizedBox.shrink());

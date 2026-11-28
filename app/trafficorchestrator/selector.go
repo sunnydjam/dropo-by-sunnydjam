@@ -179,6 +179,7 @@ func validateSelectionRequest(request SelectionRequest) error {
 	if request.RequiredSuccesses < 1 || request.RequiredSuccesses > request.Attempts {
 		return errors.New("required successes must be within 1..attempts")
 	}
+	hasRequired := false
 	targetIDs := map[string]struct{}{}
 	for _, target := range request.Targets {
 		if err := ValidateProbeTarget(target); err != nil {
@@ -188,6 +189,10 @@ func validateSelectionRequest(request SelectionRequest) error {
 			return fmt.Errorf("duplicate target %q", target.ID)
 		}
 		targetIDs[target.ID] = struct{}{}
+		hasRequired = hasRequired || !target.Optional
+	}
+	if !hasRequired {
+		return errors.New("at least one required target is needed")
 	}
 	candidateIDs := map[string]struct{}{}
 	for _, candidate := range request.Candidates {

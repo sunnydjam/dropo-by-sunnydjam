@@ -256,7 +256,7 @@ test('mascot resources remain the exact approved original green poses', async t 
   }
 });
 
-for (const file of ['scene.js','art.js','scene.css','vendor/three-0.160.1.min.js']) {
+for (const file of ['scene.js','art.js','scene.css','vendor/three-0.187.0.min.js']) {
   test(`missing ${file} asks Flutter to show native fallback controls`, async t => {
     const page=await pageFor(t,{fault:file});
     await page.waitForFunction(()=>window.sceneMessages.some(x=>x.action==='failed'));

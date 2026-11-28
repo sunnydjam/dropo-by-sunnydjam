@@ -14,7 +14,7 @@ $test = Join-Path $Root 'recovery-test.exe'
 $env:DROPO_TEST_SINGBOX = Join-Path $Root 'sing-box.exe'
 $env:DROPO_RECOVERY_LAB = '1'
 try {
-    $flags = @('-test.run=^TestRecovery','-test.v','-test.timeout=2m')
+    $flags = @('-test.run=^Test(Recovery|NetworkMemory)','-test.v','-test.timeout=2m')
     # Windows PowerShell remoting can promote diagnostic stderr from a
     # deliberately invalid TLS fixture to an ErrorRecord. The Go test process
     # owns the verdict for all subtests.

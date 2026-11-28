@@ -11,7 +11,8 @@ double _homeServicesHeaderExtent(BuildContext context) => math.max(
 enum _RoutingTab {
   apps('Приложения'),
   protected('Защита от блокировок'),
-  domains('Домены и IP-адреса');
+  domains('Домены и IP-адреса'),
+  temporary('Временно через VPN');
 
   const _RoutingTab(this.label);
   final String label;
@@ -44,10 +45,10 @@ class _HomeRoutingCatalog extends StatefulWidget {
 
 class _HomeRoutingCatalogState extends State<_HomeRoutingCatalog>
     with SingleTickerProviderStateMixin {
-  late final tabs = TabController(
-    length: _RoutingTab.values.length,
-    vsync: this,
-  );
+  final visibleTabs = _RoutingTab.values
+      .where((tab) => tab != _RoutingTab.temporary || Platform.isWindows)
+      .toList(growable: false);
+  late final tabs = TabController(length: visibleTabs.length, vsync: this);
 
   final search = TextEditingController();
   List<RouteService> services = const [];
@@ -195,7 +196,10 @@ class _HomeRoutingCatalogState extends State<_HomeRoutingCatalog>
           LayoutBuilder(
             builder: (context, bounds) {
               final scroll =
-                  bounds.maxWidth < MediaQuery.textScalerOf(context).scale(290);
+                  bounds.maxWidth <
+                  MediaQuery.textScalerOf(
+                    context,
+                  ).scale(Platform.isWindows ? 340 : 290);
               return TabBar(
                 controller: tabs,
                 isScrollable: scroll,
@@ -206,7 +210,7 @@ class _HomeRoutingCatalogState extends State<_HomeRoutingCatalog>
                 dividerColor: _atlasBorder,
                 labelPadding: EdgeInsets.symmetric(horizontal: scroll ? 12 : 4),
                 tabs: [
-                  for (final tab in _RoutingTab.values)
+                  for (final tab in visibleTabs)
                     Tab(
                       key: ValueKey('routing-tab-${tab.name}'),
                       child: Text(
@@ -223,8 +227,11 @@ class _HomeRoutingCatalogState extends State<_HomeRoutingCatalog>
           ListenableBuilder(
             listenable: tabs,
             builder: (context, _) {
-              final tab = _RoutingTab.values[tabs.index];
+              final tab = visibleTabs[tabs.index];
               return switch (tab) {
+                _RoutingTab.temporary => _TemporaryRoutes(
+                  bridge: widget.bridge,
+                ),
                 _RoutingTab.apps => _applications(),
                 _RoutingTab.protected => _VPNOnlyServicesPage(
                   bridge: widget.bridge,

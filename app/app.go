@@ -82,6 +82,8 @@ type App struct {
 	routeStrategyJobs      chan routeStrategyMaintenanceJob
 	routeStrategyLoop      atomic.Bool
 	routeStrategySession   atomic.Uint64
+	routeStrategyCtx       context.Context
+	routeStrategyCancel    context.CancelFunc
 	routeStrategyCommitMu  sync.Mutex
 	// routeStrategy* keep per-service background searches unhurried and in order.
 	// Pending jobs are coalesced and completed searches use a cooldown, so a

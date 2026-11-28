@@ -8,8 +8,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -6992,6 +6991,7 @@ class _DropoHomePageState extends State<DropoHomePage>
       );
     }
     return _AtlasHomeLayout(
+      motion: !appConfig.reduceMotion,
       noticeLabel: showRouteProbe && routeProbeExtendedSearch && !hintDanger
           ? 'Поиск до часа'
           : 'Сообщения',
@@ -7157,14 +7157,18 @@ class _DropoHomePageState extends State<DropoHomePage>
   Widget? _buildUpdateNotice() {
     final info = updateInfo;
     if (info == null || !info.success || !info.hasUpdate) return null;
-    return _UpdateStrip(
-      key: ValueKey('available-update-${info.latestVersion}'),
-      info: info,
-      downloading: automaticUpdateDownloading,
-      ready: preparedUpdate == info.updateKey,
-      onUpdate: controlsDisabled || uiBusy || automaticUpdateDownloading
-          ? null
-          : () => unawaited(_performUpdate(info)),
+    return _RoutingReveal(
+      key: ValueKey('update-entrance-${info.latestVersion}'),
+      motion: !appConfig.reduceMotion,
+      child: _UpdateStrip(
+        key: ValueKey('available-update-${info.latestVersion}'),
+        info: info,
+        downloading: automaticUpdateDownloading,
+        ready: preparedUpdate == info.updateKey,
+        onUpdate: controlsDisabled || uiBusy || automaticUpdateDownloading
+            ? null
+            : () => unawaited(_performUpdate(info)),
+      ),
     );
   }
 
@@ -7214,6 +7218,12 @@ class _DropoHomePageState extends State<DropoHomePage>
           onWorkNetworks: controlsDisabled || _isMobileShell
               ? null
               : _openWireGuard,
+        );
+      case 'network-memory':
+        return _FeaturePage(
+          title: _uiText(context, 'Сетевая память'),
+          icon: Icons.history,
+          child: _NetworkMemoryPage(bridge: widget.bridge),
         );
       case 'manual-routing':
         return _FeaturePage(
