@@ -236,7 +236,7 @@ func (scope *zapretConnectScope) ownerRoute(path string) traffic.ServiceRouteKin
 	if path == "" {
 		return traffic.ServiceRouteUnavailable
 	}
-	path = strings.ToLower(filepath.ToSlash(path))
+	path = normalizeConnectProcessPath(path)
 	if route, ok := scope.owners[path]; ok {
 		return route
 	}
@@ -467,7 +467,7 @@ func selectiveProcessRoutes(plan traffic.TrafficPlan, routes map[string]traffic.
 	owners := make(map[string]traffic.ServiceRouteKind)
 	addOwners := func(names []string, kind traffic.ServiceRouteKind) {
 		for _, name := range names {
-			owners[strings.ToLower(filepath.ToSlash(name))] = kind
+			owners[normalizeConnectProcessPath(name)] = kind
 		}
 	}
 	for _, r := range plan.DirectRules {
@@ -485,7 +485,12 @@ func selectiveProcessRoutes(plan traffic.TrafficPlan, routes map[string]traffic.
 			addOwners(svc.ProcessNames, route)
 		}
 	}
+	addOwners(plan.VPNAppPaths, traffic.ServiceRouteVPN)
 	return owners
+}
+
+func normalizeConnectProcessPath(path string) string {
+	return strings.ToLower(strings.ReplaceAll(path, `\`, "/"))
 }
 
 func compileZapretConnectScope(plan traffic.TrafficPlan) (*zapretConnectScope, error) {

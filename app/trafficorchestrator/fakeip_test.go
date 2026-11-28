@@ -102,6 +102,8 @@ func TestFakeIPDirectoryMapsOnlyExactZapretBootstrapHosts(t *testing.T) {
 
 func TestProcessorRedirectsExactZapretFakeIPFromInitialSYN(t *testing.T) {
 	plan := fakeIPTestPlan()
+	browser := `C:\Apps\Browser\client.exe`
+	plan.VPNAppPaths = []string{browser}
 	plan.Services = append(plan.Services, ServiceRule{
 		ID: "discord", DisplayName: "Discord", ExactHosts: []string{"updates.discord.com"},
 		DomainSuffixes: []string{"discord.com"}, TCPPorts: []int{443},
@@ -115,31 +117,43 @@ func TestProcessorRedirectsExactZapretFakeIPFromInitialSYN(t *testing.T) {
 	if !ok {
 		t.Fatal("Discord updater did not receive a fake IP")
 	}
-	registry := NewTCPRedirectRegistry()
-	redirector, err := NewTCPPacketRedirector(registry, 34010)
-	if err != nil {
-		t.Fatal(err)
-	}
-	processor, err := NewProcessorWithSelectiveRuntime(plan, nil, redirector, directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	packet := testIPv4TCPPacketTo(t, target.Address.String(), "unrelated.example")
-	packet[33] = 0x02
-	calculateChecksums(packet)
-	decision := processor.Process(packet)
-	if decision.Dropped || !decision.Transformed || decision.ServiceID != "discord" || decision.Route != ServiceRouteZapret {
-		t.Fatalf("fake-IP Zapret decision = %+v", decision)
-	}
-	expected := TCPRedirectTarget{
-		Flow: FlowTuple{
-			Network: NetworkTCP, Source: testMustAddr("10.0.0.1"), SourcePort: 50000,
-			Destination: target.Address, DestinationPort: 443,
-		},
-		Host: "updates.discord.com", ServiceID: "discord", Route: ServiceRouteZapret,
-	}
-	if got, ok := registry.targetForFlow(expected.Flow); !ok || got != expected {
-		t.Fatal("Zapret fake-IP redirect target was not registered")
+	for _, tc := range []struct {
+		name  string
+		owner string
+		route ServiceRouteKind
+	}{
+		{"without owner", "", ServiceRouteZapret},
+		{"explicit VPN browser", browser, ServiceRouteVPN},
+		{"same executable name", `C:\Other\client.exe`, ServiceRouteZapret},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := NewTCPRedirectRegistry()
+			redirector, err := NewTCPPacketRedirector(registry, 34010)
+			if err != nil {
+				t.Fatal(err)
+			}
+			processor, err := NewProcessorWithSelectiveRuntime(plan, &fixedFlowIdentityResolver{name: tc.owner}, redirector, directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			packet := testIPv4TCPPacketTo(t, target.Address.String(), "unrelated.example")
+			packet[33] = 0x02
+			calculateChecksums(packet)
+			decision := processor.Process(packet)
+			if decision.Dropped || !decision.Transformed || decision.ServiceID != "discord" || decision.Route != tc.route {
+				t.Fatalf("fake-IP decision = %+v, want route %s", decision, tc.route)
+			}
+			expected := TCPRedirectTarget{
+				Flow: FlowTuple{
+					Network: NetworkTCP, Source: testMustAddr("10.0.0.1"), SourcePort: 50000,
+					Destination: target.Address, DestinationPort: 443,
+				},
+				Host: "updates.discord.com", ServiceID: "discord", Route: tc.route,
+			}
+			if got, ok := registry.targetForFlow(expected.Flow); !ok || got != expected {
+				t.Fatalf("fake-IP redirect target = %+v, want %+v", got, expected)
+			}
+		})
 	}
 }
 

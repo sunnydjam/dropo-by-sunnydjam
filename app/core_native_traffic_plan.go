@@ -45,6 +45,11 @@ func (a *App) buildNativeTrafficPlan(selections map[string]serviceWinwsSelection
 	if a != nil && a.storage != nil {
 		settings = a.storage.GetAppSettings()
 	}
+	for _, binding := range settings.ApplicationBindings {
+		if binding.Service == personalAppVPN {
+			plan.VPNAppPaths = append(plan.VPNAppPaths, binding.Path)
+		}
+	}
 	for _, service := range servicesWithApplicationBindings(settings) {
 		selection, selected := selections[service.Tag]
 		if !selected || aicatalog.VPNOnly(service.Tag) {

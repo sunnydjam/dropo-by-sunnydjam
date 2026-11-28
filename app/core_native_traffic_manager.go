@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -602,6 +603,7 @@ func cloneTrafficPlan(plan traffic.TrafficPlan) traffic.TrafficPlan {
 	copyPlan.Routes = append([]traffic.ServiceRoute(nil), plan.Routes...)
 	copyPlan.WorkNetworks = append([]traffic.WorkNetworkRule(nil), plan.WorkNetworks...)
 	copyPlan.DirectRules = append([]traffic.DirectRule(nil), plan.DirectRules...)
+	copyPlan.VPNAppPaths = slices.Clone(plan.VPNAppPaths)
 	return copyPlan
 }
 

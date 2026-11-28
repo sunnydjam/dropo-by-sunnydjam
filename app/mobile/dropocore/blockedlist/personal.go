@@ -32,7 +32,7 @@ func (entries Personal) Edit(input string, remove bool) (Personal, error) {
 		}
 		value = prefix.String()
 	} else {
-		domain, e := idna.Lookup.ToASCII(strings.TrimSuffix(strings.ToLower(value), "."))
+		domain, e := catalogDomainASCII(value)
 		_, suffixErr := publicsuffix.EffectiveTLDPlusOne(domain)
 		if e != nil || suffixErr != nil || !validCatalogDomain(domain) || strings.ContainsAny(domain, "_") || strings.Trim(domain, "0123456789.") == "" {
 			return nil, errors.New("Укажите домен без схемы и порта, IP или подсеть")
@@ -53,6 +53,10 @@ func (entries Personal) Edit(input string, remove bool) (Personal, error) {
 		return nil, errors.New("Можно добавить до 256 адресов")
 	}
 	return append(slices.Clone(entries), value), nil
+}
+
+func catalogDomainASCII(value string) (string, error) {
+	return idna.Lookup.ToASCII(strings.TrimSuffix(strings.ToLower(value), "."))
 }
 
 func (entries Personal) Split() (domains, ips []string) {

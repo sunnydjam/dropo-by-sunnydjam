@@ -460,7 +460,9 @@ class _HomeRoutingCatalogState extends State<_HomeRoutingCatalog>
                   ),
                 if (service.domainSuffixes.isNotEmpty)
                   ExpansionTile(
-                    key: ValueKey('service-domains-${service.tag}'),
+                    key: PageStorageKey<String>(
+                      'service-domains-${service.tag}',
+                    ),
                     tilePadding: EdgeInsets.zero,
                     title: const Text(
                       'Домены сервиса',
@@ -470,6 +472,9 @@ class _HomeRoutingCatalogState extends State<_HomeRoutingCatalog>
                       Align(
                         alignment: Alignment.centerLeft,
                         child: SelectableText(
+                          key: const PageStorageKey<String>(
+                            'service-domain-text',
+                          ),
                           service.domainSuffixes.join(', '),
                           style: const TextStyle(
                             color: _atlasMuted,

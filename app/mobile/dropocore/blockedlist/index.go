@@ -11,6 +11,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -35,7 +38,7 @@ type Index struct {
 
 func (idx *Index) Search(dir, query string, personal Personal) map[string]any {
 	query = strings.ToLower(strings.TrimSpace(query))
-	if len(query) > 253 {
+	if utf8.RuneCountInString(query) > 253 {
 		return map[string]any{"success": false, "error": "Запрос слишком длинный"}
 	}
 	if dir == "" {
@@ -54,7 +57,9 @@ func (idx *Index) Search(dir, query string, personal Personal) map[string]any {
 		}
 		idx.dir, idx.data = dir, Catalog{Domains: domains, IPCIDRs: ips}
 	}
-	page := idx.data.Page(query)
+	search := newCatalogSearch(query)
+	query = search.value
+	page := idx.data.page(search)
 	if len(personal) == 0 {
 		return page
 	}
@@ -71,7 +76,7 @@ func (idx *Index) Search(dir, query string, personal Personal) map[string]any {
 		if _, found := slices.BinarySearch(group, entry); !found {
 			extra++
 		}
-		match := strings.Contains(entry, query)
+		match := search.matches(entry)
 		if addr.IsValid() && e == nil {
 			match = prefix.Contains(addr)
 		}
@@ -108,6 +113,38 @@ func (idx *Index) Search(dir, query string, personal Personal) map[string]any {
 }
 
 func (catalog Catalog) Page(query string) map[string]any {
+	return catalog.page(newCatalogSearch(strings.ToLower(strings.TrimSpace(query))))
+}
+
+type catalogSearch struct {
+	value   string
+	unicode string
+}
+
+func newCatalogSearch(query string) catalogSearch {
+	search := catalogSearch{value: query}
+	if utf8.RuneCountInString(query) != len(query) {
+		search.unicode = strings.TrimSuffix(query, ".")
+		if normalized, err := catalogDomainASCII(query); err == nil && normalized != "" {
+			search.value = normalized
+		}
+	}
+	return search
+}
+
+func (search catalogSearch) matches(value string) bool {
+	if strings.Contains(value, search.value) {
+		return true
+	}
+	if search.unicode == "" || !strings.Contains(value, "xn--") {
+		return false
+	}
+	decoded, err := idna.Lookup.ToUnicode(value)
+	return err == nil && strings.Contains(decoded, search.unicode)
+}
+
+func (catalog Catalog) page(search catalogSearch) map[string]any {
+	query := search.value
 	total := len(catalog.Domains) + len(catalog.IPCIDRs)
 	items := make([]string, 0, 10)
 	if query != "" {
@@ -125,7 +162,7 @@ func (catalog Catalog) Page(query string) map[string]any {
 			if value == query {
 				continue
 			}
-			match := strings.Contains(value, query)
+			match := search.matches(value)
 			if groupIndex == 0 && queryIP.IsValid() {
 				prefix, err := netip.ParsePrefix(value)
 				match = err == nil && prefix.Contains(queryIP)

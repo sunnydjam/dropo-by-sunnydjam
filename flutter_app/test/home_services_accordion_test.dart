@@ -136,6 +136,7 @@ Future<void> _pump(
   _ServicesBridge bridge, {
   Size size = const Size(390, 844),
   double scale = 1,
+  PageStorageBucket? pageStorage,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -153,14 +154,26 @@ Future<void> _pump(
         ),
         child: child!,
       ),
-      home: DropoHomePage(bridge: bridge),
+      home: pageStorage == null
+          ? DropoHomePage(bridge: bridge)
+          : PageStorage(
+              bucket: pageStorage,
+              child: DropoHomePage(
+                key: const PageStorageKey('android-home-scroll'),
+                bridge: bridge,
+              ),
+            ),
     ),
   );
   await tester.pumpAndSettle();
 }
 
 Future<void> _tap(WidgetTester tester, String key) async {
-  final target = find.byKey(ValueKey(key));
+  final target = find.byKey(
+    key.startsWith('service-domains-')
+        ? PageStorageKey<String>(key)
+        : ValueKey(key),
+  );
   await tester.ensureVisible(target);
   await tester.pumpAndSettle();
   await tester.tap(target);
@@ -192,6 +205,29 @@ void main() {
 
   setUp(() => debugMobileShellOverride = true);
   tearDown(() => debugMobileShellOverride = null);
+
+  testWidgets('opening service domains after scrolling uses its own state', (
+    tester,
+  ) async {
+    final storage = PageStorageBucket();
+    await _pump(tester, _ServicesBridge(), pageStorage: storage);
+    final row = find.byKey(const ValueKey('home-service-row-youtube'));
+    final context = tester.element(row);
+    expect(PageStorage.of(context), same(storage));
+    storage.writeState(context, 280.0);
+
+    await _tap(tester, 'home-service-row-youtube');
+    expect(tester.takeException(), isNull);
+
+    await _tap(tester, 'service-domains-youtube');
+    expect(find.text('youtube.example.test'), findsOneWidget);
+    await _tap(tester, 'service-domains-youtube');
+    expect(find.text('youtube.example.test'), findsNothing);
+    await _tap(tester, 'service-domains-youtube');
+    expect(find.text('youtube.example.test'), findsOneWidget);
+    expect(storage.readState(context), isA<double>());
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('home disclosure uses quick rows and searches the full catalog', (
     tester,
