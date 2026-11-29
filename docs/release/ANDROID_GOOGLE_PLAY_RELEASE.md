@@ -82,6 +82,23 @@ debug/Preview-подпись вместо неё не используется.
 Keystore и properties в Google Play не загружаются.
 [Процедура сброса upload key](https://support.google.com/googleplay/android-developer/answer/9842756?hl=en#request_an_upload_key_reset).
 
+### Совместимое обновление из GitHub и Google Play
+
+Для ручного обновления установленного `com.dropo.myapp` из GitHub нужен
+`Signed, universal APK` из вкладки **Downloads** соответствующей версии в
+Play Console. Google подписывает этот APK ключом приложения. Проверяйте
+пакет, SHA-256 сертификата приложения и увеличение `versionCode` для каждого
+выпуска. Для универсальных APK версий 4.0.0 и 4.0.1 проверен сертификат
+`abdaeba5b835d80ea231a30a4c8bac4d9bdda67b5b03d907d2e8ed177c65ab6b`.
+
+GitHub Preview устанавливается отдельным пакетом
+`in.droponevedimka.dropo.preview`. Подпись загружаемого AAB служит для
+проверки загрузки в Console. Внутри Play-сборки обновления по-прежнему
+открываются в Google Play. Совпадение сертификата позволяет обновить APK
+вручную. Проверки Play Integrity и лицензии для отдельных функций
+выполняются отдельно.
+[Скачивание подписанного универсального APK](https://support.google.com/googleplay/android-developer/answer/9844279).
+
 ## Сборка пакетов
 
 Результаты сборки сохраняются в `release/dropo-{version}-{source-hash}/` текущего

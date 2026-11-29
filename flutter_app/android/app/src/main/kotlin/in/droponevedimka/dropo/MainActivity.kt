@@ -78,6 +78,7 @@ class MainActivity : FlutterActivity() {
     private var playReview: PlayReviewClient? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        (application as DropoApplication).onMainScreenOpened(this)
         super.onCreate(savedInstanceState)
         if (repairManagedProfileIfNeeded()) {
             return
@@ -182,6 +183,7 @@ class MainActivity : FlutterActivity() {
         coreExecutor.shutdownNow()
         subscriptionExecutor.shutdownNow()
         super.onDestroy()
+        (application as DropoApplication).onMainScreenClosed(this)
     }
 
     override fun onPause() {

@@ -15,8 +15,12 @@ internal enum class LauncherMark(val activityName: String) {
 
 class DropoApplication : Application(), DropoVpnRuntime.Listener {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val openScreens = mutableSetOf<MainActivity>()
     private var applied: LauncherMark? = null
     private val refresh = Runnable {
+        // Android can remove a task when its launcher alias is disabled,
+        // even when PackageManager.DONT_KILL_APP keeps the process alive.
+        if (openScreens.isNotEmpty()) return@Runnable
         val mark = when (DropoVpnRuntime.snapshot()["state"]) {
             "connected" -> LauncherMark.Connected
             "failed" -> LauncherMark.Error
@@ -34,10 +38,22 @@ class DropoApplication : Application(), DropoVpnRuntime.Listener {
     }
 
     override fun onEvent(event: Map<String, Any?>) {
-        if (event["name"] == "android-service-status") {
-            mainHandler.removeCallbacks(refresh)
-            mainHandler.post(refresh)
+        if (event["name"] == "android-service-status") scheduleLauncherRefresh()
+    }
+
+    internal fun onMainScreenOpened(activity: MainActivity) {
+        openScreens.add(activity)
+    }
+
+    internal fun onMainScreenClosed(activity: MainActivity) {
+        if (openScreens.remove(activity) && openScreens.isEmpty()) {
+            scheduleLauncherRefresh()
         }
+    }
+
+    private fun scheduleLauncherRefresh() {
+        mainHandler.removeCallbacks(refresh)
+        mainHandler.post(refresh)
     }
 
     private fun updateLauncher(active: LauncherMark) {
