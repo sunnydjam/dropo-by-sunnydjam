@@ -72,8 +72,8 @@ function Get-ContainingFunctionName($Node) {
 }
 $expectedEndpointConsumers = @{
     'Build-Application' = '$AccountEndpoint'
-    'Build-AndroidApplication' = '$AccountEndpoint'
-    'Get-DropoAndroidBundleBuildArguments' = '$Endpoint'
+    'Build-AndroidApplication' = '$AccountEndpoint -Android'
+    'Get-DropoAndroidBundleBuildArguments' = '$Endpoint -Android'
 }
 if ($argumentCalls.Count -ne $expectedEndpointConsumers.Count) {
     throw 'Unexpected build endpoint consumer; Windows, Android APK and Play AAB must each receive it once.'
