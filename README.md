@@ -21,7 +21,7 @@ Dropo — клиент для Windows и Android с выборочной мар�
 ## Установка и диагностика
 
 - **Windows** — установщик и portable-архив доступны в GitHub Releases. Версию установленного клиента и доступные обновления можно проверить в приложении.
-- **Android** — установка через Google Play обновляется через магазин. Для установки из APK клиент использует пакет из GitHub Releases. [Каналы Android](docs/release/ANDROID_GOOGLE_PLAY_RELEASE.md)
+- **Android** — Dropo из Google Play обновляется через магазин. Ту же версию `com.dropo.myapp` можно обновить вручную APK с подписью Google Play из GitHub Releases. [Каналы Android](docs/release/ANDROID_GOOGLE_PLAY_RELEASE.md)
 - **Диагностика Windows** — проверки доступны в настройках, журналы находятся в `%LOCALAPPDATA%\dropo\logs`. Перед передачей журнала удалите ключи и ссылки на подписки. [Политика конфиденциальности](PRIVACY.md)
 
 ## Разработка
