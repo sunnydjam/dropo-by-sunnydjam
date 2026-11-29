@@ -401,12 +401,14 @@ class _GuidedHelpPageState extends State<_GuidedHelpPage> {
 
   @override
   Widget build(BuildContext context) => Align(
-    alignment: Alignment.topCenter,
+    alignment: _isDesktopNavigation ? Alignment.topLeft : Alignment.topCenter,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 620),
       child: ListView(
         key: const ValueKey('guided-help-page'),
-        padding: const EdgeInsets.fromLTRB(12, _desktopSectionTopInset, 12, 8),
+        padding: _isDesktopNavigation
+            ? const EdgeInsets.fromLTRB(20, 0, 20, 8)
+            : const EdgeInsets.fromLTRB(12, 8, 12, 8),
         children: [
           const Text(
             'С чем помочь?',

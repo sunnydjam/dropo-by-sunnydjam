@@ -4,11 +4,13 @@ class _SettingsBreadcrumbs extends StatelessWidget {
   const _SettingsBreadcrumbs({
     required this.sections,
     required this.labels,
+    this.currentIcon,
     required this.onSelect,
   });
 
   final List<String> sections;
   final Map<String, String> labels;
+  final IconData? currentIcon;
   final ValueChanged<String>? onSelect;
 
   @override
@@ -19,22 +21,33 @@ class _SettingsBreadcrumbs extends StatelessWidget {
       fontWeight: FontWeight.w600,
     );
     const separator = Icon(Icons.chevron_right, size: 14, color: _atlasMuted);
+    const iconSize = 16.0;
+    const iconGap = 6.0;
     final titles = [
       for (final section in sections)
         _uiText(context, labels[section] ?? section),
     ];
-    final widths = [
-      for (final title in titles)
-        (TextPainter(
-              text: TextSpan(text: title, style: style),
-              textDirection: Directionality.of(context),
-              textScaler: MediaQuery.textScalerOf(context),
-              maxLines: 1,
-            )..layout()).width.ceilToDouble() +
-            12,
-    ];
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    final widths = <double>[];
+    for (final title in titles) {
+      painter.text = TextSpan(text: title, style: style);
+      painter.layout();
+      widths.add(painter.width.ceilToDouble() + 12);
+    }
+    painter.dispose();
+    if (currentIcon != null) widths[widths.length - 1] += iconSize + iconGap;
+
     Widget item(int index) {
       final current = index == sections.length - 1;
+      final label = Text(
+        titles[index],
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
       return TextButton(
         key: ValueKey('breadcrumb-${sections[index]}'),
         style: TextButton.styleFrom(
@@ -48,11 +61,16 @@ class _SettingsBreadcrumbs extends StatelessWidget {
         onPressed: current || onSelect == null
             ? null
             : () => onSelect!(sections[index]),
-        child: Text(
-          titles[index],
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        child: current && currentIcon != null
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(currentIcon, size: iconSize, color: _atlasMint),
+                  const SizedBox(width: iconGap),
+                  Flexible(child: label),
+                ],
+              )
+            : label,
       );
     }
 
@@ -238,7 +256,6 @@ class _MinimalSettingsPage extends StatelessWidget {
             'Сетевая память',
             'Сохранённые маршруты и сроки их действия',
           ),
-        ('help', 'Помощь', 'Решение проблем и диагностика'),
       ],
     };
     return Align(
@@ -251,7 +268,7 @@ class _MinimalSettingsPage extends StatelessWidget {
           key: ValueKey('$section-section'),
           padding: _isMobileShell
               ? null
-              : const EdgeInsets.fromLTRB(8, _desktopSectionTopInset, 8, 12),
+              : const EdgeInsets.fromLTRB(8, 0, 8, 12),
           itemCount: entries.length,
           separatorBuilder: (_, _) => const Divider(height: 1),
           itemBuilder: (context, index) {

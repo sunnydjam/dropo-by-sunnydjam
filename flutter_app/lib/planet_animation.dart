@@ -95,9 +95,11 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
     stage: _AtlasFlightStage.resting,
     progress: 0,
   ));
-  _AtlasSceneAssets? _assets;
+  Map<_AtlasPlanetPalette, ui.Image>? _textures;
+  Map<_DrOppoPose, _DrOppoSprite>? _mascots;
   ui.FragmentShader? _desktopShader;
-  bool _visible = true;
+  bool _focused = true;
+  bool _paintMotion = false;
   int _lastFrame = -1;
   double _previousPhase = 0;
   double _lightElapsed = 0;
@@ -113,26 +115,40 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
     _controller = AnimationController(vsync: this, duration: _rotationPeriod)
       ..addListener(_advance);
     WidgetsBinding.instance.addObserver(this);
-    _visible = _isVisible(WidgetsBinding.instance.lifecycleState);
+    _focused = _hasAnimationFocus(WidgetsBinding.instance.lifecycleState);
     _lights.value = _lit ? 1 : 0;
-    _assets = _AtlasSceneAssets.ready;
-    if (_assets == null) unawaited(_loadAssets());
+    _mascots = _AtlasMascotAssets.ready;
+    _textures = _AtlasGlobeTexture.ready;
     if (widget.desktopComposition) {
       _desktopShader = _DesktopGlobeAssets.ready?.createShader();
-      if (_desktopShader == null) unawaited(_loadDesktopGlobe());
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.textureAvailable) unawaited(_loadGlobe());
+      if (widget.mascotAvailable && _mascots == null) unawaited(_loadMascots());
+    });
   }
 
-  Future<void> _loadAssets() async {
-    final assets = await _AtlasSceneAssets.load();
-    if (mounted) setState(() => _assets = assets);
+  Future<void> _loadMascots() async {
+    final sprites = await _AtlasMascotAssets.load();
+    if (mounted && _mascots != sprites) setState(() => _mascots = sprites);
   }
 
-  Future<void> _loadDesktopGlobe() async {
-    final assets = await _DesktopGlobeAssets.load();
-    if (mounted && assets != null) {
-      setState(() => _desktopShader = assets.createShader());
+  Future<void> _loadGlobe() async {
+    if (widget.desktopComposition) {
+      if (_desktopShader != null) return;
+      final assets = await _DesktopGlobeAssets.load();
+      if (!mounted || !widget.desktopComposition) return;
+      if (assets != null) {
+        if (_desktopShader == null) {
+          setState(() => _desktopShader = assets.createShader());
+        }
+        return;
+      }
     }
+    if (_textures != null) return;
+    final textures = await _AtlasGlobeTexture.load();
+    if (mounted && _textures != textures) setState(() => _textures = textures);
   }
 
   // Decorative painting is capped at 30 fps. It never rebuilds home controls.
@@ -194,11 +210,6 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
     _flight.value = (stage: stage, progress: _flightElapsed / stage.seconds);
   }
 
-  bool _isVisible(AppLifecycleState? state) =>
-      state == null ||
-      state == AppLifecycleState.resumed ||
-      (!_isMobileShell && state == AppLifecycleState.inactive);
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -208,6 +219,20 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
   @override
   void didUpdateWidget(covariant _AtlasAnimatedPlanet oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.desktopComposition && !widget.desktopComposition) {
+      _desktopShader?.dispose();
+      _desktopShader = null;
+    }
+    if (widget.textureAvailable &&
+        (!oldWidget.textureAvailable ||
+            widget.desktopComposition != oldWidget.desktopComposition)) {
+      unawaited(_loadGlobe());
+    }
+    if (widget.mascotAvailable &&
+        !oldWidget.mascotAvailable &&
+        _mascots == null) {
+      unawaited(_loadMascots());
+    }
     final wasLit =
         oldWidget.connected && !oldWidget.hasError && !oldWidget.busy;
     if (oldWidget.connected &&
@@ -222,7 +247,7 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
           _lights.value,
           oldWidget.busy,
           _phase.value,
-          _controller.isAnimating,
+          _paintMotion,
         ),
         surface: _inTakeoff(frame.stage)
             ? _AtlasPlanetPalette.connecting
@@ -245,22 +270,28 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _visible = _isVisible(state);
+    final focused = _hasAnimationFocus(state);
+    if (focused != _focused) setState(() => _focused = focused);
     _updateMotion();
   }
 
   void _updateMotion({bool fastConnect = false}) {
+    final motionAllowed =
+        widget.motionEnabled && !MediaQuery.disableAnimationsOf(context);
     final animate =
-        widget.motionEnabled &&
-        _visible &&
+        motionAllowed &&
+        _focused &&
         TickerMode.valuesOf(context).enabled &&
-        (widget.connecting || (ModalRoute.isCurrentOf(context) ?? true)) &&
-        !MediaQuery.disableAnimationsOf(context);
+        (widget.connecting || (ModalRoute.isCurrentOf(context) ?? true));
     if (animate && !_controller.isAnimating) {
       _controller.repeat();
     } else if (!animate && _controller.isAnimating) {
       _controller.stop(canceled: false);
     }
+    // Keep the last painted pose, lighting and flight progress on blur.
+    // The clock resumes at the same phase when the window regains focus.
+    if (!_focused && motionAllowed) return;
+    _paintMotion = animate;
     if (!animate) _lights.value = _lit ? 1 : 0;
     final stage = _flight.value.stage;
     if (animate &&
@@ -322,9 +353,9 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
                   flight: _flight,
                   returnStart: _returnStart,
                   mascotMotion: _mascotMotion,
-                  animateMascot: _controller.isAnimating,
-                  texture: widget.textureAvailable ? _assets?.textures : null,
-                  mascots: widget.mascotAvailable ? _assets?.mascots : null,
+                  animateMascot: _paintMotion,
+                  texture: widget.textureAvailable ? _textures : null,
+                  mascots: widget.mascotAvailable ? _mascots : null,
                   palette: palette,
                   desktopComposition: widget.desktopComposition,
                   desktopShader: widget.textureAvailable
@@ -393,7 +424,13 @@ enum _DrOppoPose {
 }
 
 class _DrOppoSprite {
-  _DrOppoSprite(this.image, this.source);
+  _DrOppoSprite(this.image)
+    : source = Rect.fromLTWH(
+        0,
+        0,
+        image.width.toDouble(),
+        image.height.toDouble(),
+      );
   late final shader = ui.ImageShader(
     image,
     TileMode.clamp,
@@ -412,73 +449,35 @@ class _DrOppoSprite {
   ];
 
   static Future<_DrOppoSprite?> load(_DrOppoPose pose) async {
-    ui.Image? image;
     try {
       final bytes = await rootBundle.load(pose.asset);
       final codec = await ui.instantiateImageCodec(
         bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
       );
       try {
-        image = (await codec.getNextFrame()).image;
+        // Bundled cels are already cropped. Register them in asset space
+        // without reading every decoded texture back to the UI isolate.
+        return _DrOppoSprite((await codec.getNextFrame()).image);
       } finally {
         codec.dispose();
       }
-      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      if (data == null) {
-        image.dispose();
-        return null;
-      }
-      final pixels = data.buffer.asUint8List(
-        data.offsetInBytes,
-        data.lengthInBytes,
-      );
-      var left = image.width, top = image.height, right = -1, bottom = -1;
-      for (var y = 0; y < image.height; y++) {
-        for (var x = 0; x < image.width; x++) {
-          if (pixels[(y * image.width + x) * 4 + 3] < 12) continue;
-          left = math.min(left, x);
-          right = math.max(right, x);
-          top = math.min(top, y);
-          bottom = math.max(bottom, y);
-        }
-      }
-      if (right < left || bottom < top) {
-        image.dispose();
-        return null;
-      }
-      // Padding preserves soft antialiased edges while avoiding generated
-      // transparent margins affecting the apparent size across poses.
-      final source = Rect.fromLTRB(
-        math.max(0, left - 2).toDouble(),
-        math.max(0, top - 2).toDouble(),
-        math.min(image.width, right + 3).toDouble(),
-        math.min(image.height, bottom + 3).toDouble(),
-      );
-      return _DrOppoSprite(image, source);
     } catch (_) {
-      image?.dispose();
       return null;
     }
   }
 }
 
-class _AtlasSceneAssets {
-  const _AtlasSceneAssets(this.textures, this.mascots);
-  final Map<_AtlasPlanetPalette, ui.Image> textures;
-  final Map<_DrOppoPose, _DrOppoSprite> mascots;
-  static Future<_AtlasSceneAssets>? _pending;
-  static _AtlasSceneAssets? ready;
-  static Future<_AtlasSceneAssets> load() => _pending ??= _create();
+class _AtlasMascotAssets {
+  static Future<Map<_DrOppoPose, _DrOppoSprite>>? _pending;
+  static Map<_DrOppoPose, _DrOppoSprite>? ready;
+  static Future<Map<_DrOppoPose, _DrOppoSprite>> load() =>
+      _pending ??= _create();
 
-  static Future<_AtlasSceneAssets> _create() async {
-    // Every asset is optional decoration. A missing sprite cannot hide the
-    // Earth or block connection, and there is no runtime network request.
-    final spriteFuture = Future.wait(
+  static Future<Map<_DrOppoPose, _DrOppoSprite>> _create() async {
+    final sprites = await Future.wait(
       _DrOppoPose.values.map(_DrOppoSprite.load),
     );
-    final textures = await _AtlasGlobeTexture.create();
-    final sprites = await spriteFuture;
-    return ready = _AtlasSceneAssets(Map.unmodifiable(textures), {
+    return ready = Map.unmodifiable({
       for (final (index, pose) in _DrOppoPose.values.indexed)
         if (sprites[index] != null) pose: sprites[index]!,
     });
@@ -520,12 +519,18 @@ class _DesktopGlobeAssets {
   }
 
   ui.FragmentShader createShader() =>
-      program.fragmentShader()..setImageSampler(0, night);
+      program.fragmentShader()
+        ..setImageSampler(0, night, filterQuality: FilterQuality.medium);
 }
 
 class _AtlasGlobeTexture {
-  // Four 768² state images occupy ~9 MiB, plus three small mascot sprites.
+  // Four 768² fallback images occupy ~9 MiB. The desktop shader skips them.
   static const _side = 768;
+  static Future<Map<_AtlasPlanetPalette, ui.Image>>? _pending;
+  static Map<_AtlasPlanetPalette, ui.Image>? ready;
+  static Future<Map<_AtlasPlanetPalette, ui.Image>> load() =>
+      _pending ??= _create();
+
   static double _luminance(int r, int g, int b) =>
       r * 0.2126 + g * 0.7152 + b * 0.0722;
 
@@ -647,7 +652,7 @@ class _AtlasGlobeTexture {
     return completer.future;
   }
 
-  static Future<Map<_AtlasPlanetPalette, ui.Image>> create() async {
+  static Future<Map<_AtlasPlanetPalette, ui.Image>> _create() async {
     final surfaces = <_AtlasPlanetPalette, ui.Image>{};
     try {
       final source = await rootBundle.load(
@@ -676,53 +681,62 @@ class _AtlasGlobeTexture {
       } finally {
         codec.dispose();
       }
-      final emission = Float32List(_side * _side);
-      for (var y = 0; y < _side; y++) {
-        for (var x = 0; x < _side; x++) {
-          emission[y * _side + x] = _emissionAt(pixels, x, y);
-        }
-        if (y % 32 == 31) await Future<void>.delayed(Duration.zero);
+      final mapped = await compute(
+        _mapSurfaces,
+        pixels,
+        debugLabel: 'Earth palettes',
+      );
+      for (final entry in mapped.entries) {
+        surfaces[entry.key] = await _imageFromPixels(entry.value);
       }
-      final terrain = Float32List(_side * _side);
-      for (var y = 0; y < _side; y++) {
-        for (var x = 0; x < _side; x++) {
-          final i = (y * _side + x) * 4;
-          terrain[y * _side + x] = emission[i ~/ 4] > 0
-              ? _unlitNeighborhood(pixels, emission, x, y)
-              : _luminance(pixels[i], pixels[i + 1], pixels[i + 2]);
-        }
-        if (y % 32 == 31) await Future<void>.delayed(Duration.zero);
-      }
-      for (final palette in _AtlasPlanetPalette.values) {
-        final mapped = Uint8List(pixels.length);
-        for (var i = 0; i < pixels.length; i += 4) {
-          if (i % 131072 == 131068) await Future<void>.delayed(Duration.zero);
-          final alpha = pixels[i + 3];
-          if (alpha == 0) continue;
-          final (r, g, b) = mapPixel(
-            pixels[i],
-            pixels[i + 1],
-            pixels[i + 2],
-            palette,
-            unlitLuminance: terrain[i ~/ 4],
-            emissionAmount: emission[i ~/ 4],
-          );
-          // decodeImageFromPixels expects premultiplied RGBA. Preserve the
-          // artwork's genuine alpha; no rectangular halo on the star field.
-          mapped[i] = (r * alpha / 255).round();
-          mapped[i + 1] = (g * alpha / 255).round();
-          mapped[i + 2] = (b * alpha / 255).round();
-          mapped[i + 3] = alpha;
-        }
-        surfaces[palette] = await _imageFromPixels(mapped);
-      }
-      return surfaces;
+      return ready = Map.unmodifiable(surfaces);
     } catch (_) {
       for (final image in surfaces.values) {
         image.dispose();
       }
       return {};
     }
+  }
+
+  static Map<_AtlasPlanetPalette, Uint8List> _mapSurfaces(Uint8List pixels) {
+    final emission = Float32List(_side * _side);
+    for (var y = 0; y < _side; y++) {
+      for (var x = 0; x < _side; x++) {
+        emission[y * _side + x] = _emissionAt(pixels, x, y);
+      }
+    }
+    final terrain = Float32List(_side * _side);
+    for (var y = 0; y < _side; y++) {
+      for (var x = 0; x < _side; x++) {
+        final i = (y * _side + x) * 4;
+        terrain[y * _side + x] = emission[i ~/ 4] > 0
+            ? _unlitNeighborhood(pixels, emission, x, y)
+            : _luminance(pixels[i], pixels[i + 1], pixels[i + 2]);
+      }
+    }
+    final surfaces = <_AtlasPlanetPalette, Uint8List>{};
+    for (final palette in _AtlasPlanetPalette.values) {
+      final mapped = Uint8List(pixels.length);
+      for (var i = 0; i < pixels.length; i += 4) {
+        final alpha = pixels[i + 3];
+        if (alpha == 0) continue;
+        final (r, g, b) = mapPixel(
+          pixels[i],
+          pixels[i + 1],
+          pixels[i + 2],
+          palette,
+          unlitLuminance: terrain[i ~/ 4],
+          emissionAmount: emission[i ~/ 4],
+        );
+        // decodeImageFromPixels expects premultiplied RGBA.
+        mapped[i] = (r * alpha / 255).round();
+        mapped[i + 1] = (g * alpha / 255).round();
+        mapped[i + 2] = (b * alpha / 255).round();
+        mapped[i + 3] = alpha;
+      }
+      surfaces[palette] = mapped;
+    }
+    return surfaces;
   }
 }
 
@@ -1635,9 +1649,11 @@ Widget buildAtlasPlanetForTesting({
 
 @visibleForTesting
 Future<bool> preloadAtlasPlanetForTesting() async {
-  await _DesktopGlobeAssets.load();
-  return (await _AtlasSceneAssets.load()).textures.length ==
-      _AtlasPlanetPalette.values.length;
+  final desktop = await _DesktopGlobeAssets.load();
+  final textures = await _AtlasGlobeTexture.load();
+  await _AtlasMascotAssets.load();
+  return desktop != null &&
+      textures.length == _AtlasPlanetPalette.values.length;
 }
 
 // Borrowed cached image: test callers must not dispose it.
@@ -1647,7 +1663,7 @@ Future<ui.Image?> atlasPlanetTextureForTesting({
   bool busy = false,
   bool hasError = false,
 }) async =>
-    (await _AtlasSceneAssets.load()).textures[_AtlasPlanetPalette.select(
+    (await _AtlasGlobeTexture.load())[_AtlasPlanetPalette.select(
       connected: connected,
       busy: busy,
       hasError: hasError,
@@ -1655,7 +1671,7 @@ Future<ui.Image?> atlasPlanetTextureForTesting({
 
 @visibleForTesting
 Future<int> atlasPlanetMascotAssetCountForTesting() async =>
-    (await _AtlasSceneAssets.load()).mascots.length;
+    (await _AtlasMascotAssets.load()).length;
 
 @visibleForTesting
 Map<String, double> atlasPlanetPaintedPosesForTesting(CustomPainter painter) =>

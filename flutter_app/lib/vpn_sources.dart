@@ -1093,6 +1093,9 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
         icon: Icons.vpn_key_outlined,
         showTitle: _isMobileShell,
         headerAction: addButton,
+        headerActionAlignment: _isDesktopNavigation
+            ? AlignmentDirectional.centerStart
+            : AlignmentDirectional.centerEnd,
         child: content,
       );
     }

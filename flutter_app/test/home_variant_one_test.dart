@@ -820,14 +820,14 @@ void main() {
       final body = find.byKey(const ValueKey('desktop-section-body'));
       final origin = tester.getTopLeft(body);
       expect(find.text('Источники VPN'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('add-personal-vpn')).hitTestable(),
-        findsOneWidget,
-      );
+      final add = find.byKey(const ValueKey('add-personal-vpn'));
+      expect(add.hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(add), origin + const Offset(20, 0));
       expect(
         find.descendant(of: body, matching: find.byIcon(Icons.dns_outlined)),
         findsNothing,
       );
+      await _capture(tester, 'windows-vpn-sources');
       await _tap(tester, 'nav-settings');
       final advanced = find.byKey(const ValueKey('link-advanced'));
       await mouse.moveTo(tester.getCenter(advanced));
@@ -852,6 +852,66 @@ void main() {
       await _tap(tester, 'link-guided-help');
       expect(tester.getTopLeft(body), origin);
       await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Windows breadcrumbs follow section parents and share the Settings inset',
+    (tester) async {
+      Finder key(String value) => find.byKey(ValueKey(value));
+
+      await _pump(tester, size: const Size(960, 720));
+      await _tap(tester, 'nav-settings');
+      expect(key('link-help'), findsNothing);
+      final settingsTop = tester.getTopLeft(key('link-app-settings')).dy;
+      await _tap(tester, 'link-app-settings');
+
+      final header = key('desktop-section-navigation');
+      final headerBounds = tester.getRect(header);
+      final appCrumb = key('breadcrumb-app-settings');
+      expect(find.text('Приложение'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: appCrumb,
+          matching: find.byIcon(Icons.settings_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(headerBounds.bottom, lessThan(settingsTop));
+      expect(
+        tester.getTopLeft(find.text('КОНФИДЕНЦИАЛЬНОСТЬ')).dy,
+        settingsTop,
+      );
+      expect(
+        find.descendant(of: header, matching: find.text('Приложение')),
+        findsOneWidget,
+      );
+      await _capture(tester, 'windows-app-settings-breadcrumb');
+      await _tap(tester, 'breadcrumb-settings');
+      await _tap(tester, 'link-advanced');
+      expect(tester.getRect(header), headerBounds);
+      expect(tester.getTopLeft(key('link-profiles')).dy, settingsTop);
+
+      await _tap(tester, 'nav-help');
+      expect(header, findsNothing);
+      expect(tester.getTopLeft(key('link-guided-help')).dy, settingsTop);
+      await _capture(tester, 'windows-help-hub');
+      await _tap(tester, 'link-guided-help');
+      expect(key('breadcrumb-help'), findsOneWidget);
+      expect(key('breadcrumb-guided-help'), findsOneWidget);
+      expect(key('breadcrumb-settings'), findsNothing);
+      expect(key('breadcrumb-app-settings'), findsNothing);
+      expect(tester.getTopLeft(find.text('С чем помочь?')).dy, settingsTop);
+      expect(tester.getRect(header), headerBounds);
+      await _capture(tester, 'windows-help-breadcrumb');
+      await _tap(tester, 'section-back');
+      expect(key('help-section'), findsOneWidget);
+      expect(header, findsNothing);
+      await _tap(tester, 'link-guided-help');
+      await _tap(tester, 'breadcrumb-help');
+      expect(key('help-section'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

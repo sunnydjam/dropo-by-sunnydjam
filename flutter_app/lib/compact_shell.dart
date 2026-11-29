@@ -35,7 +35,10 @@ class _HomeSceneControls extends InheritedWidget {
       controls != oldWidget.controls;
 }
 
-const double _desktopSectionTopInset = 8;
+const double _desktopSectionHeaderHeight = 56;
+const double _sectionHeaderHeight = 48;
+
+bool get _isDesktopNavigation => !_isMobileShell && !_isAndroidPlatform;
 
 const _navigationItems = <(String, String, IconData)>[
   ('home', 'Главная', Icons.home_rounded),
@@ -65,12 +68,15 @@ IconData _sectionIcon(String section) =>
     _navigationItems.where((item) => item.$1 == section).firstOrNull?.$3 ??
     Icons.settings_outlined;
 
-class _SectionIconScope extends InheritedWidget {
-  const _SectionIconScope({required this.icon, required super.child});
-  final IconData icon;
+class _SectionBreadcrumbScope extends InheritedWidget {
+  const _SectionBreadcrumbScope({required super.child});
+
+  static bool isPresent(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SectionBreadcrumbScope>() !=
+      null;
+
   @override
-  bool updateShouldNotify(_SectionIconScope oldWidget) =>
-      oldWidget.icon != icon;
+  bool updateShouldNotify(_SectionBreadcrumbScope oldWidget) => false;
 }
 
 class _NavigationHover extends StatefulWidget {
@@ -101,7 +107,6 @@ class _AtlasDesktopShell extends StatefulWidget {
     required this.disabled,
     required this.onSelect,
     this.onBack,
-    this.sectionHistory = const [],
     this.onJump,
     required this.onWorkNetworks,
     required this.version,
@@ -133,7 +138,6 @@ class _AtlasDesktopShell extends StatefulWidget {
   final bool motionEnabled;
   final bool disabled;
   final ValueChanged<String> onSelect;
-  final List<String> sectionHistory;
   final ValueChanged<String>? onJump;
   final VoidCallback? onBack;
   final VoidCallback? onWorkNetworks;
@@ -258,12 +262,7 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     });
   }
 
-  String get _parentSection => switch (widget.activeSection) {
-    'services' || 'service-settings' || 'android-services' => 'home',
-    'profiles' || 'work' || 'dropo_space' || 'technical-settings' => 'advanced',
-    'logs' || 'stats' || 'about' || 'guided-help' => 'help',
-    _ => 'settings',
-  };
+  String get _parentSection => _sectionParents[widget.activeSection] ?? 'home';
 
   String get _selectedPrimary => switch (widget.activeSection) {
     'services' || 'service-settings' || 'android-services' => 'home',
@@ -277,10 +276,9 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
   bool get _canNavigateBack =>
       _hasParent || (_isMobileShell && widget.activeSection != 'home');
 
-  static const _settingsParents = {
+  static const _sectionParents = {
     'app-settings': 'settings',
     'advanced': 'settings',
-    'help': 'settings',
     'manual-routing': 'settings',
     'network-memory': 'settings',
     'routing-apps': 'manual-routing',
@@ -296,21 +294,13 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     'guided-help': 'help',
   };
 
-  List<String> get _settingsTrail {
-    final active = widget.activeSection;
-    if (!_settingsParents.containsKey(active)) return const [];
-    final history = widget.sectionHistory;
-    final root = history.lastIndexOf('settings');
-    if (root >= 0 &&
-        history.skip(root + 1).every(_settingsParents.containsKey)) {
-      return [
-        ...history.skip(root).where((section) => section != active),
-        active,
-      ];
-    }
-    final trail = [active];
-    while (_settingsParents.containsKey(trail.last)) {
-      trail.add(_settingsParents[trail.last]!);
+  List<String> get _sectionTrail {
+    var parent = _sectionParents[widget.activeSection];
+    if (parent == null) return const [];
+    final trail = [widget.activeSection];
+    while (parent != null) {
+      trail.add(parent);
+      parent = _sectionParents[parent];
     }
     return trail.reversed.toList();
   }
@@ -334,6 +324,24 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
       widget.onSelect(section);
     }
   }
+
+  Widget _sectionBack({bool desktop = false}) => _AccessibleIconButton(
+    key: const ValueKey('section-back'),
+    tooltip: _uiText(context, 'Назад'),
+    onPressed: widget.disabled ? null : _back,
+    icon: const Icon(Icons.arrow_back),
+    constraints: desktop
+        ? const BoxConstraints.tightFor(width: 40, height: 40)
+        : null,
+  );
+
+  Widget _breadcrumbs(List<String> trail, {bool desktop = false}) =>
+      _SettingsBreadcrumbs(
+        sections: trail,
+        currentIcon: desktop ? _sectionIcon(trail.last) : null,
+        labels: {for (final item in _navigationItems) item.$1: item.$2},
+        onSelect: widget.disabled ? null : widget.onJump ?? _select,
+      );
 
   Widget _toggle({bool close = false}) => _AccessibleIconButton(
     key: ValueKey(close ? 'close-navigation' : 'toggle-navigation'),
@@ -967,7 +975,7 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     final theme = Theme.of(context);
     final screen = MediaQuery.sizeOf(context);
     _syncEdgeArea(screen);
-    final desktop = !_isMobileShell && !_isAndroidPlatform;
+    final desktop = _isDesktopNavigation;
     final showRail = desktop;
     final navigationTextScale = MediaQuery.textScalerOf(context).scale(15) / 15;
     final railWidth = desktop ? screen.width * .255 : 0.0;
@@ -980,30 +988,40 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
         widget.activeSection == 'home' &&
         contentWidth < 340;
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final settingsTrail =
-        desktop && _primarySections.contains(widget.activeSection)
-        ? const <String>[]
-        : _settingsTrail;
+    final sectionTrail = _sectionTrail;
+    final desktopSectionNavigation = desktop && sectionTrail.isNotEmpty
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 2),
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 944),
+                child: Row(
+                  key: const ValueKey('desktop-section-navigation'),
+                  children: [
+                    _sectionBack(desktop: true),
+                    const SizedBox(width: 4),
+                    Expanded(child: _breadcrumbs(sectionTrail, desktop: true)),
+                  ],
+                ),
+              ),
+            ),
+          )
+        : null;
     final showCompactBrand =
         !showRail &&
-        settingsTrail.isEmpty &&
+        sectionTrail.isEmpty &&
         (!_isMobileShell || widget.activeSection == 'home');
     final isHome = widget.activeSection == 'home';
     final navigationControls = _homeChrome(
       Container(
         key: isHome ? null : const ValueKey('compact-header'),
-        constraints: const BoxConstraints(minHeight: 48),
+        constraints: const BoxConstraints(minHeight: _sectionHeaderHeight),
         padding: EdgeInsets.only(left: showRail ? 16 : 0, right: 16),
         child: Row(
           children: [
             if (!showRail) _toggle(),
-            if (_canNavigateBack)
-              _AccessibleIconButton(
-                key: const ValueKey('section-back'),
-                tooltip: _uiText(context, 'Назад'),
-                onPressed: widget.disabled ? null : _back,
-                icon: const Icon(Icons.arrow_back),
-              ),
+            if (_canNavigateBack) _sectionBack(),
             if (showCompactBrand)
               if (desktop)
                 Flexible(
@@ -1029,16 +1047,8 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
             ],
             const SizedBox(width: 16),
             Expanded(
-              child: settingsTrail.isNotEmpty
-                  ? _SettingsBreadcrumbs(
-                      sections: settingsTrail,
-                      labels: {
-                        for (final item in _navigationItems) item.$1: item.$2,
-                      },
-                      onSelect: widget.disabled
-                          ? null
-                          : widget.onJump ?? _select,
-                    )
+              child: sectionTrail.isNotEmpty
+                  ? _breadcrumbs(sectionTrail)
                   : Align(
                       alignment: Alignment.centerRight,
                       child: isHome && compactTelemetry
@@ -1065,10 +1075,13 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
           )
         : Column(
             children: [
-              if (!desktop || _canNavigateBack || settingsTrail.isNotEmpty)
+              if (!desktop)
                 navigationControls
               else
-                const SizedBox(height: 48),
+                SizedBox(
+                  height: _desktopSectionHeaderHeight,
+                  child: desktopSectionNavigation,
+                ),
               Expanded(
                 child: Platform.isAndroid
                     ? widget.child
@@ -1080,10 +1093,9 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                             constraints: const BoxConstraints(maxWidth: 960),
                             child: SizedBox.expand(
                               key: const ValueKey('desktop-section-body'),
-                              child: _SectionIconScope(
-                                icon: _sectionIcon(widget.activeSection),
-                                child: widget.child,
-                              ),
+                              child: desktopSectionNavigation != null
+                                  ? _SectionBreadcrumbScope(child: widget.child)
+                                  : widget.child,
                             ),
                           ),
                         ),

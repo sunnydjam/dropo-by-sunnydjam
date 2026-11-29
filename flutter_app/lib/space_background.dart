@@ -37,7 +37,7 @@ class _AtlasSpaceBackgroundState extends State<_AtlasSpaceBackground>
       value: initial / _durationSeconds,
     )..addListener(_advance);
     WidgetsBinding.instance.addObserver(this);
-    _visible = _isVisible(WidgetsBinding.instance.lifecycleState);
+    _visible = _hasAnimationFocus(WidgetsBinding.instance.lifecycleState);
   }
 
   // Only the canvas repaints. Cap the faster desktop drift at 24 fps while
@@ -50,11 +50,6 @@ class _AtlasSpaceBackgroundState extends State<_AtlasSpaceBackground>
     _lastFrame = frame;
     _seconds.value = _controller.value * _durationSeconds;
   }
-
-  bool _isVisible(AppLifecycleState? state) =>
-      state == null ||
-      state == AppLifecycleState.resumed ||
-      (!_isMobileShell && state == AppLifecycleState.inactive);
 
   @override
   void didChangeDependencies() {
@@ -70,7 +65,7 @@ class _AtlasSpaceBackgroundState extends State<_AtlasSpaceBackground>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _visible = _isVisible(state);
+    _visible = _hasAnimationFocus(state);
     _updateMotion();
   }
 
@@ -304,11 +299,11 @@ class _AtlasSpacePainter extends CustomPainter {
     if (!active || size.isEmpty) return;
     final time = seconds.value;
     final starPaint = Paint();
-    for (var index = 0; index < starCount(size); index++) {
+    final visibleStars = starCount(size);
+    for (var index = 0; index < visibleStars; index++) {
       final star = _stars[index];
-      starPaint.color = const Color(
-        0xFFD5DEEC,
-      ).withValues(alpha: star.alpha(time) * (desktop ? 1.3 : 1));
+      starPaint.color = const Color(0xFFD5DEEC)
+          .withValues(alpha: star.alpha(time) * (desktop ? 1.3 : 1));
       canvas.drawCircle(
         star.position(size, time, desktop: desktop, mobileSky: mobileSky),
         star.radius * (desktop ? 1.18 : 1),

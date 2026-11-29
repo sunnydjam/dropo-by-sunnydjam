@@ -8,6 +8,7 @@ class _FeaturePage extends StatefulWidget {
     required this.icon,
     this.child,
     this.headerAction,
+    this.headerActionAlignment = AlignmentDirectional.centerEnd,
     this.showTitle = true,
     this.slivers = const [],
   });
@@ -16,6 +17,7 @@ class _FeaturePage extends StatefulWidget {
   final IconData icon;
   final Widget? child;
   final Widget? headerAction;
+  final AlignmentGeometry headerActionAlignment;
   final List<Widget> slivers;
 
   @override
@@ -33,6 +35,7 @@ class _FeaturePageState extends State<_FeaturePage> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, pageConstraints) {
+      final titleInBreadcrumb = _SectionBreadcrumbScope.isPresent(context);
       final compact =
           pageConstraints.maxWidth < 500 ||
           MediaQuery.textScalerOf(context).scale(1) > 1.4;
@@ -41,34 +44,23 @@ class _FeaturePageState extends State<_FeaturePage> {
           pageConstraints.maxHeight >= 160 &&
           MediaQuery.viewInsetsOf(context).bottom == 0;
       final compactAction = Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+        padding: EdgeInsets.fromLTRB(20, _isDesktopNavigation ? 0 : 8, 20, 8),
         child: Align(
-          alignment: Alignment.centerRight,
+          alignment: widget.headerActionAlignment,
           child: widget.headerAction,
         ),
       );
-      final heading = !widget.showTitle
-          ? compactAction
+      final heading = titleInBreadcrumb || !widget.showTitle
+          ? widget.headerAction == null
+                ? const SizedBox.shrink()
+                : compactAction
           : Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                _isMobileShell ? 20 : _desktopSectionTopInset,
-                20,
-                20,
-              ),
+              padding: EdgeInsets.fromLTRB(20, _isMobileShell ? 20 : 0, 20, 20),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final title = Row(
                     children: [
-                      Icon(
-                        context
-                                .dependOnInheritedWidgetOfExactType<
-                                  _SectionIconScope
-                                >()
-                                ?.icon ??
-                            widget.icon,
-                        color: _homeAccent,
-                      ),
+                      Icon(widget.icon, color: _homeAccent),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(

@@ -112,6 +112,7 @@ Future<void> _capture(
   WidgetTester tester,
   String name, {
   bool planetOnly = false,
+  double pixelRatio = 1,
 }) async {
   if (!const bool.fromEnvironment('DROPO_UI_CAPTURE')) return;
   const directory = String.fromEnvironment('DROPO_UI_CAPTURE_DIR');
@@ -124,7 +125,7 @@ Future<void> _capture(
     final boundary = tester.renderObject<RenderRepaintBoundary>(
       _key(planetOnly ? 'atlas-planet' : 'rotation-capture'),
     );
-    final image = await boundary.toImage();
+    final image = await boundary.toImage(pixelRatio: pixelRatio);
     try {
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
       await Directory(directory).create(recursive: true);
@@ -276,6 +277,9 @@ void main() {
             ? 'windows-error'
             : 'windows-offline',
       );
+      if (connected) {
+        await _capture(tester, 'windows-sunlit-2x', pixelRatio: 2);
+      }
       if (!connected && !busy && !error) {
         expect(before.cityLights + after.cityLights, 0);
         expect(
@@ -561,22 +565,33 @@ void main() {
   }
 
   testWidgets(
-    'hidden pauses, visible inactive desktop rotates and resume keeps phase',
+    'desktop focus loss preserves the rendered flight and resumes at the same phase',
     (tester) async {
       final flags = _PlanetFlags();
-      await _pumpPlanet(tester, flags);
-      await tester.pump(const Duration(seconds: 2));
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await _pumpPlanet(tester, flags, desktopComposition: true);
+      flags.update(() => flags.connecting = true);
       await tester.pump();
-      final hidden = _phase(tester);
-      await tester.pump(const Duration(seconds: 7));
-      expect(_phase(tester), hidden);
+      await tester.pump(const Duration(milliseconds: 300));
+      final phase = _phase(tester);
+      final flight = atlasPlanetFlightStageForTesting(_painter(tester));
+      final poses = atlasPlanetPaintedPosesForTesting(_painter(tester));
+      expect(flight, 'launch');
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
-      expect(_phase(tester), closeTo(hidden, 0.001));
+      await tester.pump(const Duration(seconds: 7));
+      expect(_phase(tester), phase);
+      expect(atlasPlanetFlightStageForTesting(_painter(tester)), flight);
+      expect(atlasPlanetPaintedPosesForTesting(_painter(tester)), poses);
+      expect(tester.binding.transientCallbackCount, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       await tester.pump(const Duration(seconds: 2));
-      expect(_phase(tester) - hidden, closeTo(2 / 127.273, 0.002));
+      expect(_phase(tester), phase);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(_phase(tester), closeTo(phase, 0.001));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(atlasPlanetFlightStageForTesting(_painter(tester)), 'orbit');
+      expect(_phase(tester) - phase, closeTo(.4 / 127.273, 0.001));
       await tester.pumpWidget(const SizedBox.shrink());
       flags.dispose();
     },

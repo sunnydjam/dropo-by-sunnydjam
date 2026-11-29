@@ -6,7 +6,7 @@ import 'dart:ui' show AppExitResponse;
 import 'dart:ui' as ui;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show compute, kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -279,16 +279,34 @@ class DropoApp extends StatefulWidget {
   State<DropoApp> createState() => _DropoAppState();
 }
 
+bool _hasAnimationFocus(AppLifecycleState? lifecycle) =>
+    lifecycle == null || lifecycle == AppLifecycleState.resumed;
+
 class _DropoAppState extends State<DropoApp> {
   late final CoreBridge _bridge = widget.bridge ?? createCoreBridge();
+  late final ValueNotifier<bool> _animationFocus;
+  late final AppLifecycleListener _appLifecycle;
 
   @override
   void initState() {
     super.initState();
+    _animationFocus = ValueNotifier(
+      _hasAnimationFocus(WidgetsBinding.instance.lifecycleState),
+    );
+    _appLifecycle = AppLifecycleListener(
+      onStateChange: (state) => _animationFocus.value = _hasAnimationFocus(state),
+    );
     if (Platform.isAndroid) {
       unawaited(_restoreAndroidLanguage());
       unawaited(_restoreAndroidHaptics());
     }
+  }
+
+  @override
+  void dispose() {
+    _appLifecycle.dispose();
+    _animationFocus.dispose();
+    super.dispose();
   }
 
   @override
@@ -318,7 +336,14 @@ class _DropoAppState extends State<DropoApp> {
             // App controls carry explicit labels in accessible_controls.dart.
             child: TooltipVisibility(
               visible: false,
-              child: child ?? const SizedBox.shrink(),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _animationFocus,
+                child: child,
+                builder: (context, focused, app) => TickerMode(
+                  enabled: focused,
+                  child: app ?? const SizedBox.shrink(),
+                ),
+              ),
             ),
           ),
         ),
@@ -5405,6 +5430,7 @@ class _DropoHomePageState extends State<DropoHomePage>
     if (_takeoffBeforePrompt) {
       _takeoffBeforePrompt = false;
       if (windowVisible &&
+          _hasAnimationFocus(WidgetsBinding.instance.lifecycleState) &&
           !appConfig.reduceMotion &&
           !MediaQuery.disableAnimationsOf(context)) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -7282,16 +7308,17 @@ class _DropoHomePageState extends State<DropoHomePage>
         _selectedRoutingMode == 'all_traffic' ? 'blocked_only' : 'all_traffic',
       ),
       activeSection: activeMenuSection,
-      sectionHistory: _sectionHistory,
-      onJump: (section) {
-        if (quitting || sectionBusy) return;
-        final index = _sectionHistory.lastIndexOf(section);
-        _sectionHistory.removeRange(
-          index < 0 ? 0 : index,
-          _sectionHistory.length,
-        );
-        unawaited(_selectMenuSection(section, remember: false));
-      },
+      onJump: _isDesktopNavigation
+          ? null
+          : (section) {
+              if (quitting || sectionBusy) return;
+              final index = _sectionHistory.lastIndexOf(section);
+              _sectionHistory.removeRange(
+                index < 0 ? 0 : index,
+                _sectionHistory.length,
+              );
+              unawaited(_selectMenuSection(section, remember: false));
+            },
       homeSceneReady:
           !Platform.isAndroid ||
           activeMenuSection != 'home' ||
@@ -7303,7 +7330,7 @@ class _DropoHomePageState extends State<DropoHomePage>
         }
         unawaited(_selectMenuSection(section));
       },
-      onBack: _sectionHistory.isEmpty
+      onBack: _isDesktopNavigation || _sectionHistory.isEmpty
           ? null
           : () {
               final previous = _sectionHistory.removeLast();
@@ -7419,7 +7446,7 @@ class _DropoHomePageState extends State<DropoHomePage>
       section = 'home';
     }
     setState(() {
-      if (remember && section != activeMenuSection) {
+      if (!_isDesktopNavigation && remember && section != activeMenuSection) {
         if (section == 'home' || section == 'settings') {
           _sectionHistory.clear();
         } else {
