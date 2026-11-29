@@ -411,8 +411,8 @@ class _AtlasConnectionPanel extends StatelessWidget {
                 children: [
                   IgnorePointer(
                     child: _AtlasAnimatedPlanet(
-                      connected: connected,
-                      busy: busy,
+                      connected: connected && !stopping,
+                      busy: connecting,
                       connecting: animatedScene && connecting,
                       connectionAttempt: animatedScene ? connectionAttempt : 0,
                       onLanded: onLanded,

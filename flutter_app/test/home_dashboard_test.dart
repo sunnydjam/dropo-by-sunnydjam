@@ -14,6 +14,7 @@ class _HomeBridge extends MockCoreBridge {
   bool connected = false;
   bool failStatus = false;
   bool failStart = false;
+  Completer<void>? startup;
   bool failSources = false;
   bool failSettingsSave = false;
   bool error = false;
@@ -25,6 +26,7 @@ class _HomeBridge extends MockCoreBridge {
 
   @override
   Future<void> ensureStarted() async {
+    if (startup != null) await startup!.future;
     if (failStart) throw StateError('Ядро недоступно');
   }
 
@@ -635,6 +637,39 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('dropo/core'), null);
   });
+
+  for (final connected in [false, true]) {
+    testWidgets(
+      'startup globe stays gray and rotates until core reports connected=$connected',
+      (tester) async {
+        final bridge = _HomeBridge()
+          ..startup = Completer<void>()
+          ..connected = connected;
+        await _pumpHome(tester, bridge, motion: true);
+        CustomPainter painter() => tester
+            .widget<CustomPaint>(
+              find.byKey(const ValueKey('atlas-planet-motion')),
+            )
+            .foregroundPainter!;
+        final phase = atlasPlanetPhaseForTesting(painter());
+        expect(atlasPlanetColorForTesting(painter()), const Color(0xFFADADAD));
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(atlasPlanetPhaseForTesting(painter()), greaterThan(phase));
+        expect(atlasPlanetLightsForTesting(painter()), 0);
+        expect(atlasPlanetFlightStageForTesting(painter()), 'resting');
+        bridge.startup!.complete();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(
+          find.byKey(
+            ValueKey(connected ? 'planet-connected' : 'planet-disconnected'),
+          ),
+          findsOneWidget,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets(
     'mascot takes off before conflict prompt and can retry after cancel',

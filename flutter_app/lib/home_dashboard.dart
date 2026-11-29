@@ -267,7 +267,8 @@ class _HomeConnectionPanel extends StatelessWidget {
     final danger =
         !booting &&
         (!online || (status.hasError && !starting) || operationError || failed);
-    final connected = online && status.connected && !checking && !danger;
+    final connected =
+        !booting && online && status.connected && !checking && !danger;
     final stopping = disconnecting || status.disconnecting;
     final title = booting
         ? 'Запуск приложения'
@@ -308,7 +309,10 @@ class _HomeConnectionPanel extends StatelessWidget {
         connected: connected,
         sessionActive: status.connected,
         checking: checking,
-        connecting: !stopping && (starting || status.connecting || checking),
+        connecting:
+            !booting &&
+            !stopping &&
+            (starting || status.connecting || checking),
         animatedScene: animatedScene,
         connectionAttempt: connectionAttempt,
         onLanded: onLanded,

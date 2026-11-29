@@ -6967,14 +6967,16 @@ class _DropoHomePageState extends State<DropoHomePage>
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: _buildRouteControls(summaryOnly: true),
                 ),
-                connected: online && status.connected,
+                connected: !booting && online && status.connected,
                 connectedAt: _androidConnectedAt,
                 connecting:
-                    starting || status.connecting || preparingFullVpnSource,
+                    !booting &&
+                    (starting || status.connecting || preparingFullVpnSource),
                 disconnecting:
-                    _androidCancelPending ||
-                    status.disconnecting ||
-                    busyTasks.containsKey('vpn-disconnect'),
+                    !booting &&
+                    (_androidCancelPending ||
+                        status.disconnecting ||
+                        busyTasks.containsKey('vpn-disconnect')),
                 busy: isBusy || _connectionPreflight || preparingFullVpnSource,
                 enabled: powerEnabled,
                 canCancel:
@@ -6998,7 +7000,7 @@ class _DropoHomePageState extends State<DropoHomePage>
                 routingMode: appConfig.routingMode,
                 source: source?.name ?? '',
                 message: showHint ? normalizedHint : '',
-                error: hintDanger,
+                error: !booting && hintDanger,
                 onConnectionRequested: (target) =>
                     unawaited(_toggleConnection(requestedTarget: target)),
                 onCancel: () => unawaited(_cancelAndroidConnection()),

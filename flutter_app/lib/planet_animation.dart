@@ -32,13 +32,30 @@ enum _AtlasFlightStage {
   launch(0.65),
   orbit(2.7),
   landing(0.58),
-  landed(0);
+  landed(0),
+  returning(0.68);
 
   const _AtlasFlightStage(this.seconds);
   final double seconds;
 }
 
 typedef _AtlasFlightFrame = ({_AtlasFlightStage stage, double progress});
+
+typedef _AtlasReturnStart = ({
+  double zoom,
+  double lights,
+  _AtlasPlanetPalette surface,
+});
+
+double _flightZoom(_AtlasFlightFrame frame, double returnZoom) {
+  return switch (frame.stage) {
+    _AtlasFlightStage.landing => Curves.easeInOut.transform(frame.progress),
+    _AtlasFlightStage.landed => 1,
+    _AtlasFlightStage.returning =>
+      returnZoom * (1 - Curves.easeInOut.transform(frame.progress)),
+    _ => 0,
+  };
+}
 
 class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
@@ -60,6 +77,7 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
   double _previousPhase = 0;
   double _lightElapsed = 0;
   double _flightElapsed = 0;
+  _AtlasReturnStart? _returnStart;
   bool get _lit => widget.connected && !widget.hasError && !widget.busy;
   bool get _canLand =>
       widget.connected && !widget.hasError && !widget.connecting;
@@ -140,6 +158,9 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
         case _AtlasFlightStage.landing:
           _enterFlightStage(_AtlasFlightStage.landed);
           return;
+        case _AtlasFlightStage.returning:
+          _enterFlightStage(_AtlasFlightStage.resting);
+          return;
         case _AtlasFlightStage.resting:
         case _AtlasFlightStage.landed:
           return;
@@ -164,6 +185,24 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
     super.didUpdateWidget(oldWidget);
     final wasLit =
         oldWidget.connected && !oldWidget.hasError && !oldWidget.busy;
+    if (oldWidget.connected &&
+        !widget.connected &&
+        !widget.connecting &&
+        !widget.hasError) {
+      final frame = _flight.value;
+      _returnStart = (
+        zoom: _flightZoom(frame, 0),
+        lights: _lights.value,
+        surface: frame.stage == _AtlasFlightStage.orbit
+            ? _AtlasPlanetPalette.connecting
+            : _AtlasPlanetPalette.select(
+                connected: true,
+                busy: oldWidget.busy,
+                hasError: oldWidget.hasError,
+              ),
+      );
+      _enterFlightStage(_AtlasFlightStage.returning);
+    }
     if (_lit != wasLit) {
       _lightElapsed = 0;
       _lights.value = 0;
@@ -193,6 +232,13 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
     }
     if (!animate) _lights.value = _lit ? 1 : 0;
     final stage = _flight.value.stage;
+    if (animate &&
+        stage == _AtlasFlightStage.returning &&
+        !widget.hasError &&
+        !widget.connected &&
+        !widget.connecting) {
+      return;
+    }
     if (widget.hasError || (!_canLand && !widget.connecting)) {
       _enterFlightStage(_AtlasFlightStage.resting);
     } else if (!animate) {
@@ -201,9 +247,12 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
       );
     } else if ((widget.connecting || fastConnect) &&
         (stage == _AtlasFlightStage.resting ||
+            stage == _AtlasFlightStage.returning ||
             stage == _AtlasFlightStage.landed)) {
       _enterFlightStage(_AtlasFlightStage.launch);
-    } else if (_canLand && stage == _AtlasFlightStage.resting) {
+    } else if (_canLand &&
+        (stage == _AtlasFlightStage.resting ||
+            stage == _AtlasFlightStage.returning)) {
       _enterFlightStage(_AtlasFlightStage.landed);
     }
   }
@@ -240,6 +289,7 @@ class _AtlasAnimatedPlanetState extends State<_AtlasAnimatedPlanet>
                   phase: _phase,
                   lights: _lights,
                   flight: _flight,
+                  returnStart: _returnStart,
                   mascotMotion: _mascotMotion,
                   animateMascot: _controller.isAnimating,
                   texture: widget.textureAvailable ? _assets?.textures : null,
@@ -704,6 +754,7 @@ class _AtlasGlobePainter extends CustomPainter {
     required this.phase,
     required this.lights,
     required this.flight,
+    required this.returnStart,
     required this.mascotMotion,
     required this.animateMascot,
     required this.texture,
@@ -715,6 +766,7 @@ class _AtlasGlobePainter extends CustomPainter {
 
   final ValueNotifier<double> phase, lights;
   final ValueNotifier<_AtlasFlightFrame> flight;
+  final _AtlasReturnStart? returnStart;
   final _MascotMotion mascotMotion;
   final bool animateMascot;
   final Map<_AtlasPlanetPalette, ui.Image>? texture;
@@ -733,18 +785,21 @@ class _AtlasGlobePainter extends CustomPainter {
       _inFlight ? _DrOppoPose.flying : _DrOppoPose.forPalette(palette);
   double get _flightProgress =>
       Curves.easeInOut.transform(flight.value.progress);
-  double get _landingZoom => switch (flight.value.stage) {
-    _AtlasFlightStage.landing => _flightProgress,
-    _AtlasFlightStage.landed => 1,
-    _ => 0,
-  };
+  double get _landingZoom => _flightZoom(flight.value, returnStart?.zoom ?? 0);
+  _AtlasReturnStart? get _returning =>
+      flight.value.stage == _AtlasFlightStage.returning ? returnStart : null;
   double _orbitAngle(double progress) => math.pi * (0.1 + 2 * progress);
   double get tilt => math.sin(phase.value * 2 * math.pi) * math.pi / 180;
-  double _float(Size size) =>
-      desktopComposition && palette == _AtlasPlanetPalette.disconnected
-      ? 0
-      : math.sin(phase.value * 2 * math.pi) *
-            math.min(3.0, size.shortestSide * 0.006);
+  double _float(Size size) {
+    final distance =
+        math.sin(phase.value * 2 * math.pi) *
+        math.min(3.0, size.shortestSide * 0.006);
+    if (!desktopComposition || palette != _AtlasPlanetPalette.disconnected) {
+      return distance;
+    }
+    return _returning == null ? 0 : distance * (1 - _flightProgress);
+  }
+
   double get _globeScale => desktopComposition
       ? 0.75 - 0.08 * _landingZoom
       : 0.85 - 0.10 * _landingZoom;
@@ -946,7 +1001,9 @@ class _AtlasGlobePainter extends CustomPainter {
   ) {
     final radius = globe.width * .432;
     if (radius <= 0) return;
-    final (red, green, blue) = switch (surface) {
+    final from = _returning;
+    final tint = from?.surface ?? surface;
+    final (red, green, blue) = switch (tint) {
       _AtlasPlanetPalette.connected => (1.07, 1.6, 1.24),
       _AtlasPlanetPalette.disconnected => (1.16, 1.16, 1.16),
       _AtlasPlanetPalette.connecting => (1.50, 1.26, .88),
@@ -956,11 +1013,18 @@ class _AtlasGlobePainter extends CustomPainter {
       ..setFloat(0, radius)
       // The shared controller wraps after exactly two revolutions.
       ..setFloat(1, .04 - phase.value * 2)
-      ..setFloat(2, .65 + .35 * lights.value)
+      ..setFloat(2, .65 + .35 * (from?.lights ?? lights.value))
       ..setFloat(3, red)
       ..setFloat(4, green)
       ..setFloat(5, blue)
-      ..setFloat(6, surface == _AtlasPlanetPalette.disconnected ? 1 : 0);
+      ..setFloat(
+        6,
+        tint == _AtlasPlanetPalette.disconnected
+            ? 1
+            : from != null
+            ? _flightProgress
+            : 0,
+      );
     canvas.save();
     canvas.translate(globe.center.dx, globe.center.dy);
     canvas.drawRect(
@@ -968,6 +1032,36 @@ class _AtlasGlobePainter extends CustomPainter {
       Paint()..shader = shader,
     );
     canvas.restore();
+  }
+
+  Paint _texturePaint(_AtlasPlanetPalette surface, double light) {
+    final paint = Paint()..filterQuality = FilterQuality.medium;
+    if (surface == _AtlasPlanetPalette.connected && light < 1) {
+      final dim = 1 - light;
+      paint.colorFilter = ColorFilter.matrix([
+        1 - 0.75 * dim,
+        0,
+        0,
+        0,
+        0,
+        -0.45 * dim,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1 - 0.60 * dim,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]);
+    }
+    return paint;
   }
 
   @override
@@ -989,43 +1083,31 @@ class _AtlasGlobePainter extends CustomPainter {
     canvas.rotate(tilt);
     canvas.translate(-center.dx, -center.dy - _float(size));
     if (image != null) {
-      final paint = Paint()..filterQuality = FilterQuality.medium;
+      final paint = _texturePaint(surface, lights.value);
       if (orbiting) {
         paint.color = Colors.white.withValues(
           alpha: 0.90 + math.sin(flight.value.progress * math.pi * 4) * 0.07,
         );
       }
-      if (surface == _AtlasPlanetPalette.connected && lights.value < 1) {
-        final dim = 1 - lights.value;
-        paint.colorFilter = ColorFilter.matrix([
-          1 - 0.75 * dim,
-          0,
-          0,
-          0,
-          0,
-          -0.45 * dim,
-          1,
-          0,
-          0,
-          0,
-          0,
-          0,
-          1 - 0.60 * dim,
-          0,
-          0,
-          0,
-          0,
-          0,
-          1,
-          0,
-        ]);
-      }
-      canvas.drawImageRect(
-        image,
-        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-        globe,
-        paint,
+      final src = Rect.fromLTWH(
+        0,
+        0,
+        image.width.toDouble(),
+        image.height.toDouble(),
       );
+      canvas.drawImageRect(image, src, globe, paint);
+      if (_returning case final from?) {
+        final previous = texture?[from.surface];
+        if (previous != null && previous != image) {
+          canvas.drawImageRect(
+            previous,
+            src,
+            globe,
+            _texturePaint(from.surface, from.lights)
+              ..color = Colors.white.withValues(alpha: 1 - _flightProgress),
+          );
+        }
+      }
     } else {
       // Optional artwork never replaces or blocks the actual connect action.
       final radius = globe.width * 0.46;
@@ -1050,6 +1132,7 @@ class _AtlasGlobePainter extends CustomPainter {
       oldDelegate.flight != flight ||
       oldDelegate.animateMascot != animateMascot ||
       oldDelegate.texture != texture ||
+      oldDelegate.returnStart != returnStart ||
       oldDelegate.mascots != mascots ||
       oldDelegate.desktopComposition != desktopComposition ||
       oldDelegate.desktopShader != desktopShader ||

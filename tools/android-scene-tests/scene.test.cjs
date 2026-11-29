@@ -334,6 +334,25 @@ test('embedded home announces landing once after the orbit on a fast connection'
   assert.equal((await state(page)).hidden, true);
 });
 
+test('fast disconnect keeps the return animation and reconnect controls on the moving Earth', async t => {
+  const page = await pageFor(t);
+  await update(page, {...idle, sharedRouteControls:true, connected:true});
+  await page.waitForFunction(() => document.querySelector('.dp-main').dataset.phase === 'connected');
+  await page.evaluate(() => {
+    window.DropoHome.update({connected:true, disconnecting:true, enabled:false});
+    window.DropoHome.update({connected:false, disconnecting:false, enabled:true});
+  });
+  assert.equal((await state(page)).phase, 'return');
+  await page.waitForFunction(() => {
+    const main = document.querySelector('.dp-main');
+    const hit = document.querySelector('.dp-earth-action'), start = document.querySelector('.dp-start');
+    return main.dataset.phase === 'return' && !start.disabled &&
+      Math.abs(parseFloat(start.style.top) - parseFloat(hit.style.top) - parseFloat(hit.style.height)/2) < 1;
+  });
+  await page.waitForFunction(() => document.querySelector('.dp-main').dataset.phase === 'idle');
+  assert.equal((await state(page)).state, 'idle');
+});
+
 test('dense Android scene uses the original atlas resolution and a transparent full-height surface', async t => {
   const page = await pageFor(t, {viewport:{width:360,height:800}, deviceScaleFactor:3});
   const result = await page.evaluate(async () => {

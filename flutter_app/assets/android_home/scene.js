@@ -32,6 +32,7 @@
   let w = 390, h = 610, dpr = 1;
   let renderer, world, camera, earth, earthUniforms, sprites, flight;
   let lastView = null, haloKey = null;
+  let lastFlyingMesh = false, returnFlyingMesh = false;
   let retryArrow;
 
   // Chromium can finish a failed stylesheet preload before bootstrap receives
@@ -204,6 +205,7 @@
   }
   function transition(next, seconds) {
     transitionFrom = lastView || restingView('idle');
+    if (next === 'return') returnFlyingMesh = lastFlyingMesh;
     setPhase(next, seconds);
   }
   function reconcile() {
@@ -224,7 +226,7 @@
     } else if (logicalState === 'error') {
       if (phase !== 'error') transition('error', .4);
     } else if (!['idle', 'return', 'disconnecting'].includes(phase)) {
-      transition('return', .5);
+      transition('return', .68);
     }
   }
   function textureFromImage(T, image) {
@@ -359,6 +361,7 @@
     if (lastTick !== null && settings.motion) sceneClock += Math.min(100, now - lastTick) / 1000;
     lastTick = now;
     const t = sceneClock, p = clamp((now - phaseStart) / 1000 / duration), s = smooth(p);
+    const returning = phase === 'return';
     let view;
     if (!settings.motion) {
       view = restingView(logicalState);
@@ -396,7 +399,11 @@
       view.pose.roll += Math.sin(t * .85) * .035;
     }
     lastView = view;
-    const inFlight = settings.motion && ['launch', 'orbit', 'arrive', 'return'].includes(phase);
+    // A landed mascot is a sprite. Keep the representation from the last
+    // drawn frame while returning, including a disconnect during an orbit.
+    const inFlight = settings.motion && (['launch', 'orbit', 'arrive'].includes(phase) ||
+      (phase === 'return' && returnFlyingMesh));
+    lastFlyingMesh = inFlight;
     const b = layout(view.zoom);
     const haloState = [b.d, b.cy, view.glow, view.error].join('/');
     if (haloState !== haloKey) { drawHalo(b, view); haloKey = haloState; }
@@ -443,6 +450,14 @@
       renderer.render(world,camera);
     }
     // Error/retry controls follow the resting globe, not the departing flight.
+    // The reconnect affordance follows the globe back to its resting place
+    // even if the core reports "off" on the first frame of the transition.
+    if (returning || (phase === 'idle' && power.style.top !== b.cy+'px')) {
+      for (const element of [power, hint]) {
+        element.style.left = b.cx+'px';
+        element.style.top = b.cy+'px';
+      }
+    }
     const hit = b.d*.86;
 
     Object.assign(earthAction.style,{left:(b.cx-hit/2)+'px',top:(b.cy-hit/2)+'px',width:hit+'px',height:hit+'px'});

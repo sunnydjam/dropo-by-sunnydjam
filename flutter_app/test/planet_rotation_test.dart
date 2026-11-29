@@ -219,6 +219,26 @@ void main() {
           .length;
       expect(changed, greaterThan(before.pixels.length ~/ 10));
     }
+    flags.update(() {
+      flags.connected = true;
+      flags.error = false;
+    });
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final activeSurface = await surface();
+    flags.update(() => flags.connected = false);
+    await tester.pump();
+    expect((await surface()).pixels, activeSurface.pixels);
+    await tester.pump(const Duration(milliseconds: 320));
+    final halfway = await surface();
+    expect(halfway.pixels.any((c) => (c >> 16) != (c & 255)), isTrue);
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(
+      (await surface()).pixels.every(
+        (c) => (c >> 16) == (c & 255) && ((c >> 8) & 255) == (c & 255),
+      ),
+      isTrue,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
     flags.dispose();
   });
@@ -297,6 +317,41 @@ void main() {
     });
     await tester.pump();
     expect(poses(), {'waiting': 1.0});
+    await tester.pumpWidget(const SizedBox.shrink());
+    flags.dispose();
+  });
+
+  testWidgets('an immediate disconnect animates back to the resting globe', (
+    tester,
+  ) async {
+    final flags = _PlanetFlags()..connected = true;
+    await _pumpPlanet(tester, flags, desktopComposition: true);
+    double diameter() => atlasPlanetGlobeBoundsForTesting(
+      _painter(tester),
+      const Size(320, 320),
+    ).width;
+    String stage() => atlasPlanetFlightStageForTesting(_painter(tester));
+    final active = diameter();
+    flags.update(() => flags.connected = false);
+    await tester.pump();
+    expect(stage(), 'returning');
+    expect(diameter(), active);
+    await tester.pump(const Duration(milliseconds: 300));
+    final halfway = diameter();
+    expect(halfway, greaterThan(active));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(stage(), 'resting');
+    expect(diameter(), greaterThan(halfway));
+    expect(atlasPlanetPaintedPosesForTesting(_painter(tester)), {
+      'waiting': 1.0,
+    });
+    flags.update(() => flags.connected = true);
+    await tester.pump();
+    flags.update(() => flags.connected = false);
+    await tester.pump();
+    flags.update(() => flags.connecting = true);
+    await tester.pump();
+    expect(stage(), 'launch');
     await tester.pumpWidget(const SizedBox.shrink());
     flags.dispose();
   });
