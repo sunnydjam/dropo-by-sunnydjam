@@ -39,7 +39,7 @@ class _SettingsBreadcrumbs extends StatelessWidget {
         key: ValueKey('breadcrumb-${sections[index]}'),
         style: TextButton.styleFrom(
           textStyle: style,
-          disabledForegroundColor: current ? _atlasText : _atlasMuted,
+          disabledForegroundColor: current ? _atlasMint : _atlasMuted,
           foregroundColor: _atlasMuted,
           minimumSize: const Size(0, 40),
           padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -124,44 +124,52 @@ class _SettingsLink extends StatelessWidget {
   const _SettingsLink({
     required this.section,
     required this.title,
-    required this.icon,
     required this.onPressed,
     this.detail,
   });
   final String section, title;
   final String? detail;
-  final IconData icon;
   final VoidCallback? onPressed;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Colors.transparent,
-    child: ListTile(
-      key: ValueKey('link-$section'),
-      enabled: onPressed != null,
-      mouseCursor: onPressed != null
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
-      onTap: onPressed,
-      minTileHeight: 48,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      leading: Icon(icon, size: 24, color: _atlasMuted),
-      title: Text(
-        _uiText(context, title),
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-      ),
-      subtitle: detail == null
-          ? null
-          : Text(
-              _uiText(context, detail!),
-              style: const TextStyle(
-                fontSize: 13,
-                color: _atlasMuted,
-                height: 1.4,
+  Widget build(BuildContext context) => _NavigationHover(
+    builder: (hovered) => Material(
+      color: Colors.transparent,
+      child: ListTile(
+        key: ValueKey('link-$section'),
+        enabled: onPressed != null,
+        mouseCursor: onPressed != null
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
+        onTap: onPressed,
+        minTileHeight: 48,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        leading: Icon(
+          _sectionIcon(section),
+          size: 24,
+          color: hovered && onPressed != null ? _atlasMint : _atlasMuted,
+        ),
+        title: Text(
+          _uiText(context, title),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        subtitle: detail == null
+            ? null
+            : Text(
+                _uiText(context, detail!),
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: _atlasMuted,
+                  height: 1.4,
+                ),
               ),
-            ),
-      trailing: const Icon(Icons.chevron_right, size: 20, color: _atlasMuted),
+        trailing: Icon(
+          Icons.chevron_right,
+          size: 20,
+          color: hovered && onPressed != null ? _atlasMint : _atlasMuted,
+        ),
+      ),
     ),
   );
 }
@@ -181,69 +189,36 @@ class _MinimalSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final entries = switch (section) {
-      'advanced' => <(String, String, String, IconData)>[
+      'advanced' => <(String, String, String)>[
         if (!_isMobileShell)
-          (
-            'profiles',
-            'Профили',
-            'Сохранённые конфигурации подключения',
-            Icons.layers_outlined,
-          ),
+          ('profiles', 'Профили', 'Сохранённые конфигурации подключения'),
         if (!_isMobileShell)
-          (
-            'work',
-            'Рабочие сети',
-            'Защищённый доступ к частным сетям',
-            Icons.hub_outlined,
-          ),
+          ('work', 'Рабочие сети', 'Защищённый доступ к частным сетям'),
         (
           'technical-settings',
           'Сеть и диагностика',
           'Логирование, проверка сервисов и компоненты',
-          Icons.tune,
         ),
         if (_isMobileShell)
-          (
-            'dropo_space',
-            'Dropo Space',
-            'Совместимость приложений на Android',
-            Icons.workspaces_outline,
-          ),
+          ('dropo_space', 'Dropo Space', 'Совместимость приложений на Android'),
       ],
-      'help' => <(String, String, String, IconData)>[
+      'help' => <(String, String, String)>[
         (
           'guided-help',
           'Решить проблему',
           'Нет интернета, не открывается сервис или не получается обновиться',
-          Icons.help_outline,
         ),
-        (
-          'logs',
-          'Диагностика',
-          'Журнал и данные для решения проблем',
-          Icons.monitor_heart_outlined,
-        ),
-        (
-          'stats',
-          'Статистика',
-          'Трафик текущего подключения',
-          Icons.bar_chart_rounded,
-        ),
-        (
-          'about',
-          'О приложении',
-          'Версия, проект и лицензии',
-          Icons.info_outline,
-        ),
+        ('logs', 'Диагностика', 'Журнал и данные для решения проблем'),
+        ('stats', 'Статистика', 'Трафик текущего подключения'),
+        ('about', 'О приложении', 'Версия, проект и лицензии'),
       ],
-      _ => <(String, String, String, IconData)>[
+      _ => <(String, String, String)>[
         (
           'app-settings',
           'Приложение',
           _isMobileShell
               ? 'Оформление и обновления'
               : 'Автозапуск и обновления',
-          Icons.settings_outlined,
         ),
         (
           'advanced',
@@ -251,39 +226,40 @@ class _MinimalSettingsPage extends StatelessWidget {
           _isMobileShell
               ? 'Маршруты, диагностика и совместимость'
               : 'Обход, профили и рабочие сети',
-          Icons.shield_outlined,
         ),
         (
           'manual-routing',
           'Списки маршрутизации',
           'Приложения, защита от блокировок, домены и IP-адреса',
-          Icons.tune,
         ),
         if (Platform.isWindows)
           (
             'network-memory',
             'Сетевая память',
             'Сохранённые маршруты и сроки их действия',
-            Icons.history,
           ),
-        ('help', 'Помощь', 'Решение проблем и диагностика', Icons.help_outline),
+        ('help', 'Помощь', 'Решение проблем и диагностика'),
       ],
     };
     return Align(
-      alignment: Alignment.topCenter,
+      alignment: _isMobileShell ? Alignment.topCenter : Alignment.topLeft,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
+        constraints: BoxConstraints(
+          maxWidth: _isMobileShell ? 560 : double.infinity,
+        ),
         child: ListView.separated(
           key: ValueKey('$section-section'),
+          padding: _isMobileShell
+              ? null
+              : const EdgeInsets.fromLTRB(8, _desktopSectionTopInset, 8, 12),
           itemCount: entries.length,
           separatorBuilder: (_, _) => const Divider(height: 1),
           itemBuilder: (context, index) {
-            final (target, title, detail, icon) = entries[index];
+            final (target, title, detail) = entries[index];
             return _SettingsLink(
               section: target,
               title: title,
               detail: detail,
-              icon: icon,
               onPressed: disabled
                   ? null
                   : switch (target) {

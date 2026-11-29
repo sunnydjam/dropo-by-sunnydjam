@@ -9,8 +9,8 @@ double _homeServicesHeaderExtent(BuildContext context) => math.max(
 );
 
 enum _RoutingTab {
-  apps('Приложения'),
   protected('Защита от блокировок'),
+  apps('Приложения'),
   domains('Домены и IP-адреса'),
   temporary('Временно через VPN');
 
@@ -28,6 +28,7 @@ class _HomeRoutingCatalog extends StatefulWidget {
     required this.enabled,
     required this.routingMode,
     required this.onBusyChanged,
+    this.protectionFirst = false,
     this.onChanged,
     this.routeSnapshot,
   });
@@ -35,6 +36,7 @@ class _HomeRoutingCatalog extends StatefulWidget {
   final CoreBridge bridge;
   final bool connected, enabled;
   final String routingMode;
+  final bool protectionFirst;
   final ValueChanged<bool> onBusyChanged;
   final VoidCallback? onChanged;
   final List<RouteService>? routeSnapshot;
@@ -45,9 +47,17 @@ class _HomeRoutingCatalog extends StatefulWidget {
 
 class _HomeRoutingCatalogState extends State<_HomeRoutingCatalog>
     with SingleTickerProviderStateMixin {
-  final visibleTabs = _RoutingTab.values
-      .where((tab) => tab != _RoutingTab.temporary || Platform.isWindows)
-      .toList(growable: false);
+  late final visibleTabs =
+      (widget.protectionFirst
+              ? _RoutingTab.values
+              : const [
+                  _RoutingTab.apps,
+                  _RoutingTab.protected,
+                  _RoutingTab.domains,
+                  _RoutingTab.temporary,
+                ])
+          .where((tab) => tab != _RoutingTab.temporary || Platform.isWindows)
+          .toList(growable: false);
   late final tabs = TabController(length: visibleTabs.length, vsync: this);
 
   final search = TextEditingController();
@@ -197,9 +207,8 @@ class _HomeRoutingCatalogState extends State<_HomeRoutingCatalog>
             builder: (context, bounds) {
               final scroll =
                   bounds.maxWidth <
-                  MediaQuery.textScalerOf(
-                    context,
-                  ).scale(Platform.isWindows ? 340 : 290);
+                  MediaQuery.textScalerOf(context)
+                      .scale(Platform.isWindows ? 340 : 290);
               return TabBar(
                 controller: tabs,
                 isScrollable: scroll,

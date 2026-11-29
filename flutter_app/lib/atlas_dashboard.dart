@@ -7,7 +7,7 @@ const _atlasSurface = Color(0xFF0D1217);
 const _atlasBorder = Color(0xFF253137);
 const _atlasText = Color(0xFFEDF5EF);
 const _atlasMuted = Color(0xFFADB8C2);
-const _atlasMint = Color(0xFF5CF0B0);
+const _atlasMint = Color(0xFF49EFC1);
 
 class _RoutingReveal extends StatelessWidget {
   const _RoutingReveal({super.key, required this.motion, required this.child});
@@ -32,11 +32,33 @@ class _RoutingReveal extends StatelessWidget {
   }
 }
 
+class _TurboOfferSlot extends StatelessWidget {
+  const _TurboOfferSlot({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    minimum: EdgeInsets.fromLTRB(
+      16,
+      _compactDesktopHome(context) ? 0 : 6,
+      16,
+      _isMobileShell ? 12 : 6,
+    ),
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 960),
+        child: child,
+      ),
+    ),
+  );
+}
+
 class _AtlasHomeLayout extends StatelessWidget {
   const _AtlasHomeLayout({
     this.motion = true,
+    required this.connected,
     required this.connection,
-    required this.routes,
+    required this.manual,
     required this.notices,
     this.updateNotice,
     this.telemetry,
@@ -44,8 +66,9 @@ class _AtlasHomeLayout extends StatelessWidget {
     this.noticeLabel = 'Сообщения',
     this.turboOffer,
   });
-  final bool motion;
-  final Widget connection, routes;
+  final bool motion, connected;
+  final Widget connection;
+  final bool manual;
   final Widget? notices;
   final Widget? updateNotice;
   final Widget? telemetry;
@@ -70,21 +93,7 @@ class _AtlasHomeLayout extends StatelessWidget {
         if (turboOffer != null &&
             MediaQuery.viewInsetsOf(context).bottom == 0 &&
             View.of(context).viewInsets.bottom == 0)
-          SafeArea(
-            top: false,
-            minimum: EdgeInsets.fromLTRB(
-              16,
-              _compactDesktopHome(context) ? 0 : 6,
-              16,
-              _isMobileShell ? 12 : 6,
-            ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 960),
-                child: turboOffer!,
-              ),
-            ),
-          ),
+          _TurboOfferSlot(child: turboOffer!),
       ],
     ),
   );
@@ -96,44 +105,57 @@ class _AtlasHomeLayout extends StatelessWidget {
         Positioned.fill(
           child: SingleChildScrollView(
             key: const ValueKey('home-scroll'),
-            padding: EdgeInsets.fromLTRB(
-              16,
-              constraints.maxHeight < 460 ? 4 : 12,
-              16,
-              _compactDesktopHome(context)
-                  ? 0
-                  : (constraints.maxHeight < 460 ? 4 : 12),
+            padding: EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: constraints.maxHeight < 460 ? 4 : 12,
             ),
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 760),
-                child: _AtlasAdaptiveHomeBody(
-                  viewportHeight: math.max(
-                    0,
-                    constraints.maxHeight -
-                        (constraints.maxHeight < 460 ? 4 : 12) -
-                        (_compactDesktopHome(context)
-                            ? 0
-                            : (constraints.maxHeight < 460 ? 4 : 12)),
+                child: TweenAnimationBuilder<Offset>(
+                  tween: Tween(
+                    end: Offset(connected ? 1 : 0, connected && manual ? 1 : 0),
                   ),
-                  minimumConnectionExtent:
-                      (_compactDesktopHome(context) ? 156 : 160) *
-                      (MediaQuery.textScalerOf(context).scale(17) / 17).clamp(
-                        1.0,
-                        1.5,
+                  duration: motion && !MediaQuery.disableAnimationsOf(context)
+                      ? const Duration(milliseconds: 420)
+                      : Duration.zero,
+                  curve: Curves.easeInOutCubic,
+                  child: connection,
+                  builder: (context, progress, scene) => _AtlasAdaptiveHomeBody(
+                    connectionProgress: progress.dx,
+                    manualProgress: progress.dy,
+                    viewportHeight: math.max(
+                      0,
+                      constraints.maxHeight -
+                          2 * (constraints.maxHeight < 460 ? 4 : 12),
+                    ),
+                    minimumConnectionExtent:
+                        (_compactDesktopHome(context) ? 156 : 160) *
+                        (MediaQuery.textScalerOf(context).scale(17) / 17).clamp(
+                          1.0,
+                          1.5,
+                        ),
+                    connection: _HomeSceneControls.around(
+                      context,
+                      FractionalTranslation(
+                        translation: Offset(
+                          _isMobileShell ? 0 : -.10 * (1 - progress.dx),
+                          0,
+                        ),
+                        child: scene,
                       ),
-                  connection: connection,
-                  footer: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (!_isMobileShell) const SizedBox(height: 16),
-                      routes,
-                      if (_isMobileShell) const SizedBox(height: 8),
-                    ],
+                    ),
+                    footer: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (!_isMobileShell) const SizedBox(height: 16),
+                        if (_isMobileShell) const SizedBox(height: 8),
+                      ],
+                    ),
+                    catalog: catalog,
+                    footerReserveExtent: _homeServicesHeaderExtent(context),
                   ),
-                  catalog: catalog,
-                  footerReserveExtent: _homeServicesHeaderExtent(context),
                 ),
               ),
             ),
@@ -177,6 +199,8 @@ class _AtlasHomeLayout extends StatelessWidget {
 class _AtlasAdaptiveHomeBody extends MultiChildRenderObjectWidget {
   _AtlasAdaptiveHomeBody({
     required this.viewportHeight,
+    required this.connectionProgress,
+    required this.manualProgress,
     required this.minimumConnectionExtent,
     required Widget catalog,
     required this.footerReserveExtent,
@@ -188,12 +212,15 @@ class _AtlasAdaptiveHomeBody extends MultiChildRenderObjectWidget {
   final double minimumConnectionExtent;
   final double footerReserveExtent;
 
+  final double connectionProgress, manualProgress;
   @override
   RenderObject createRenderObject(BuildContext context) =>
       _RenderAtlasAdaptiveHomeBody(
         viewportHeight,
         minimumConnectionExtent,
         footerReserveExtent,
+        connectionProgress,
+        manualProgress,
       );
 
   @override
@@ -201,6 +228,8 @@ class _AtlasAdaptiveHomeBody extends MultiChildRenderObjectWidget {
     BuildContext context,
     covariant _RenderAtlasAdaptiveHomeBody renderObject,
   ) {
+    renderObject.manualProgress = manualProgress;
+    renderObject.connectionProgress = connectionProgress;
     renderObject.viewportHeight = viewportHeight;
     renderObject.minimumConnectionExtent = minimumConnectionExtent;
     renderObject.footerReserveExtent = footerReserveExtent;
@@ -223,7 +252,23 @@ class _RenderAtlasAdaptiveHomeBody extends RenderBox
     this._viewportHeight,
     this._minimumConnectionExtent,
     this._footerReserveExtent,
+    this._connectionProgress,
+    this._manualProgress,
   );
+  double _manualProgress;
+  set manualProgress(double value) {
+    if (value == _manualProgress) return;
+    _manualProgress = value;
+    markNeedsLayout();
+  }
+
+  double _connectionProgress;
+  set connectionProgress(double value) {
+    if (value == _connectionProgress) return;
+    _connectionProgress = value;
+    markNeedsLayout();
+  }
+
   double _viewportHeight;
   double _minimumConnectionExtent;
   double _footerReserveExtent;
@@ -264,27 +309,38 @@ class _RenderAtlasAdaptiveHomeBody extends RenderBox
     final width = constraints.maxWidth;
     footer.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
     final summaryHeight = footer.size.height + _footerReserveExtent;
-    final planetExtent = math.min(
-      width,
-      math.max(
-        _minimumConnectionExtent,
-        math.min(600.0, _viewportHeight - summaryHeight - 8),
-      ),
-    );
+    // Windows scales one square composition (Earth, mascot and controls)
+    // with the content column. Wrapped labels and banners cannot resize it.
+    final planetExtent = _isMobileShell
+        ? math.min(
+            width,
+            math.max(
+              _minimumConnectionExtent,
+              math.min(600.0, _viewportHeight - summaryHeight - 8),
+            ),
+          )
+        : math.min(600.0, width * (600 / 760));
     connection.layout(
-      BoxConstraints.tightFor(width: width, height: planetExtent),
+      BoxConstraints.tightFor(
+        width: width,
+        height:
+            planetExtent *
+            (1 -
+                (_isMobileShell ? .04 : .16) * _connectionProgress -
+                (_isMobileShell ? 0 : .14) * _manualProgress),
+      ),
       parentUsesSize: true,
     );
     final contentHeight = connection.size.height + 8 + footer.size.height;
-    final summaryContentHeight = connection.size.height + 8 + summaryHeight;
-    // A wide desktop composition floats slightly above the vertical centre,
-    // as in the approved concept. Compact windows and phone accessibility
-    // layouts retain their full measured space, without a forced top offset.
-    final wideSceneBias = width >= 700 && _viewportHeight >= 760 ? 64.0 : 0.0;
-    final top = math.max(
+    // With no catalog, centre the Earth in the usable page between notices
+    // and the fixed footer. Interpolate to the catalog's top inset on selection.
+    final centered = math.max(
       0.0,
-      (_viewportHeight - summaryContentHeight) / 2 - wideSceneBias,
+      (_viewportHeight - connection.size.height) / 2,
     );
+    final catalogInset = _isMobileShell ? 0.0 : (320 - width).clamp(0.0, 56.0);
+    final top =
+        centered * (1 - _manualProgress) + catalogInset * _manualProgress;
     // A shorter tab must still let the tab bar stay at the top of the viewport.
     final catalogHeight = catalog.size.height > 0
         ? math.max(catalog.size.height, _viewportHeight)
@@ -529,6 +585,7 @@ class _PlanetAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final waiting = connecting || stopping;
     final start = !sessionActive && !waiting;
+    final roundAction = start || (desktopComposition && !connecting);
     final powerSize = (size * .31).clamp(48.0, 78.0);
     final hintFontSize = desktopComposition
         ? (size * .11).clamp(20.0, 36.0)
@@ -543,7 +600,13 @@ class _PlanetAction extends StatelessWidget {
                 7,
           )
         : size * .27;
-    final hint = hasError ? 'Попробовать снова' : 'Подключиться';
+    final hint = stopping
+        ? 'Отключаем…'
+        : sessionActive
+        ? 'Отключить'
+        : hasError
+        ? 'Попробовать снова'
+        : 'Подключиться';
     final label = stopping
         ? 'Отключаем…'
         : connecting
@@ -554,28 +617,34 @@ class _PlanetAction extends StatelessWidget {
       onPressed: waiting ? null : onPressed,
       style: FilledButton.styleFrom(
         enabledMouseCursor: SystemMouseCursors.click,
-        backgroundColor: start
-            ? (hasError ? const Color(0x20FF566C) : const Color(0x20FFFFFF))
+        backgroundColor: roundAction
+            ? (hasError && !sessionActive
+                  ? const Color(0x20FF566C)
+                  : const Color(0x20FFFFFF))
             : const Color(0xED102019),
         disabledBackgroundColor: const Color(0xED102019),
         foregroundColor: Colors.white,
         disabledForegroundColor: _atlasText,
-        padding: start
+        padding: roundAction
             ? EdgeInsets.zero
             : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        minimumSize: start ? Size.square(powerSize) : const Size(48, 48),
+        minimumSize: roundAction ? Size.square(powerSize) : const Size(48, 48),
         side: BorderSide(
-          color: start
-              ? (hasError ? const Color(0x99FF9BA8) : const Color(0x66FFFFFF))
+          color: roundAction
+              ? (hasError && !sessionActive
+                    ? const Color(0x99FF9BA8)
+                    : const Color(0x66FFFFFF))
               : const Color(0x558CAF9D),
         ),
-        shape: start
+        shape: roundAction
             ? const CircleBorder()
             : RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
       ),
-      child: start
+      child: roundAction
           ? Icon(
-              hasError ? Icons.refresh : Icons.power_settings_new,
+              hasError && !sessionActive
+                  ? Icons.refresh
+                  : Icons.power_settings_new,
               size: 32,
               semanticLabel: _uiText(context, hint),
             )
@@ -603,8 +672,7 @@ class _PlanetAction extends StatelessWidget {
     final controls = Stack(
       alignment: Alignment.center,
       children: [
-        if ((start || (desktopComposition && sessionActive && !waiting)) &&
-            onPressed != null)
+        if (roundAction && !waiting && onPressed != null)
           ClipOval(
             child: MouseRegion(
               cursor: SystemMouseCursors.click,
@@ -619,7 +687,7 @@ class _PlanetAction extends StatelessWidget {
               ),
             ),
           ),
-        if (start) ...[
+        if (roundAction) ...[
           power,
           Positioned(
             top: arrowTop,
@@ -662,9 +730,7 @@ class _PlanetAction extends StatelessWidget {
           ),
         ] else
           Align(
-            alignment: desktopComposition && !waiting
-                ? Alignment.center
-                : Alignment.bottomCenter,
+            alignment: Alignment.bottomCenter,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 5),
               child: power,
@@ -709,453 +775,4 @@ class _ConnectArrow extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ConnectArrow oldDelegate) =>
       oldDelegate.compactHead != compactHead;
-}
-
-class _AtlasRouteControls extends StatelessWidget {
-  const _AtlasRouteControls({required this.controls, required this.services});
-  final _HomeRouteControls controls;
-  final List<RouteService> services;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = controls;
-    final allTraffic = c.routingMode == 'all_traffic';
-    return Column(
-      key: const ValueKey('home-route-controls'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!c.summaryOnly)
-          const Text(
-            'Как подключаться',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.6,
-            ),
-          ),
-        if (!c.summaryOnly) const SizedBox(height: 8),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final stacked =
-                constraints.maxWidth < 275 ||
-                MediaQuery.textScalerOf(context).scale(14) > 19;
-            final showIcons = stacked || constraints.maxWidth >= 340;
-            final buttons = [
-              _AccessibleDescription(
-                message:
-                    'Сохранённые маршруты сервисов и каталоги блокировок. Остальное — напрямую.',
-                child: _mode(
-                  'selected',
-                  'Ручное',
-                  !allTraffic,
-                  () => c.onRoutingModeChanged('blocked_only'),
-                  joined: !stacked,
-                  showIcon: showIcons,
-                ),
-              ),
-              _AccessibleDescription(
-                message: c.hasSubscription
-                    ? 'Заблокированные сервисы и сервисы с ограничениями для РФ через VPN, обычные сайты напрямую'
-                    : 'Можно использовать бесплатный публичный источник или свою подписку',
-                child: _mode(
-                  'all-vpn',
-                  'Автоматический',
-                  allTraffic,
-                  () => c.onRoutingModeChanged('all_traffic'),
-                  joined: !stacked,
-                  showIcon: showIcons,
-                ),
-              ),
-            ];
-            if (stacked) {
-              return IntrinsicHeight(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: buttons[0]),
-                    const SizedBox(height: 10),
-                    Expanded(child: buttons[1]),
-                  ],
-                ),
-              );
-            }
-            return ClipRRect(
-              key: const ValueKey('home-routing-switch'),
-              borderRadius: BorderRadius.circular(8),
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: buttons[0]),
-                    Expanded(child: buttons[1]),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-        if (_isMobileShell)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                const explanation = 'Режим можно изменить при активном VPN';
-                const style = TextStyle(
-                  color: _atlasMuted,
-                  fontFamily: 'Inter',
-                  fontSize: 12,
-                  height: 1.35,
-                );
-                final painter = TextPainter(
-                  text: const TextSpan(text: explanation, style: style),
-                  textDirection: Directionality.of(context),
-                  textScaler: MediaQuery.textScalerOf(context),
-                )..layout(maxWidth: constraints.maxWidth);
-                final height = painter.height;
-                painter.dispose();
-                return SizedBox(
-                  height: height,
-                  child: c.connected
-                      ? const Text(
-                          explanation,
-                          key: ValueKey('home-routing-live'),
-                          textAlign: TextAlign.center,
-                          style: style,
-                        )
-                      : null,
-                );
-              },
-            ),
-          ),
-        if (!c.summaryOnly) ...[
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              const Text(
-                'Сервисы',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.6,
-                ),
-              ),
-              _AccessibleIconButton(
-                key: const ValueKey('toggle-home-route-services'),
-                onPressed: () => c.onExpandedChanged(!c.expanded),
-                icon: Icon(c.expanded ? Icons.expand_less : Icons.expand_more),
-                tooltip: c.expanded ? 'Свернуть сервисы' : 'Развернуть сервисы',
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          if (c.expanded)
-            Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: _atlasBorder),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (allTraffic)
-                    const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text(
-                        'Политики ниже сохранены для режима «Ручное».',
-                        style: TextStyle(color: _atlasMuted, fontSize: 13),
-                      ),
-                    ),
-                  for (final service in services) ...[
-                    _AtlasServiceRow(service: service, controls: c),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8),
-                      child: Divider(height: 0, color: _atlasBorder),
-                    ),
-                  ],
-                  Padding(
-                    padding: EdgeInsets.zero,
-                    child: Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        TextButton.icon(
-                          key: const ValueKey('add-home-route-service'),
-                          onPressed: c.onAdd,
-                          icon: const Icon(Icons.add, size: 20),
-                          label: const Text('Добавить сервис'),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ],
-    );
-  }
-
-  Widget _mode(
-    String key,
-    String label,
-    bool selected,
-    VoidCallback action, {
-    required bool joined,
-    required bool showIcon,
-  }) => Semantics(
-    selected: selected,
-    child: OutlinedButton(
-      key: ValueKey('home-routing-$key'),
-      onPressed: controls.enabled ? action : null,
-      style: OutlinedButton.styleFrom(
-        enabledMouseCursor: SystemMouseCursors.click,
-        disabledMouseCursor: SystemMouseCursors.basic,
-        foregroundColor: selected ? _atlasBackground : _atlasText,
-        backgroundColor: selected ? _atlasMint : Colors.transparent,
-        disabledForegroundColor: selected ? _atlasBackground : _atlasMuted,
-        disabledBackgroundColor: selected ? _atlasMint : Colors.transparent,
-        side: BorderSide(color: selected ? _atlasMint : _atlasBorder),
-        minimumSize: const Size(48, 56),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-        textStyle: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 15,
-          fontWeight: FontWeight.w600,
-        ),
-        shape: RoundedRectangleBorder(
-          borderRadius: !joined
-              ? BorderRadius.circular(8)
-              : BorderRadius.only(
-                  topLeft: Radius.circular(key == 'selected' ? 8 : 0),
-                  bottomLeft: Radius.circular(key == 'selected' ? 8 : 0),
-                  topRight: Radius.circular(key == 'all-vpn' ? 8 : 0),
-                  bottomRight: Radius.circular(key == 'all-vpn' ? 8 : 0),
-                ),
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (showIcon) ...[
-            Icon(
-              key == 'selected' ? Icons.grid_view_rounded : Icons.public,
-              size: 20,
-            ),
-            const SizedBox(width: 8),
-          ],
-          Flexible(child: Text(label, textAlign: TextAlign.center)),
-        ],
-      ),
-    ),
-  );
-}
-
-class _AtlasServiceRow extends StatelessWidget {
-  const _AtlasServiceRow({required this.service, required this.controls});
-  final RouteService service;
-  final _HomeRouteControls controls;
-
-  @override
-  Widget build(BuildContext context) {
-    final policy = _normalizedHomeRoutePolicy(service);
-    final allTraffic = controls.routingMode == 'all_traffic';
-    String label(String value) => switch (value) {
-      'direct' => 'Напрямую',
-      'vpn' => 'Через VPN',
-      'zapret' =>
-        service.tag == 'discord' ? 'Zapret (эксп.)' : 'Обход · Zapret',
-      _ => 'Авто',
-    };
-    final options = _homeRoutePolicyOptions(service);
-    final dropdown = Semantics(
-      label: 'Способ подключения: ${_homeRouteName(service)}',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        constraints: const BoxConstraints(minHeight: 48),
-        decoration: BoxDecoration(
-          color: _atlasSurface,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        foregroundDecoration: BoxDecoration(
-          border: Border.all(color: _atlasBorder),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<String>(
-            key: ValueKey('home-route-policy-${service.tag}-$policy'),
-            value: options.contains(policy) ? policy : 'direct',
-            isExpanded: true,
-            isDense: false,
-            itemHeight: null,
-            menuMaxHeight: 360,
-            style: const TextStyle(
-              color: _atlasText,
-              fontSize: 13,
-              fontFamily: 'Inter',
-            ),
-            icon: const Icon(Icons.expand_more, color: _atlasText),
-            items: [
-              for (final value in options)
-                DropdownMenuItem(
-                  value: value,
-                  child: Text(
-                    label(value),
-                    key: ValueKey('home-route-${service.tag}-$value'),
-                    maxLines: 2,
-                  ),
-                ),
-            ],
-            onChanged: controls.enabled && !allTraffic && !service.vpnOnly
-                ? (value) {
-                    if (value != null && value != policy) {
-                      controls.onPolicyChanged(service, value);
-                    }
-                  }
-                : null,
-          ),
-        ),
-      ),
-    );
-    final identity = Row(
-      children: [
-        _AtlasServiceIcon(tag: service.tag),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _AccessibleDescription(
-            message: !controls.connected
-                ? 'Сохранённая настройка · подключение выключено'
-                : allTraffic
-                ? 'Сейчас действует режим «Автоматический»'
-                : 'Маршрут по данным ядра: ${service.method}',
-            child: Text(
-              _homeRouteName(service),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-            ),
-          ),
-        ),
-        if (!isPrimaryHomeRouteService(service.tag))
-          _AccessibleIconButton(
-            key: ValueKey('remove-home-route-${service.tag}'),
-            tooltip: 'Убрать из быстрого списка',
-            onPressed: controls.enabled
-                ? () => controls.onRemove(service, false)
-                : null,
-            icon: const Icon(Icons.close, size: 16),
-          ),
-      ],
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Column(
-        children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth < 260 ||
-                  MediaQuery.textScalerOf(context).scale(14) > 19 ||
-                  (!isPrimaryHomeRouteService(service.tag) &&
-                      constraints.maxWidth < 340)) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [identity, const SizedBox(height: 12), dropdown],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: identity),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: constraints.maxWidth > 420 ? 180 : 142,
-                    child: dropdown,
-                  ),
-                ],
-              );
-            },
-          ),
-          if (policy == 'zapret' && service.zapretStrategyOptions.isNotEmpty)
-            ExpansionTile(
-              key: ValueKey('home-route-details-${service.tag}'),
-              tilePadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text(
-                'Стратегия и ограничения',
-                style: TextStyle(color: _atlasMuted, fontSize: 12),
-              ),
-              children: [
-                _HomeZapretStrategyControls(
-                  service: service,
-                  enabled: controls.enabled && !allTraffic,
-                  onChanged: (mode, tag) =>
-                      controls.onZapretStrategyChanged(service, mode, tag),
-                ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AtlasServiceIcon extends StatelessWidget {
-  const _AtlasServiceIcon({required this.tag});
-  final String tag;
-
-  @override
-  Widget build(BuildContext context) {
-    if (tag == 'claude') return _ServiceBrandIcon(tag: tag, size: 28);
-    final asset = switch (tag) {
-      'youtube' => 'youtube',
-      'discord' => 'discord',
-      'meta' => 'instagram',
-      'openai' => 'openai',
-      _ => null,
-    };
-    return ExcludeSemantics(
-      child: Container(
-        width: 28,
-        height: 28,
-        padding: EdgeInsets.all(tag == 'openai' ? 0 : 4),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
-          color: switch (tag) {
-            'youtube' => const Color(0xFFFF202C),
-            'discord' => const Color(0xFF5865F2),
-            'openai' => Colors.transparent,
-            _ => _atlasSurface,
-          },
-          gradient: tag == 'meta'
-              ? const LinearGradient(
-                  begin: Alignment.bottomLeft,
-                  end: Alignment.topRight,
-                  colors: [
-                    Color(0xFFFFCE52),
-                    Color(0xFFFF285B),
-                    Color(0xFF983ADD),
-                  ],
-                )
-              : null,
-        ),
-        child: asset == null
-            ? const Icon(Icons.language, color: _atlasMint, size: 24)
-            : SvgPicture.asset(
-                'assets/service-$asset.svg',
-                colorFilter: const ColorFilter.mode(
-                  _atlasText,
-                  BlendMode.srcIn,
-                ),
-              ),
-      ),
-    );
-  }
 }

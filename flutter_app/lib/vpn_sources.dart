@@ -267,8 +267,7 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => catalogError =
-              'Dropo Free сейчас недоступен. Вашу подписку можно добавить вручную.',
+          () => catalogError = 'Dropo Free сейчас недоступен. Вашу подписку можно добавить вручную.',
         );
       }
     }
@@ -500,8 +499,7 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
     final added = await _changeSource(
       () => widget.bridge.addPublicVpnSource(provider.id, true),
       'Проверяем доступность Dropo Free…',
-      success:
-          'Бесплатный источник добавлен. Выбран первый поддерживаемый сервер; доступность проверяется при подключении.',
+      success: 'Бесплатный источник добавлен. Выбран первый поддерживаемый сервер; доступность проверяется при подключении.',
     );
     if (mounted && added) {
       setState(
@@ -611,8 +609,7 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
     if (nodeId.isEmpty) {
       setState(() {
         statusKind = 'error';
-        statusText =
-            'Обновите список подписок перед выбором сервера. Если это не помогает, обновите Dropo.';
+        statusText = 'Обновите список подписок перед выбором сервера. Если это не помогает, обновите Dropo.';
       });
       return;
     }
@@ -901,8 +898,7 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
                       widget.bridge.enableVpnSourceAutoSelect,
                       'Включаем автовыбор…',
                       selectsSource: true,
-                      success:
-                          'Автовыбор включён. Сервер внутри подписки сохраняется.',
+                      success: 'Автовыбор включён. Сервер внутри подписки сохраняется.',
                       confirmationTitle: 'Включить автовыбор?',
                     ),
             ),
@@ -1095,6 +1091,7 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
       return _FeaturePage(
         title: _uiText(context, 'Источники VPN'),
         icon: Icons.vpn_key_outlined,
+        showTitle: _isMobileShell,
         headerAction: addButton,
         child: content,
       );
@@ -1136,21 +1133,19 @@ String? _personalVpnSourceInputError(String value) {
 }
 
 String _friendlyVpnSourceError(Object? error) {
-  final message = _cleanError(
-    error ?? 'Не удалось сохранить источник',
-  ).replaceFirst('Bad state: ', '').trim();
+  final message = _cleanError(error ?? 'Не удалось сохранить источник')
+      .replaceFirst('Bad state: ', '')
+      .trim();
   return switch (message) {
     'Dropo Free временно недоступен' => 'Dropo Free временно недоступен',
     'Используйте название до 80 символов без ссылок и переносов строк.' ||
     'используйте название до 80 символов без ссылок и переносов строк' =>
       'Используйте название до 80 символов без ссылок и переносов строк.',
     'В одном источнике можно сохранить до 64 избранных серверов.' ||
-    'в одном источнике можно сохранить до 64 избранных серверов' =>
-      'Можно сохранить до 64 избранных серверов в одной подписке. Уберите ненужный сервер и повторите попытку.',
+    'в одном источнике можно сохранить до 64 избранных серверов' => 'Можно сохранить до 64 избранных серверов в одной подписке. Уберите ненужный сервер и повторите попытку.',
     'VPN key is invalid or unsupported on Android' =>
       'VPN-ключ повреждён или не поддерживается на Android.',
-    'VPN subscription could not be downloaded or contains no supported Android servers' =>
-      'Не удалось загрузить подписку или в ней нет поддерживаемых серверов для Android.',
+    'VPN subscription could not be downloaded or contains no supported Android servers' => 'Не удалось загрузить подписку или в ней нет поддерживаемых серверов для Android.',
     'Could not save Android VPN subscription' =>
       'Не удалось сохранить VPN-подписку на устройстве.',
     'VPN subscription is empty' =>
@@ -1158,8 +1153,7 @@ String _friendlyVpnSourceError(Object? error) {
     'Выбранный сервер больше недоступен. Обновите список и выберите сервер снова.' ||
     'Сервер не найден. Обновите список.' ||
     'сервер не найден в этом источнике; обновите список' ||
-    'Неверный идентификатор сервера. Обновите список.' =>
-      'Выбранный сервер больше недоступен. Обновите список и выберите сервер снова.',
+    'Неверный идентификатор сервера. Обновите список.' => 'Выбранный сервер больше недоступен. Обновите список и выберите сервер снова.',
     _ when message.isEmpty => 'Не удалось сохранить источник.',
     _ when message.toLowerCase().contains('исчез') =>
       'Выбранного сервера больше нет. Выберите другой.',
@@ -1167,8 +1161,7 @@ String _friendlyVpnSourceError(Object? error) {
         when message.toLowerCase().contains('истек') ||
             message.toLowerCase().contains('истёк') =>
       'Срок подписки истёк. Обновите её у провайдера и повторите проверку.',
-    _ =>
-      'Не удалось обновить подписку. Проверьте подключение и повторите попытку.',
+    _ => 'Не удалось обновить подписку. Проверьте подключение и повторите попытку.',
   };
 }
 
@@ -1215,7 +1208,8 @@ class _ManagedSourceRoutes extends StatelessWidget {
     final selected = moscow && source.managedIngress == method;
     final current = active && source.activeIngress == route;
     final snapshot = source.ingressResponses[route];
-    final status = switch (snapshot?.observationAt(DateTime.now())) {
+    final observation = snapshot?.observationAt(DateTime.now());
+    final status = switch (observation) {
       VpnResponseObservation.available => _tr(
         context,
         '${snapshot!.latencyMs} мс',
@@ -1267,7 +1261,12 @@ class _ManagedSourceRoutes extends StatelessWidget {
           ? null
           : Text(
               detail,
-              style: TextStyle(color: current ? _atlasMint : _atlasMuted),
+              style: TextStyle(
+                color:
+                    current || observation == VpnResponseObservation.available
+                    ? _atlasMint
+                    : _atlasMuted,
+              ),
             ),
       selected: selected,
       onTap: !moscow || selected || onPreference == null
@@ -1325,9 +1324,16 @@ class _ManagedSourceRoutes extends StatelessWidget {
         ),
         for (final (method, label) in methods)
           _route(context, method, label, moscow: false),
-        _route(context, 'residential-xhttp',
-          _tr(context, 'Резервный шлюз · $country', 'Residential reserve · $country'),
-          moscow: false),
+        _route(
+          context,
+          'residential-xhttp',
+          _tr(
+            context,
+            'Резервный шлюз · $country',
+            'Residential reserve · $country',
+          ),
+          moscow: false,
+        ),
       ],
     );
   }

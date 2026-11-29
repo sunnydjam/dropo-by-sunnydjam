@@ -136,7 +136,7 @@ void main() {
   ) async {
     final bridge = _FirstRunBridge();
     await _pump(tester, bridge);
-    expect(_key('home-routing-all-vpn'), findsNothing);
+    expect(_key('routing-mode-toggle'), findsOneWidget);
     expect(bridge.mode, 'all_traffic');
     expect(bridge.starts, 0);
     expect(bridge.publicAdds, 0);

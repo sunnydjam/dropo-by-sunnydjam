@@ -9,13 +9,16 @@
   const service = $('.dp-mode-service'), all = $('.dp-mode-all'), timer = $('.dp-session-time');
   const haloCanvas = $('.dp-globe'), halo = haloCanvas.getContext('2d'), canvas = $('.dp-front');
   const mq = matchMedia('(prefers-reduced-motion: reduce)');
+  const surfaceRadius = diameter => diameter * .432;
+  const cable = $('.dp-cable g'), sparks = cable.querySelectorAll('.spark');
+  let hangingCable;
   const settings = { motion: !mq.matches };
   const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
   const mix = (a, b, p) => a + (b - a) * p;
   const smooth = x => { const p = clamp(x); return p * p * (3 - 2 * p); };
   // Eye midpoints in the trimmed images, matching Flutter's sprite registration.
-  const eyes = {waiting:[.585,.525], flying:[.77,.36], puzzled:[.54,.37],
-    rising:[.72,.39], pushOff:[.75,.29], recovering:[.55,.39]};
+  const eyes = {waiting:[.53,.46], flying:[.68,.30], hovering:[.64,.27], puzzled:[.59,.27],
+    peekLift:[.68,.38], glide:[.85,.38], blink:[.64,.27], glasses:[.64,.27], rising:[.70,.32], pushOff:[.71,.31], recovering:[.60,.30]};
   const spriteKinds = Object.keys(eyes);
   const artInfo = {};
   let host = { connected: false, connecting: false, disconnecting: false, busy: true,
@@ -73,6 +76,12 @@
     if (host.connecting) return 'connecting';
     return host.error ? 'error' : 'idle';
   }
+  function positionDetails() {
+    const b = layout(1);
+    const top = host.sharedRouteControls && !details.hidden ?
+      Math.min(h - details.offsetHeight - 4, b.cy + surfaceRadius(b.d) + 10) : b.cy + 116;
+    details.style.top = top+'px';
+  }
   function syncConnectedPanel() {
     const resting = logicalState === 'idle' || logicalState === 'error';
     const show = presented && (host.sharedRouteControls
@@ -81,6 +90,7 @@
     details.hidden = !show;
     details.inert = !show;
     details.classList.toggle('dp-setup', resting);
+    if (show) positionDetails();
     const disabled = !show || !host.enabled;
     service.disabled = all.disabled = disabled;
     disconnect.disabled = disabled || resting;
@@ -133,39 +143,40 @@
     const big = Math.min(322, w * .88);
     if (host.sharedRouteControls) {
       const diameter = Math.min(big, h * .56);
-      return {cx:w / 2, cy:mix(h * .50, h * .39, zoom),
-        d:mix(diameter, Math.min(diameter * .78, 220), zoom), big:diameter};
+      const auto = host.mode === 'all_traffic';
+      return {cx:w / 2, cy:mix(h * .50, h * (auto ? .50 : .39), zoom),
+        d:mix(diameter, auto ? diameter * .91 : Math.min(diameter * .78,220), zoom), big:diameter};
     }
     return { cx: w / 2, cy: mix(Math.min(h * .43, h - 325), Math.min(236, h - 420), zoom),
       d: mix(big, Math.min(240, w * .66), zoom), big };
   }
-  function seated() {
-    const b = layout(0), radius = b.d * .432;
-    const right = radius * .20;
-    const surfaceY = x => b.cy - Math.sqrt(Math.max(0, radius * radius - x * x));
-    const discY = surfaceY(right) + radius * .018;
+  function peeking() {
+    const b = layout(0), radius = surfaceRadius(b.d);
+    const discX = radius * .18;
+    const discY = b.cy - Math.sqrt(radius * radius - discX * discX) + radius * .026;
     const aspect = artInfo.waiting.aspect;
     const width = Math.min(118 * b.d / b.big, radius * .74,
-      Math.max(1, discY - b.d * .002) / (.90 * aspect));
-    const height = width * aspect, left = right - width;
-    const top = Math.max(discY - height * .90,
-      surfaceY(left + width * .24) + radius * .012 - height * .95);
-    return { x: b.cx + left + width / 2, y: top + height / 2,
+      Math.max(1, discY - b.d * .003) / (.925 * aspect));
+    const left = discX - width*.80, height = width*aspect;
+    const farX = Math.max(Math.abs(left), Math.abs(left+width));
+    const farRim = b.cy - Math.sqrt(Math.max(0,radius*radius-farX*farX));
+    const top = Math.max(discY-height*.925, farRim-height*.88+1);
+    return { x: b.cx + left + width/2, y: top + height/2,
       width, z: b.d * .56, yaw: 0, roll: 0 };
   }
-  function puzzled() {
-    const b = layout(0), width = 100 * b.d / b.big;
-    return { x: b.cx, y: b.cy - b.d * .432 - width * artInfo.puzzled.aspect * .49,
-      width, z: b.d * .56, yaw: 0, roll: 0 };
-  }
-  function hero() {
-    const b = layout(1), width = 114;
-    return { x: b.cx + b.d * .24, y: Math.max(92, b.cy - b.d * .432 - 25), width, z: b.d * .65, yaw: 0, roll: .12 };
+  function hoveringPose(connected) {
+    const b = layout(connected ? 1 : 0), radius = surfaceRadius(b.d);
+    const aspect = artInfo[connected ? 'hovering' : 'puzzled'].aspect;
+    const dx = connected ? b.d * .24 : 0;
+    const bottom = b.cy - Math.sqrt(radius * radius - dx * dx) - b.d * .015;
+    const width = Math.min(100, b.d * .46, Math.max(1, bottom - 4) / aspect);
+    return { x: b.cx + dx, y: bottom - width * aspect / 2, width,
+      z: b.d * .56, yaw: 0, roll: 0 };
   }
   function orbit(progress) {
     const b = layout(0), a = Math.PI * .1 + progress * Math.PI * 2;
     const width = Math.min(86, w * .205);
-    const radius = b.d * .432 + width * .65 + 12;
+    const radius = surfaceRadius(b.d) + width * .65 + 12;
     const rearTurn = Math.PI * 2 * smooth((a - Math.PI * 1.05) / (Math.PI * .9));
     return { x: b.cx + Math.cos(a) * radius * .66, y: b.cy - Math.cos(a) * radius * .75,
       width, z: Math.sin(a) * radius, yaw: rearTurn + Math.sin(a + .3) * .18, roll: Math.cos(a) * .10 };
@@ -178,8 +189,8 @@
   function restingView(target) {
     const connected = target === 'connected', error = target === 'error';
     return { zoom: connected ? 1 : 0, glow: connected ? 1 : 0, error: error ? 1 : 0,
-      pose: connected ? hero() : error ? puzzled() : seated(),
-      weights: { waiting: connected || error ? 0 : 1, flying: connected ? 1 : 0, puzzled: error ? 1 : 0 } };
+      pose: connected || error ? hoveringPose(connected) : peeking(),
+      weights: { waiting: connected || error ? 0 : 1, hovering: connected ? 1 : 0, puzzled: error ? 1 : 0 } };
   }
   function blendWeights(a, b, p) {
     return Object.fromEntries(spriteKinds.map(kind =>
@@ -189,7 +200,7 @@
     const frames = [from, ...via.map(kind => ({[kind]: 1})), to];
     const position = clamp(progress) * (frames.length - 1);
     const i = Math.min(Math.floor(position), frames.length - 2);
-    return blendWeights(frames[i], frames[i + 1], smooth((position - i - .25) * 2));
+    return blendWeights(frames[i], frames[i + 1], smooth(position - i));
   }
   function blendView(a, b, p) {
     const view = { pose: blendPose(a.pose, b.pose, p), weights: {} };
@@ -246,10 +257,37 @@
     texture.colorSpace = T.SRGBColorSpace;
     const material = new T.MeshBasicMaterial({ map: texture, transparent: true,
       alphaTest: .008, depthWrite: false, side: T.DoubleSide, toneMapped: false });
+    const peeking = kind === 'waiting';
     // Keep DrOppo's original green colors in every pose, including errors.
-    const mesh = new T.Mesh(new T.PlaneGeometry(1, info.aspect), material);
+    const cape = ['hovering','blink','glasses'].includes(kind);
+    const timing = {value:0}, motion = {value:0}, clip = {value:0}, limb = {value:new Float32Array(3)};
+    material.customProgramCacheKey = () => 'diagnostician-' + kind;
+    material.onBeforeCompile = shader => {
+      Object.assign(shader.uniforms, {dpClock:timing,dpMotion:motion,dpClip:clip,dpLimb:limb});
+      shader.vertexShader = `uniform float dpClock,dpMotion; varying vec2 dpWorld,dpUV;
+        float influence(vec2 p, vec2 c, vec2 r) {
+          vec2 d=(p-c)/r; float k=max(0.,1.-dot(d,d)); return k*k;
+        }
+        ` + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        dpUV=vec2(uv.x,1.-uv.y);
+        ${cape ? `float u=dpUV.x,v=dpUV.y;
+        float wave=clamp(1.-u/.53,0.,1.)*clamp((v-.32)/.22,0.,1.)*sin(dpClock*3.1+u*7.-v*3.)*dpMotion;
+        transformed.xy+=vec2(.013,-.037*${info.aspect.toFixed(6)})*wave;` : ''}
+        ${peeking ? `float cycle=mod(dpClock,3.8);
+        float twitch=cycle<.65 ? sin(cycle*3.141593/.65)*sin(cycle*14.) : 0.;
+        float frown=pow(max(0.,sin(dpClock*1.5)),3.);
+        float ear=influence(dpUV,vec2(.115,.35),vec2(.22,.22))-influence(dpUV,vec2(.895,.29),vec2(.22,.21));
+        float l=influence(dpUV,vec2(.48,.402),vec2(.115,.075)),r=influence(dpUV,vec2(.595,.35),vec2(.085,.07));
+        transformed.xy+=vec2(.009*(l-r)*frown,-${info.aspect.toFixed(6)}*(.050*ear*twitch+.026*(l+r)*frown))*dpMotion;` : ''}
+        dpWorld=(modelMatrix*vec4(transformed,1.)).xy;`);
+      shader.fragmentShader = 'uniform float dpClip; uniform vec3 dpLimb; varying vec2 dpWorld,dpUV;\n' + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
+        if(dpClip>.5 && distance(dpWorld,dpLimb.xy)<dpLimb.z) discard;`);
+    };
+    const mesh = new T.Mesh(new T.PlaneGeometry(1, info.aspect, peeking ? 22 : cape ? 5 : 1, peeking ? 18 : cape ? 6 : 1), material);
     world.add(mesh);
-    return { mesh, material };
+    return { mesh, material, timing, motion, clip, limb };
   }
   function createFlyingVolume(T,frontImage,rearImage){
     const info=artInfo.flying,crop=[0,0,frontImage.width,frontImage.height],aspect=info.aspect,nx=128,ny=100,stride=nx+1,count=stride*(ny+1);
@@ -262,7 +300,7 @@
     const ellipse=(x,y,cx,cy,rx,ry)=>Math.sqrt(Math.max(0,1-Math.pow((x-cx)/rx,2)-Math.pow((y-cy)/ry,2)));
     for(const sign of [1,-1])for(let y=0;y<=ny;y++)for(let x=0;x<=nx;x++){
       const i=y*stride+x,u=x/nx,v=y/ny;
-      const head=.235*ellipse(u,v,.685,.29,.245,.295),torso=.145*ellipse(u,v,.51,.64,.255,.27),fist=.085*ellipse(u,v,.925,.455,.09,.12),boots=.075*ellipse(u,v,.36,.89,.18,.15);
+      const head=.235*ellipse(u,v,.685,.29,.245,.295),torso=.145*ellipse(u,v,.51,.64,.255,.27),fist=.085*ellipse(u,v,.925,.15,.09,.12),boots=.075*ellipse(u,v,.36,.89,.18,.15);
       const thickness=(.013+Math.max(head,torso,fist,boots))*smooth(dist[i]/3.2),px=u-.5,py=(.5-v)*aspect,pz=thickness*sign;
       positions.push(px,py,pz);uvs.push(u,1-v);radius=Math.max(radius,Math.hypot(px,py,pz));
       let si=i;if(!inside[i])for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const j=(y+dy)*stride+x+dx;if(x+dx>=0&&x+dx<=nx&&y+dy>=0&&y+dy<=ny&&inside[j])si=j;}
@@ -324,27 +362,93 @@
         vec3 c=texture2D(map,texUv).rgb;float lum=dot(c,vec3(.2126,.7152,.0722));
         float gold=clamp((c.r-c.b-.031)/.216,0.,1.)*clamp((c.g-c.b-.012)/.176,0.,1.)*clamp((lum-.11)/.33,0.,1.);
         float terrain=mix(lum,min(lum,.106),gold);vec3 gray=vec3(.055+terrain*.94);
-        float g=max(c.g,.071+lum*1.12);vec3 green=mix(vec3(min(c.r,g*.74),g,min(c.b,g*.82)),c,gold);
+        vec3 night=mix(mix(vec3(lum),c,.37),c,gold);
+        vec3 n=normalize(viewNormal);
+        float sun=smoothstep(-.30,.84,dot(n,vec3(-.62,.38,.69)));
+        vec3 ocean=mix(vec3(.07,.30,.66),vec3(.15,.58,.77),smoothstep(.02,.16,terrain));
+        vec3 land=mix(vec3(.36,.50,.39),vec3(.94,.70,.38),smoothstep(.15,.39,terrain));
+        vec3 day=mix(ocean,land,smoothstep(.10,.22,terrain));
+        day=mix(day,vec3(1.,.96,.87),smoothstep(.34,.65,terrain));
+        day*=(.94+.72*terrain)*vec3(1.10,1.02,.92);
+        day=mix(vec3(dot(day,vec3(.2126,.7152,.0722))),day,.91)*.88;
+        float solar=glow;
+        vec3 surface=mix(gray,mix(night,day,.12+.84*sun),solar);
         vec3 red=vec3(.075+lum*1.30,.019+lum*.22,.025+lum*.19);
         float facing=max(normalize(viewNormal).z,0.);float shading=.70+.30*pow(facing,.38);
-        vec3 col=mix(mix(gray,green,glow),red,error)*shading;
+        vec3 col=mix(surface,red,error)*shading;
         float rim=pow(1.-facing,3.5);
-        col+=mix(mix(vec3(.105),vec3(.04,.29,.21),glow),vec3(.40,.035,.045),error)*rim;
+        col+=mix(mix(vec3(.105),mix(vec3(.06,.12,.22),vec3(.74,.61,.42),sun),solar),vec3(.40,.035,.045),error)*rim;
         gl_FragColor=vec4(col,1.);
       }
     ` });
     earth = new T.Mesh(new T.SphereGeometry(1, 128, 80), material); world.add(earth);
     for (const kind of spriteKinds) artInfo[kind] = {aspect: images[kind].height / images[kind].width};
     sprites = Object.fromEntries(spriteKinds.map(kind => [kind, createSprite(T, images[kind], kind)]));
+    hangingCable = createCable(T, sprites.waiting.material.map);
     sprites.flying.mesh.visible = false;
     flight = createFlyingVolume(T, images.flying, images.rear);
     main.dataset.mascotArt = 'canonical-droppo';
     resize(true); renderer.compile(world, camera);
   }
+  function createCable(T, texture) {
+    // Same original jacket and frayed tip sampled by the Flutter painter.
+    const rows=[[373,187,203,373],[383,188,205,386],[393,189,207,412],
+      [400,190,208,449],[407,191,209,490],[415,192,210,535],[420,193,209,558],
+      [430,193,212,571],[441,191,217,585],[449,189,220,595],[463,186,224,610],[487,183,226,635]];
+    const positions=[], uv=[], weights=[], indices=[];
+    rows.forEach(([sy,left,right,dy],i)=>{
+      const p=(dy-373)/(635-373), bend=(.020*Math.sin(Math.PI*p)-.032*p)*p;
+      for(const x of [left,right]) {
+        positions.push(x/640+bend-.5,(.5-dy/488)*artInfo.waiting.aspect,0);
+        uv.push(x/640,1-sy/488); weights.push(p*p);
+      }
+      if(i){const k=2*i;indices.push(k-2,k-1,k,k-1,k+1,k);}
+    });
+    const geometry=new T.BufferGeometry();
+    geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    geometry.setAttribute('cableWeight',new T.Float32BufferAttribute(weights,1));
+    geometry.setIndex(indices);
+    const material=new T.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,
+      side:T.DoubleSide,toneMapped:false});
+    const bend={value:0};
+    material.onBeforeCompile=shader=>{
+      shader.uniforms.cableBend=bend;
+      shader.vertexShader='attribute float cableWeight; uniform float cableBend;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>','#include <begin_vertex>\ntransformed.x+=cableBend*cableWeight;');
+    };
+    const mesh=new T.Mesh(geometry,material);
+    mesh.renderOrder=4;
+    world.add(mesh);
+    return {mesh,bend};
+  }
+  function drawCable(mesh, alpha, t) {
+    hangingCable.mesh.visible = alpha > .001;
+    cable.style.display = alpha > .001 ? '' : 'none';
+    if (alpha <= .001) return;
+    const sway = settings.motion ? .048*Math.sin(t*2.25)+.016*Math.sin(t*3.4) : 0;
+    hangingCable.bend.value=sway;
+    hangingCable.mesh.position.copy(mesh.position);
+    hangingCable.mesh.rotation.copy(mesh.rotation);
+    hangingCable.mesh.scale.copy(mesh.scale);
+    hangingCable.mesh.material.opacity=alpha;
+    const width=mesh.scale.x,height=width*artInfo.waiting.aspect;
+    const x=(183+226)/12.8-3.2+sway*100,y=635/4.88;
+    cable.setAttribute('transform',`translate(${w/2+mesh.position.x} ${h/2-mesh.position.y}) rotate(${-mesh.rotation.z*180/Math.PI}) scale(${width/100} ${height/100}) translate(${x-50} ${y-50})`);
+    cable.setAttribute('opacity',alpha);
+    const phase=(t%2.75)/.24;
+    sparks.forEach((p,i) => {
+      p.style.display=settings.motion && phase<1 ? '' : 'none';
+      if (!settings.motion || phase>=1) return;
+      const a=-.65+i*1.97,dx=Math.cos(a),dy=Math.sin(a);
+      p.setAttribute('opacity',1-phase);
+      p.setAttribute('d',`M${dx*(3+6*phase)} ${dy*(3+6*phase)} l${dx*(3+3*phase)} ${dy*(3+3*phase)}`);
+    });
+  }
   function drawHalo(b, view) {
     halo.clearRect(0, 0, w, h);
-    const r = b.d * .432, g = halo.createRadialGradient(b.cx,b.cy,r*.97,b.cx,b.cy,r*1.12);
-    const rgb = [mix(mix(164,103,view.glow),255,view.error),mix(mix(164,232,view.glow),86,view.error),mix(mix(164,191,view.glow),99,view.error)].map(Math.round).join(',');
+    const r = surfaceRadius(b.d), g = halo.createRadialGradient(b.cx,b.cy,r*.97,b.cx,b.cy,r*1.12);
+    const rgb = [mix(mix(164,163,view.glow),255,view.error),mix(mix(164,181,view.glow),86,view.error),mix(mix(164,201,view.glow),99,view.error)].map(Math.round).join(',');
     g.addColorStop(0,`rgba(${rgb},0)`);g.addColorStop(.35,`rgba(${rgb},.22)`);g.addColorStop(1,`rgba(${rgb},0)`);
     halo.fillStyle=g;halo.beginPath();halo.arc(b.cx,b.cy,r*1.12,0,Math.PI*2);halo.fill();
   }
@@ -362,18 +466,19 @@
     lastTick = now;
     const t = sceneClock, p = clamp((now - phaseStart) / 1000 / duration), s = smooth(p);
     const returning = phase === 'return';
+    const pulse = settings.motion ? .18 * clamp((.5 - .5*Math.cos(t*2*Math.PI/2.65) - .08)/.92) : 0;
     let view;
     if (!settings.motion) {
       view = restingView(logicalState);
-      if (logicalState === 'connecting') view = { ...restingView('connected'), zoom: 0, glow: .2, pose: orbit(0) };
+      if (logicalState === 'connecting') view = { ...restingView('connected'), zoom: 0, glow: pulse, weights: {flying: 1}, pose: orbit(0) };
     } else if (phase === 'launch') {
-      const target = { ...restingView('connected'), zoom: 0, glow: .18, pose: orbit(0) };
+      const target = { ...restingView('connected'), zoom: 0, glow: pulse, weights: {flying: 1}, pose: orbit(0) };
       view = blendView(transitionFrom, target, s);
-      view.weights = poseSequence(transitionFrom.weights, ['rising', 'pushOff'], target.weights, p);
+      view.weights = poseSequence(transitionFrom.weights, ['peekLift', 'rising', 'pushOff'], target.weights, p);
       view.pose.y -= Math.sin(p * Math.PI) * 10;
       if (p >= 1) setPhase('orbit', orbitSeconds, now);
     } else if (phase === 'orbit') {
-      view = { ...restingView('connected'), zoom: 0, glow: .2 + .08 * Math.sin(t), pose: orbit(p) };
+      view = { ...restingView('connected'), zoom: 0, glow: pulse, weights: {flying: 1}, pose: orbit(p) };
       if (p >= 1) {
         if (logicalState === 'connected') {
           view.pose.yaw -= Math.PI * 2;
@@ -388,7 +493,7 @@
       if (p >= 1) setPhase('connected', 1, now);
     } else if (phase === 'return') {
       view = blendView(transitionFrom, restingView('idle'), s);
-      view.weights = poseSequence(transitionFrom.weights, ['recovering', 'rising'], {waiting: 1}, p);
+      view.weights = poseSequence(transitionFrom.weights, ['glide', 'recovering', 'peekLift'], {waiting: 1}, p);
       if (p >= 1) setPhase('idle', 1, now);
     } else if (phase === 'error') {
       view = transitionFrom ? blendView(transitionFrom, restingView('error'), s) : restingView('error');
@@ -398,6 +503,15 @@
       view.pose.y += Math.sin(t * .9) * .65;
       view.pose.roll += Math.sin(t * .85) * .035;
     }
+    if (settings.motion && phase === 'connected') {
+      const height = view.pose.width * artInfo.hovering.aspect;
+      view.pose.y += Math.sin(t*2)*height*.044;
+      const gesture=(t+2)%12, blink=(t+1)%4, adjust=gesture<.94;
+      const amount=adjust ? clamp(Math.min(gesture/.24,(.94-gesture)/.26)) :
+        blink<.18 ? Math.sin(Math.PI*blink/.18) : 0;
+      if(amount>0) view.weights={hovering:1-amount,[adjust?'glasses':'blink']:amount};
+    }
+    if (returning) view.pose.y += Math.sin(Math.PI*s)**2 * layout(view.zoom).d*.17;
     lastView = view;
     // A landed mascot is a sprite. Keep the representation from the last
     // drawn frame while returning, including a disconnect during an orbit.
@@ -408,7 +522,7 @@
     const haloState = [b.d, b.cy, view.glow, view.error].join('/');
     if (haloState !== haloKey) { drawHalo(b, view); haloKey = haloState; }
     if (renderer) {
-      earth.position.set(b.cx-w/2,h/2-b.cy,0);earth.scale.setScalar(b.d*.432);
+      earth.position.set(b.cx-w/2,h/2-b.cy,0);earth.scale.setScalar(surfaceRadius(b.d));
       earth.rotation.set(.21,-1.77+t*Math.PI*2*.55/100,-.08,'XYZ');
       earthUniforms.glow.value=view.glow;earthUniforms.error.value=view.error;
       const pose = view.pose;
@@ -431,6 +545,10 @@
         const alpha = view.weights[kind] || 0;
         sprite.mesh.visible = alpha > .001 && !(inFlight && kind === 'flying');
         if (!sprite.mesh.visible) continue;
+        sprite.timing.value = t;
+        sprite.motion.value = settings.motion && (kind === 'waiting' || phase === 'connected') ? 1 : 0;
+        sprite.clip.value = kind === 'waiting' || kind === 'peekLift' || returning ? 1 : 0;
+        sprite.limb.value[0]=b.cx-w/2; sprite.limb.value[1]=h/2-b.cy; sprite.limb.value[2]=surfaceRadius(b.d);
         sprite.material.opacity = alpha;
         sprite.mesh.rotation.set(0,0,pose.roll);
         place(sprite.mesh, kind);
@@ -447,6 +565,7 @@
           material.depthWrite = view.weights.flying >= .995;
         });
       }
+      drawCable(sprites.waiting.mesh, view.weights.waiting || 0, t);
       renderer.render(world,camera);
     }
     // Error/retry controls follow the resting globe, not the departing flight.
@@ -599,7 +718,7 @@
       element.style.left = resting.cx+'px';
       element.style.top = resting.cy+'px';
     }
-    details.style.top = (layout(1).cy + 116) + 'px';
+    positionDetails();
     cancel.style.top = Math.min(h - 70, layout(0).cy + 195) + 'px';
     lastPaint = -Infinity;
     return true;

@@ -27,31 +27,23 @@ var iconRed []byte
 var _ embed.FS
 
 var (
-	kernel32                    = syscall.NewLazyDLL("kernel32.dll")
-	user32                      = syscall.NewLazyDLL("user32.dll")
-	createMutex                 = kernel32.NewProc("CreateMutexW")
-	findWindow                  = user32.NewProc("FindWindowW")
-	showWindow                  = user32.NewProc("ShowWindow")
-	setForeground               = user32.NewProc("SetForegroundWindow")
-	messageBox                  = user32.NewProc("MessageBoxW")
-	sendMessage                 = user32.NewProc("SendMessageW")
-	postMessage                 = user32.NewProc("PostMessageW")
-	getWindowThreadProcessID    = user32.NewProc("GetWindowThreadProcessId")
-	openProcess                 = kernel32.NewProc("OpenProcess")
-	terminateProcess            = kernel32.NewProc("TerminateProcess")
-	createIconFromResourceEx    = user32.NewProc("CreateIconFromResourceEx")
-	destroyIcon                 = user32.NewProc("DestroyIcon")
-	lookupIconIdFromDirectoryEx = user32.NewProc("LookupIconIdFromDirectoryEx")
+	kernel32                 = syscall.NewLazyDLL("kernel32.dll")
+	user32                   = syscall.NewLazyDLL("user32.dll")
+	createMutex              = kernel32.NewProc("CreateMutexW")
+	findWindow               = user32.NewProc("FindWindowW")
+	showWindow               = user32.NewProc("ShowWindow")
+	setForeground            = user32.NewProc("SetForegroundWindow")
+	messageBox               = user32.NewProc("MessageBoxW")
+	postMessage              = user32.NewProc("PostMessageW")
+	getWindowThreadProcessID = user32.NewProc("GetWindowThreadProcessId")
+	openProcess              = kernel32.NewProc("OpenProcess")
+	terminateProcess         = kernel32.NewProc("TerminateProcess")
 )
 
 const (
 	swHide           = 0
 	swRestore        = 9
 	wmClose          = 0x0010
-	wmSetIcon        = 0x0080
-	iconSmall        = 0
-	iconBig          = 1
-	lrDefaultColor   = 0x00000000
 	processTerminate = 0x0001
 )
 
@@ -265,97 +257,4 @@ func UpdateTrayIcon(status string) {
 	systray.SetIcon(iconData)
 	systray.SetTooltip(tooltip)
 
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		setWindowIcon(iconData)
-	}()
 }
-
-func setWindowIcon(iconData []byte) {
-	if len(iconData) == 0 {
-		return
-	}
-
-	windowName, _ := syscall.UTF16PtrFromString(AppDisplayName)
-	hwnd, _, _ := findWindow.Call(0, uintptr(unsafe.Pointer(windowName)))
-	if hwnd == 0 {
-		return
-	}
-
-	hIcon := createIconFromICO(iconData, 32, 32)
-	hIconSmall := createIconFromICO(iconData, 16, 16)
-	if hIcon != 0 {
-		sendMessage.Call(hwnd, wmSetIcon, iconBig, hIcon)
-	}
-	if hIconSmall != 0 {
-		sendMessage.Call(hwnd, wmSetIcon, iconSmall, hIconSmall)
-	}
-}
-
-func createIconFromICO(icoData []byte, width, height int) uintptr {
-	if len(icoData) < 6 {
-		return 0
-	}
-	if icoData[0] != 0 || icoData[1] != 0 || icoData[2] != 1 || icoData[3] != 0 {
-		return 0
-	}
-
-	count := int(icoData[4]) | int(icoData[5])<<8
-	if count == 0 {
-		return 0
-	}
-
-	bestIdx := 0
-	bestSize := 0
-	for i := 0; i < count; i++ {
-		entryOffset := 6 + i*16
-		if entryOffset+16 > len(icoData) {
-			break
-		}
-		w := int(icoData[entryOffset])
-		h := int(icoData[entryOffset+1])
-		if w == 0 {
-			w = 256
-		}
-		if h == 0 {
-			h = 256
-		}
-		size := w
-		if w == width && h == height {
-			bestIdx = i
-			break
-		}
-		if size > bestSize && size <= width*2 {
-			bestSize = size
-			bestIdx = i
-		}
-	}
-
-	entryOffset := 6 + bestIdx*16
-	if entryOffset+16 > len(icoData) {
-		return 0
-	}
-
-	bytesInRes := int(icoData[entryOffset+8]) | int(icoData[entryOffset+9])<<8 |
-		int(icoData[entryOffset+10])<<16 | int(icoData[entryOffset+11])<<24
-	imageOffset := int(icoData[entryOffset+12]) | int(icoData[entryOffset+13])<<8 |
-		int(icoData[entryOffset+14])<<16 | int(icoData[entryOffset+15])<<24
-	if imageOffset+bytesInRes > len(icoData) {
-		return 0
-	}
-
-	imageData := icoData[imageOffset : imageOffset+bytesInRes]
-	hIcon, _, _ := createIconFromResourceEx.Call(
-		uintptr(unsafe.Pointer(&imageData[0])),
-		uintptr(bytesInRes),
-		1,
-		0x00030000,
-		uintptr(width),
-		uintptr(height),
-		lrDefaultColor,
-	)
-	return hIcon
-}
-
-var _ = destroyIcon
-var _ = lookupIconIdFromDirectoryEx

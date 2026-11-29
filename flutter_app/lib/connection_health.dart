@@ -690,7 +690,7 @@ class _DiagnosticRouteRow extends StatelessWidget {
           const SizedBox(width: 10),
           Text(
             '$delayMs мс',
-            style: const TextStyle(color: _atlasText, fontSize: 11),
+            style: const TextStyle(color: _atlasMint, fontSize: 11),
           ),
         ],
       ],
@@ -905,7 +905,7 @@ class _HealthResultRow extends StatelessWidget {
                       Text(
                         '${group.latencyMs} мс',
                         style: const TextStyle(
-                          color: _atlasMuted,
+                          color: _atlasMint,
                           fontSize: 11,
                         ),
                       ),

@@ -1142,7 +1142,8 @@ class MainActivity : FlutterActivity() {
             val launcher = getSystemService(LauncherApps::class.java)
                 ?: return DropoSpaceStartResult(false, "LauncherApps service недоступен")
             val activity = launchableActivities(packageName, user)
-                .firstOrNull { it.componentName.className == MainActivity::class.java.name }
+                .firstOrNull { it.componentName.className == MainActivity::class.java.name ||
+                    LauncherMark.entries.any { mark -> mark.activityName == it.componentName.className } }
                 ?: return DropoSpaceStartResult(false, "Приложение dropo не найдено в рабочем профиле")
             launcher.startMainActivity(activity.componentName, user, null, null)
             DropoSpaceStartResult(true)

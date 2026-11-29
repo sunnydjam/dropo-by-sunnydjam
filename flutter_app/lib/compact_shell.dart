@@ -10,9 +10,94 @@ class _MenuSwipeRecognizer extends HorizontalDragGestureRecognizer {
       event.localPosition.dx <= startLimit && super.isPointerAllowed(event);
 }
 
+// Home controls scroll with the globe so they cannot cover the routing lists.
+class _HomeSceneControls extends InheritedWidget {
+  const _HomeSceneControls({required this.controls, required super.child});
+  final Widget? controls;
+
+  static Widget around(BuildContext context, Widget scene) {
+    final controls = context
+        .dependOnInheritedWidgetOfExactType<_HomeSceneControls>()
+        ?.controls;
+    // Telemetry may disappear before Stop completes. Keep the scene mounted.
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        scene,
+        if (controls != null)
+          Positioned(top: 0, left: 0, right: 0, child: controls),
+      ],
+    );
+  }
+
+  @override
+  bool updateShouldNotify(_HomeSceneControls oldWidget) =>
+      controls != oldWidget.controls;
+}
+
+const double _desktopSectionTopInset = 8;
+
+const _navigationItems = <(String, String, IconData)>[
+  ('home', 'Главная', Icons.home_rounded),
+  ('sources', 'Источники VPN', Icons.dns_outlined),
+  ('android-services', 'Сервисы', Icons.apps_rounded),
+  ('logs', 'Диагностика', Icons.monitor_heart_outlined),
+  ('settings', 'Настройки', Icons.settings_outlined),
+  ('account', 'Аккаунт', Icons.person_outline_rounded),
+  ('profiles', 'Профили', Icons.layers_outlined),
+  ('work', 'Рабочие сети', Icons.hub_outlined),
+  ('dropo_space', 'Dropo Space', Icons.workspaces_outline),
+  ('stats', 'Статистика', Icons.bar_chart_rounded),
+  ('about', 'О приложении', Icons.info_outline),
+  ('app-settings', 'Приложение', Icons.settings_outlined),
+  ('advanced', 'Дополнительно', Icons.tune),
+  ('technical-settings', 'Сеть и диагностика', Icons.tune),
+  ('network-memory', 'Сетевая память', Icons.history),
+  ('manual-routing', 'Списки маршрутизации', Icons.tune),
+  ('routing-apps', 'Приложения', Icons.apps_rounded),
+  ('blocked-catalog', 'Домены и IP-адреса', Icons.manage_search),
+  ('vpn-only-services', 'Защита от блокировок', Icons.public_outlined),
+  ('help', 'Помощь', Icons.help_outline),
+  ('guided-help', 'Решить проблему', Icons.help_outline),
+];
+
+IconData _sectionIcon(String section) =>
+    _navigationItems.where((item) => item.$1 == section).firstOrNull?.$3 ??
+    Icons.settings_outlined;
+
+class _SectionIconScope extends InheritedWidget {
+  const _SectionIconScope({required this.icon, required super.child});
+  final IconData icon;
+  @override
+  bool updateShouldNotify(_SectionIconScope oldWidget) =>
+      oldWidget.icon != icon;
+}
+
+class _NavigationHover extends StatefulWidget {
+  const _NavigationHover({required this.builder});
+  final Widget Function(bool hovered) builder;
+  @override
+  State<_NavigationHover> createState() => _NavigationHoverState();
+}
+
+class _NavigationHoverState extends State<_NavigationHover> {
+  bool hovered = false;
+  @override
+  Widget build(BuildContext context) {
+    if (_isMobileShell) return widget.builder(false);
+    return MouseRegion(
+      onEnter: (_) => setState(() => hovered = true),
+      onExit: (_) => setState(() => hovered = false),
+      child: widget.builder(hovered),
+    );
+  }
+}
+
 class _AtlasDesktopShell extends StatefulWidget {
   const _AtlasDesktopShell({
     required this.activeSection,
+    required this.automaticMode,
+    this.onModeToggle,
     required this.disabled,
     required this.onSelect,
     this.onBack,
@@ -24,6 +109,7 @@ class _AtlasDesktopShell extends StatefulWidget {
     this.onAbout,
     this.onBoost,
     this.offerBoost = true,
+    this.turboOffer,
     this.homeTelemetry,
     this.homeSceneReady = true,
     this.visible = true,
@@ -34,10 +120,13 @@ class _AtlasDesktopShell extends StatefulWidget {
     this.overlay,
   });
   final String activeSection, version;
+  final bool automaticMode;
+  final VoidCallback? onModeToggle;
   final AccountDisplaySnapshot? accountDisplay;
   final VoidCallback? onAbout;
   final VoidCallback? onBoost;
   final bool offerBoost;
+  final Widget? turboOffer;
   final Widget? homeTelemetry;
   final bool homeSceneReady;
   final bool visible;
@@ -62,29 +151,6 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     fontWeight: FontWeight.w800,
     letterSpacing: -0.8,
   );
-  static const _items = <(String, String, IconData)>[
-    ('home', 'Главная', Icons.home_rounded),
-    ('sources', 'Источники VPN', Icons.dns_outlined),
-    ('android-services', 'Сервисы', Icons.apps_rounded),
-    ('logs', 'Диагностика', Icons.monitor_heart_outlined),
-    ('settings', 'Настройки', Icons.settings_outlined),
-    ('account', 'Аккаунт', Icons.person_outline_rounded),
-    ('profiles', 'Профили', Icons.layers_outlined),
-    ('work', 'Рабочие сети', Icons.hub_outlined),
-    ('dropo_space', 'Dropo Space', Icons.workspaces_outline),
-    ('stats', 'Статистика', Icons.bar_chart_rounded),
-    ('about', 'О приложении', Icons.info_outline),
-    ('app-settings', 'Приложение', Icons.settings_outlined),
-    ('advanced', 'Дополнительно', Icons.tune),
-    ('technical-settings', 'Сеть и диагностика', Icons.tune),
-    ('network-memory', 'Сетевая память', Icons.history),
-    ('manual-routing', 'Списки маршрутизации', Icons.tune),
-    ('routing-apps', 'Приложения', Icons.apps_rounded),
-    ('blocked-catalog', 'Домены и IP-адреса', Icons.manage_search),
-    ('vpn-only-services', 'Защита от блокировок', Icons.public_outlined),
-    ('help', 'Помощь', Icons.help_outline),
-    ('guided-help', 'Решить проблему', Icons.help_outline),
-  ];
   static const _primarySections = {
     'home',
     'sources',
@@ -164,12 +230,10 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     setState(() {
       _open = false;
     });
-    if (_isAndroidPlatform) {
-      if (_animateDrawer) {
-        _drawerAnimation.animateBack(0, curve: Curves.easeOutCubic);
-      } else {
-        _drawerAnimation.value = 0;
-      }
+    if (_animateDrawer) {
+      _drawerAnimation.animateBack(0, curve: Curves.easeOutCubic);
+    } else {
+      _drawerAnimation.value = 0;
     }
     if (restoreFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -179,15 +243,15 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
   }
 
   void _show() {
-    if (_open || !_canShowDrawer) return;
+    if ((!_isMobileShell && !_isAndroidPlatform) || _open || !_canShowDrawer) {
+      return;
+    }
     _androidHaptic();
     setState(() => _open = true);
-    if (_isAndroidPlatform) {
-      if (_animateDrawer) {
-        _drawerAnimation.animateTo(1, curve: Curves.easeOutCubic);
-      } else {
-        _drawerAnimation.value = 1;
-      }
+    if (_animateDrawer) {
+      _drawerAnimation.animateTo(1, curve: Curves.easeOutCubic);
+    } else {
+      _drawerAnimation.value = 1;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _open) _drawerFocus.requestFocus();
@@ -283,6 +347,139 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     onPressed: () => close ? _close(restoreFocus: true) : _show(),
   );
 
+  Widget _textNavigation({Widget? telemetry}) => LayoutBuilder(
+    builder: (context, bounds) {
+      final inset = (bounds.maxWidth * .075).clamp(8.0, 32.0);
+      final font = (bounds.maxWidth * .112).clamp(17.0, 54.0);
+      final scale = MediaQuery.textScalerOf(context).scale(font) / font;
+      final brand = Text(
+        'Dropo',
+        key: const ValueKey('navigation-brand'),
+        style: _brandStyle.copyWith(fontSize: (font * .72).clamp(21.0, 32.0)),
+      );
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          inset,
+          (bounds.maxHeight * .035).clamp(4.0, 28.0),
+          inset,
+          inset,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _brandWithVersion(brand),
+            Expanded(
+              child: SingleChildScrollView(
+                primary: false,
+                padding: EdgeInsets.only(
+                  top: (bounds.maxHeight * .105 / scale).clamp(8.0, 110.0),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final item in _navigationItems)
+                      if (_primarySections.contains(item.$1) &&
+                          item.$1 != 'account')
+                        Padding(
+                          padding: EdgeInsets.only(
+                            bottom: (bounds.maxHeight * .015).clamp(3.0, 15.0),
+                          ),
+                          child: _navigationLabel(item, font),
+                        ),
+                  ],
+                ),
+              ),
+            ),
+            if (telemetry != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(width: 156, child: telemetry),
+                ),
+              ),
+            _modeSwitch(),
+            Padding(
+              key: const ValueKey('account-rail-footer'),
+              padding: EdgeInsets.only(
+                top: 40 + (bounds.maxHeight * .028).clamp(10.0, 24.0),
+              ),
+              child: _account(navigation: true),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+
+  Widget _navigationLabel((String, String, IconData) item, double font) {
+    final selected = _selectedPrimary == item.$1;
+    return _NavigationHover(
+      builder: (hovered) => Semantics(
+        selected: selected,
+        child: TextButton(
+          key: ValueKey('nav-${item.$1}'),
+          onPressed: widget.disabled ? null : () => _select(item.$1),
+          style:
+              TextButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                foregroundColor: hovered
+                    ? Colors.white
+                    : selected
+                    ? _atlasMint
+                    : const Color(0xFFB6B6BE),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ).copyWith(
+                overlayColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.focused)
+                      ? const Color(0x2249EFC1)
+                      : Colors.transparent,
+                ),
+              ),
+          child: Row(
+            children: [
+              if (selected) ...[
+                Container(
+                  key: ValueKey('navigation-marker-${item.$1}'),
+                  width: (font * .08).clamp(3.0, 5.0),
+                  height: MediaQuery.textScalerOf(context).scale(font) * .91,
+                  decoration: BoxDecoration(
+                    color: _atlasMint,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                SizedBox(width: font * .27),
+              ],
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _uiText(context, item.$2),
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      fontSize: font,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -font * .045,
+                      height: 1.08,
+                    ),
+                  ),
+                ),
+              ),
+              if (!selected)
+                SizedBox(width: (font * .08).clamp(3.0, 5.0) + font * .27),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _item((String, String, IconData) item, {bool compact = false}) {
     final (section, label, icon) = item;
     final selected = _selectedPrimary == section;
@@ -341,7 +538,123 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     child: child,
   );
 
-  Widget _account({bool compact = false, bool phone = false}) {
+  Widget _modeSwitch() {
+    final compactPhone =
+        _isMobileShell && MediaQuery.sizeOf(context).height < 640;
+    final automatic = widget.automaticMode;
+    final label = automatic
+        ? _tr(context, 'Автоматический', 'Automatic')
+        : _tr(context, 'Ручной', 'Manual');
+    final callback = widget.onModeToggle;
+    final duration =
+        widget.motionEnabled && !MediaQuery.disableAnimationsOf(context)
+        ? const Duration(milliseconds: 180)
+        : Duration.zero;
+    return Semantics(
+      key: const ValueKey('routing-mode-toggle'),
+      toggled: automatic,
+      label: _tr(context, 'Режим маршрутизации', 'Routing mode'),
+      value: label,
+      enabled: callback != null,
+      onTap: callback,
+      child: ExcludeSemantics(
+        child: TextButton(
+          onPressed: callback,
+          style: TextButton.styleFrom(
+            alignment: Alignment.centerLeft,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            minimumSize: const Size(48, 48),
+            foregroundColor: _atlasMint,
+          ),
+          child: SizedBox(
+            width: compactPhone ? 145 : 176,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0C1416),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFF314C45)),
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.all(compactPhone ? 2 : 5),
+                    child: SizedBox(
+                      key: const ValueKey('routing-mode-track'),
+                      height: compactPhone ? 29 : 38,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          AnimatedAlign(
+                            duration: duration,
+                            curve: Curves.easeOutCubic,
+                            alignment: automatic
+                                ? Alignment.centerLeft
+                                : Alignment.centerRight,
+                            child: FractionallySizedBox(
+                              widthFactor: .5,
+                              heightFactor: 1,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: _atlasMint,
+                                  borderRadius: BorderRadius.circular(13),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              for (final option in [
+                                (true, Icons.auto_awesome),
+                                (false, Icons.tune_rounded),
+                              ])
+                                Expanded(
+                                  child: Center(
+                                    child: Icon(
+                                      option.$2,
+                                      key: ValueKey(
+                                        'routing-mode-icon-${option.$1}',
+                                      ),
+                                      size: 22,
+                                      color: automatic == option.$1
+                                          ? _atlasBackground
+                                          : _atlasMuted,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(height: compactPhone ? 3 : 7),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    key: const ValueKey('routing-mode-caption'),
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: _atlasMint,
+                      fontSize: 20.8 / 1.2,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -.80,
+                      height: 1.08,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _account({bool navigation = false, bool phone = false}) {
     final profile = widget.accountDisplay;
     final selected = widget.activeSection == 'account';
     final label = _isAndroidPlatform && profile?.registered != true
@@ -363,66 +676,101 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
       child: TextButton(
         key: const ValueKey('nav-account'),
         onPressed: widget.disabled ? null : () => _select('account'),
-        style: TextButton.styleFrom(
-          enabledMouseCursor: SystemMouseCursors.click,
-          minimumSize: const Size(48, 48),
-          padding: EdgeInsets.symmetric(
-            horizontal: compact
-                ? 0
-                : phone
-                ? 8
-                : 12,
-            vertical: 8,
-          ),
-          foregroundColor: selected ? _atlasMint : _atlasText,
-          backgroundColor: selected
-              ? _atlasMint.withValues(alpha: 0.12)
-              : Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-          alignment: Alignment.centerLeft,
-        ),
+        style:
+            TextButton.styleFrom(
+              enabledMouseCursor: SystemMouseCursors.click,
+              minimumSize: const Size(48, 48),
+              padding: EdgeInsets.symmetric(
+                horizontal: navigation
+                    ? 0
+                    : phone
+                    ? 8
+                    : 12,
+                vertical: 8,
+              ),
+              foregroundColor: selected ? _atlasMint : _atlasText,
+              backgroundColor: selected && !navigation
+                  ? _atlasMint.withValues(alpha: 0.12)
+                  : Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.centerLeft,
+            ).copyWith(
+              foregroundColor: navigation
+                  ? WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.hovered)
+                          ? Colors.white
+                          : selected
+                          ? _atlasMint
+                          : const Color(0xFFB6B6BE),
+                    )
+                  : null,
+              overlayColor: navigation
+                  ? WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.focused)
+                          ? const Color(0x2249EFC1)
+                          : Colors.transparent,
+                    )
+                  : null,
+            ),
         child: Row(
-          mainAxisAlignment: compact
-              ? MainAxisAlignment.center
-              : MainAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.start,
           children: [
             Container(
-              width: phone ? 30 : 36,
-              height: phone ? 30 : 36,
+              width: navigation
+                  ? 40
+                  : phone
+                  ? 30
+                  : 36,
+              height: navigation
+                  ? 40
+                  : phone
+                  ? 30
+                  : 36,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: selected ? _atlasMint : _atlasMuted,
-                  width: 1.5,
-                ),
+                color: navigation ? const Color(0xFF32353A) : null,
+                border: navigation
+                    ? null
+                    : Border.all(
+                        color: selected ? _atlasMint : _atlasMuted,
+                        width: 1.5,
+                      ),
               ),
               child: Icon(
-                Icons.person_outline_rounded,
+                navigation
+                    ? Icons.person_rounded
+                    : Icons.person_outline_rounded,
                 size: phone ? 22 : 26,
-                semanticLabel: compact ? label : null,
               ),
             ),
-            if (!compact) ...[
-              SizedBox(width: phone ? 8 : 10),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      phone && profile == null && !_isAndroidPlatform
-                          ? 'Войти'
-                          : label,
-                      key: const ValueKey('account-display-name'),
-                      maxLines: phone ? 1 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: phone ? 13 : 14,
-                        fontWeight: FontWeight.w600,
-                      ),
+            SizedBox(width: phone ? 8 : 10),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    navigation && profile == null
+                        ? _uiText(context, 'Аккаунт')
+                        : phone && profile == null && !_isAndroidPlatform
+                        ? 'Войти'
+                        : label,
+                    key: const ValueKey('account-display-name'),
+                    maxLines: phone ? 1 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: navigation
+                          ? 17
+                          : phone
+                          ? 13
+                          : 14,
+                      fontWeight: FontWeight.w600,
                     ),
+                  ),
+                  if (!navigation ||
+                      profile?.telegramUsername.isNotEmpty == true)
                     Text(
                       subtitle,
                       maxLines: 1,
@@ -432,30 +780,22 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                         fontSize: phone ? 11 : 12,
                       ),
                     ),
-                  ],
-                ),
+                ],
               ),
-              if (!phone) const Icon(Icons.chevron_right, size: 20),
-            ],
+            ),
+            if (!phone && !navigation)
+              const Icon(Icons.chevron_right, size: 20),
           ],
         ),
       ),
     );
   }
 
-  Widget _versionLink({bool besideBrand = false}) => _AccessibleDescription(
+  Widget _versionLink() => _AccessibleDescription(
     message: 'О приложении',
     child: TextButton(
       key: const ValueKey('app-version'),
       onPressed: widget.onAbout,
-      style: TextButton.styleFrom(
-        minimumSize: Size(besideBrand ? 0 : 88, 48),
-        backgroundColor: Colors.transparent,
-        padding: besideBrand
-            ? const EdgeInsets.only(left: 8, right: 3, bottom: 7)
-            : const EdgeInsets.symmetric(horizontal: 8),
-        alignment: besideBrand ? Alignment.bottomLeft : Alignment.centerRight,
-      ),
       child: Text(
         'v${widget.version}',
         style: const TextStyle(fontSize: 12, color: _atlasMuted),
@@ -463,16 +803,42 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     ),
   );
 
-  Widget _brandWithVersion(Widget brand) => FittedBox(
-    fit: BoxFit.scaleDown,
-    alignment: Alignment.centerLeft,
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [brand, _versionLink(besideBrand: true)],
+  Widget _brandWithVersion(Widget brand) => _AccessibleDescription(
+    message: 'О приложении',
+    child: TextButton(
+      onPressed: widget.onAbout,
+      style: TextButton.styleFrom(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(48, 48),
+        foregroundColor: _atlasText,
+        alignment: Alignment.centerLeft,
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            brand,
+            const SizedBox(width: 8),
+            Transform.translate(
+              offset: const Offset(0, 2),
+              child: Text(
+                'v${widget.version}',
+                key: const ValueKey('app-version'),
+                style: const TextStyle(
+                  fontSize: 12,
+                  height: 1,
+                  color: _atlasMuted,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     ),
   );
 
-  Widget _drawerPanel({required bool android}) {
+  Widget _drawerPanel() {
     return MouseRegion(
       child: FocusScope(
         node: _drawerFocus,
@@ -487,7 +853,7 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
         },
         child: Material(
           key: const ValueKey('navigation-drawer'),
-          color: android ? _atlasSurface : Colors.transparent,
+          color: _atlasSurface,
           elevation: 0,
           child: Column(
             children: [
@@ -509,31 +875,13 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                 child: ListView(
                   padding: const EdgeInsets.all(12),
                   children: [
-                    for (final item in _items)
+                    for (final item in _navigationItems)
                       if (_primarySections.contains(item.$1) &&
                           item.$1 != 'account')
                         _item(item),
-                    if (!android && _isMobileShell)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: Text(
-                          widget.version,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: _atlasMuted,
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
-              if (!android) const Divider(height: 1),
-              if (!android)
-                Padding(
-                  key: const ValueKey('account-drawer-footer'),
-                  padding: const EdgeInsets.all(12),
-                  child: _account(),
-                ),
             ],
           ),
         ),
@@ -575,7 +923,7 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
         ),
         AnimatedBuilder(
           animation: _drawerAnimation,
-          child: _drawerPanel(android: true),
+          child: _drawerPanel(),
           builder: (context, panel) {
             final progress = _drawerAnimation.value;
             if (progress == 0 && !_open) return const SizedBox.shrink();
@@ -619,117 +967,130 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
     final theme = Theme.of(context);
     final screen = MediaQuery.sizeOf(context);
     _syncEdgeArea(screen);
-    final android = _isAndroidPlatform;
-    final showRail = !android && screen.width >= 520;
+    final desktop = !_isMobileShell && !_isAndroidPlatform;
+    final showRail = desktop;
     final navigationTextScale = MediaQuery.textScalerOf(context).scale(15) / 15;
-    final expandedRail =
-        showRail && screen.width >= 800 && navigationTextScale <= 1.5;
-    final railWidth = showRail
-        ? (expandedRail
-              ? 208.0 + math.max(0.0, navigationTextScale - 1) * 144
-              : 56.0)
-        : 0.0;
+    final railWidth = desktop ? screen.width * .255 : 0.0;
     final contentWidth = screen.width - railWidth;
-    final desktop = !_isMobileShell;
-    final reserveFooter = desktop
-        ? !showRail
-        : _isAndroidPlatform ||
-              widget.activeSection != 'home' ||
-              contentWidth < 960 ||
-              navigationTextScale > 1.3;
+    final reserveFooter = !desktop;
     final compactTelemetry = contentWidth < 760 || navigationTextScale > 1.5;
+    final railTelemetry =
+        desktop &&
+        compactTelemetry &&
+        widget.activeSection == 'home' &&
+        contentWidth < 340;
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final settingsTrail = _settingsTrail;
+    final settingsTrail =
+        desktop && _primarySections.contains(widget.activeSection)
+        ? const <String>[]
+        : _settingsTrail;
     final showCompactBrand =
+        !showRail &&
         settingsTrail.isEmpty &&
-        !expandedRail &&
         (!_isMobileShell || widget.activeSection == 'home');
-    final title =
-        _items
-            .where((item) => item.$1 == widget.activeSection)
-            .firstOrNull
-            ?.$2 ??
-        'Главная';
-    final page = Column(
-      children: [
-        _homeChrome(
-          Container(
-            key: const ValueKey('compact-header'),
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: EdgeInsets.only(left: showRail ? 16 : 0, right: 16),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: _atlasBorder)),
-            ),
-            child: Row(
-              children: [
-                if (!showRail) _toggle(),
-                if (_canNavigateBack)
-                  _AccessibleIconButton(
-                    key: const ValueKey('section-back'),
-                    tooltip: _uiText(context, 'Назад'),
-                    onPressed: widget.disabled ? null : _back,
-                    icon: const Icon(Icons.arrow_back),
+    final isHome = widget.activeSection == 'home';
+    final navigationControls = _homeChrome(
+      Container(
+        key: isHome ? null : const ValueKey('compact-header'),
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: EdgeInsets.only(left: showRail ? 16 : 0, right: 16),
+        child: Row(
+          children: [
+            if (!showRail) _toggle(),
+            if (_canNavigateBack)
+              _AccessibleIconButton(
+                key: const ValueKey('section-back'),
+                tooltip: _uiText(context, 'Назад'),
+                onPressed: widget.disabled ? null : _back,
+                icon: const Icon(Icons.arrow_back),
+              ),
+            if (showCompactBrand)
+              if (desktop)
+                Flexible(
+                  flex: 2,
+                  child: _brandWithVersion(
+                    const Text(
+                      'Dropo',
+                      key: ValueKey('navigation-brand'),
+                      style: _brandStyle,
+                    ),
                   ),
-                if (showCompactBrand)
-                  if (desktop)
-                    Flexible(
-                      flex: 2,
-                      child: _brandWithVersion(
-                        const Text('Dropo', style: _brandStyle),
-                      ),
+                )
+              else
+                const Text('Dropo', style: _brandStyle),
+            if (showCompactBrand &&
+                screen.width >= 600 &&
+                MediaQuery.textScalerOf(context).scale(14) <= 20) ...[
+              const SizedBox(width: 8),
+              const Text(
+                'by sunnydjam',
+                style: TextStyle(fontSize: 12, color: _atlasMuted),
+              ),
+            ],
+            const SizedBox(width: 16),
+            Expanded(
+              child: settingsTrail.isNotEmpty
+                  ? _SettingsBreadcrumbs(
+                      sections: settingsTrail,
+                      labels: {
+                        for (final item in _navigationItems) item.$1: item.$2,
+                      },
+                      onSelect: widget.disabled
+                          ? null
+                          : widget.onJump ?? _select,
                     )
-                  else
-                    const Text('Dropo', style: _brandStyle),
-                if (showCompactBrand &&
-                    screen.width >= 600 &&
-                    MediaQuery.textScalerOf(context).scale(14) <= 20) ...[
-                  const SizedBox(width: 8),
-                  const Text(
-                    'by sunnydjam',
-                    style: TextStyle(fontSize: 12, color: _atlasMuted),
-                  ),
-                ],
-                const SizedBox(width: 16),
-                Expanded(
-                  child: settingsTrail.isNotEmpty
-                      ? _SettingsBreadcrumbs(
-                          sections: settingsTrail,
-                          labels: {for (final item in _items) item.$1: item.$2},
-                          onSelect: widget.disabled
-                              ? null
-                              : widget.onJump ?? _select,
-                        )
-                      : Platform.isAndroid || widget.activeSection == 'home'
-                      ? Align(
-                          alignment: Alignment.centerRight,
-                          child: compactTelemetry ? widget.homeTelemetry : null,
-                        )
-                      : Text(
-                          _uiText(context, title),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.end,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
+                  : Align(
+                      alignment: Alignment.centerRight,
+                      child: isHome && compactTelemetry
+                          ? widget.homeTelemetry
+                          : null,
+                    ),
+            ),
+            if (!desktop && !reserveFooter) _versionLink(),
+          ],
+        ),
+      ),
+    );
+    final page = isHome
+        ? _HomeSceneControls(
+            controls:
+                !showRail ||
+                    showCompactBrand ||
+                    (compactTelemetry &&
+                        !railTelemetry &&
+                        widget.homeTelemetry != null)
+                ? navigationControls
+                : null,
+            child: widget.child,
+          )
+        : Column(
+            children: [
+              if (!desktop || _canNavigateBack || settingsTrail.isNotEmpty)
+                navigationControls
+              else
+                const SizedBox(height: 48),
+              Expanded(
+                child: Platform.isAndroid
+                    ? widget.child
+                    : Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: Align(
+                          alignment: Alignment.topLeft,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 960),
+                            child: SizedBox.expand(
+                              key: const ValueKey('desktop-section-body'),
+                              child: _SectionIconScope(
+                                icon: _sectionIcon(widget.activeSection),
+                                child: widget.child,
+                              ),
+                            ),
                           ),
                         ),
-                ),
-                if (!desktop && !reserveFooter) _versionLink(),
-              ],
-            ),
-          ),
-        ),
-        Expanded(
-          child: Platform.isAndroid || widget.activeSection == 'home'
-              ? widget.child
-              : Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(children: [Expanded(child: widget.child)]),
-                ),
-        ),
-      ],
-    );
+                      ),
+              ),
+            ],
+          );
     final footer = reserveFooter && !keyboardVisible
         ? _homeChrome(
             ColoredBox(
@@ -738,9 +1099,17 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                 children: [
                   if (!showRail)
                     Expanded(
-                      child: _open && !android
-                          ? const SizedBox.shrink()
-                          : _account(phone: true),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: _modeSwitch(),
+                          ),
+                          _account(phone: true),
+                        ],
+                      ),
                     )
                   else
                     const Spacer(),
@@ -843,7 +1212,7 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                   motionEnabled:
                       widget.motionEnabled &&
                       widget.visible &&
-                      (android || !_open) &&
+                      (desktop || !_open) &&
                       widget.homeSceneReady &&
                       widget.overlay == null,
                 ),
@@ -852,21 +1221,17 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                 child: Stack(
                   children: [
                     Opacity(
-                      opacity: !android && _open ? 0 : 1,
+                      opacity: 1,
                       child: ExcludeFocus(
                         excluding:
-                            (!android && _open) ||
-                            !widget.homeSceneReady ||
-                            widget.overlay != null,
+                            !widget.homeSceneReady || widget.overlay != null,
                         child: ExcludeSemantics(
                           excluding:
-                              (!android && _open) ||
-                              !widget.homeSceneReady ||
-                              widget.overlay != null,
+                              !widget.homeSceneReady || widget.overlay != null,
                           child: TickerMode(
                             enabled:
                                 widget.visible &&
-                                (android || !_open) &&
+                                (desktop || !_open) &&
                                 widget.overlay == null,
                             child: Padding(
                               padding: EdgeInsets.only(left: railWidth),
@@ -888,13 +1253,17 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                                       ),
                                     ),
                                   Expanded(
-                                    child: android
+                                    child: !desktop
                                         ? _androidPageWithDrawer(
                                             page,
                                             screen.width,
                                           )
                                         : page,
                                   ),
+                                  if (widget.turboOffer != null &&
+                                      !keyboardVisible &&
+                                      View.of(context).viewInsets.bottom == 0)
+                                    _TurboOfferSlot(child: widget.turboOffer!),
                                   if (reserveFooter && !keyboardVisible) footer,
                                 ],
                               ),
@@ -909,68 +1278,12 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                         top: 0,
                         bottom: 0,
                         width: railWidth,
-                        child: MouseRegion(
+                        child: KeyedSubtree(
                           key: const ValueKey('navigation-rail'),
-                          child: DecoratedBox(
-                            decoration: const BoxDecoration(
-                              border: Border(
-                                right: BorderSide(color: _atlasBorder),
-                              ),
-                            ),
-                            child: Column(
-                              children: [
-                                if (expandedRail)
-                                  SizedBox(
-                                    height: 48,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(left: 18),
-                                      child: _brandWithVersion(
-                                        const Text(
-                                          'Dropo',
-                                          key: ValueKey('navigation-brand'),
-                                          style: TextStyle(
-                                            fontSize: 24,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: -0.8,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  _toggle(),
-                                Expanded(
-                                  child: ListView(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 8,
-                                    ),
-                                    children: [
-                                      for (final item in _items)
-                                        if (_primarySections.contains(
-                                              item.$1,
-                                            ) &&
-                                            item.$1 != 'account')
-                                          _item(item, compact: !expandedRail),
-                                    ],
-                                  ),
-                                ),
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 8),
-                                  child: Divider(height: 1),
-                                ),
-                                Padding(
-                                  key: const ValueKey('account-rail-footer'),
-                                  padding: const EdgeInsets.fromLTRB(
-                                    4,
-                                    8,
-                                    4,
-                                    8,
-                                  ),
-                                  child: _account(compact: !expandedRail),
-                                ),
-                              ],
-                            ),
+                          child: _textNavigation(
+                            telemetry: railTelemetry
+                                ? widget.homeTelemetry
+                                : null,
                           ),
                         ),
                       ),
@@ -1000,24 +1313,6 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                           ),
                         ),
                       ),
-                    if (!android && _open) ...[
-                      Positioned.fill(
-                        child: ModalBarrier(
-                          key: const ValueKey('navigation-scrim'),
-                          dismissible: true,
-                          onDismiss: () => _close(restoreFocus: true),
-                          color: Colors.black.withValues(alpha: 0.35),
-                          semanticsLabel: 'Закрыть меню',
-                        ),
-                      ),
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        bottom: 0,
-                        width: math.min(280, screen.width - 48),
-                        child: _drawerPanel(android: false),
-                      ),
-                    ],
                     if (widget.overlay != null)
                       Positioned.fill(child: widget.overlay!),
                   ],

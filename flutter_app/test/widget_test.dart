@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dropo/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'navigation_helpers.dart';
 
 void main() {
@@ -178,14 +179,10 @@ void main() {
 
       expect(
         find.byKey(const ValueKey<String>('home-route-controls')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
-        find.byKey(const ValueKey<String>('home-routing-selected')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('home-routing-all-vpn')),
+        find.byKey(const ValueKey<String>('routing-mode-toggle')),
         findsOneWidget,
       );
       await openSection(tester, 'service-settings');
@@ -247,7 +244,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    final bridge = MockCoreBridge();
+    final bridge = MockCoreBridge(initialRoutingMode: 'blocked_only');
     await bridge.saveSubscription('https://vpn.example/subscription');
     await bridge.setConnected(true);
     await bridge.setFreeAccessServiceMethod('discord', 'vpn');
@@ -260,9 +257,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
 
-    await tester.tap(
-      find.byKey(const ValueKey<String>('home-routing-all-vpn')),
-    );
+    await tester.tap(find.byKey(const ValueKey<String>('routing-mode-toggle')));
     await tester.pump(const Duration(milliseconds: 500));
 
     expect((await bridge.routingMode())['mode'], 'all_traffic');
@@ -284,6 +279,31 @@ void main() {
     );
     expect(find.text('Весь трафик идёт через VPN'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('profile switch restores the saved mode on a new home screen', (
+    tester,
+  ) async {
+    final bridge = MockCoreBridge();
+    expect((await bridge.routingMode())['mode'], 'all_traffic');
+    Future<void> open() async {
+      await tester.pumpWidget(MaterialApp(home: DropoHomePage(bridge: bridge)));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    final toggle = find.byKey(const ValueKey('routing-mode-toggle'));
+    await open();
+    expect(tester.widget<Semantics>(toggle).properties.toggled, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect((await bridge.routingMode())['mode'], 'blocked_only');
+    await tester.pumpWidget(const SizedBox());
+    await open();
+    expect(tester.widget<Semantics>(toggle).properties.toggled, isFalse);
+    expect((await bridge.status()).connected, isFalse);
+    expect(find.byKey(const ValueKey('routing-tab-protected')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('home exposes automatic and manual Zapret strategies', (
@@ -649,6 +669,7 @@ void main() {
       expect(find.text('Еще'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('toggle-navigation')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(find.byKey(const ValueKey('nav-settings')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
@@ -689,6 +710,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('toggle-navigation')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(find.byKey(const ValueKey('nav-home')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
@@ -978,9 +1000,8 @@ void main() {
 
     test('explicit false requests the prompt', () {
       expect(
-        AppConfig.fromJson(const {
-          'autoStartPrompted': false,
-        }).autoStartPrompted,
+        AppConfig.fromJson(const {'autoStartPrompted': false})
+            .autoStartPrompted,
         isFalse,
       );
     });
@@ -1010,8 +1031,7 @@ void main() {
       'latestVersion': '2.1.7',
       'releaseURL':
           'https://github.com/sunnydjam/dropo-by-sunnydjam/releases/tag/v2.1.7',
-      'downloadURL':
-          'https://github.com/sunnydjam/dropo-by-sunnydjam/releases/download/v2.1.7/dropo-Android-arm64.apk',
+      'downloadURL': 'https://github.com/sunnydjam/dropo-by-sunnydjam/releases/download/v2.1.7/dropo-Android-arm64.apk',
       'assetName': 'dropo-Android-arm64.apk',
       'fileSize': 58242990,
       'platform': 'android',
@@ -1214,8 +1234,7 @@ class _UpdateAvailableBridge extends MockCoreBridge {
       'latestVersion': '3.0.4',
       'releaseURL':
           'https://github.com/sunnydjam/dropo-by-sunnydjam/releases/tag/v3.0.4',
-      'downloadURL':
-          'https://github.com/sunnydjam/dropo-by-sunnydjam/releases/download/v3.0.4/dropo-Windows-Setup-x64.exe',
+      'downloadURL': 'https://github.com/sunnydjam/dropo-by-sunnydjam/releases/download/v3.0.4/dropo-Windows-Setup-x64.exe',
       'assetName': 'dropo-Windows-Setup-x64.exe',
       'fileSize': 123456,
       'platform': 'windows',
@@ -1281,8 +1300,7 @@ class _BundledRuntimePreparingBridge extends MockCoreBridge {
         'required': 'runtime-test',
         'installed': '',
         'sizeMB': 86,
-        'warning':
-            'Встроенный runtime не прошёл проверку целостности; переустановите приложение из официального пакета',
+        'warning': 'Встроенный runtime не прошёл проверку целостности; переустановите приложение из официального пакета',
       },
       'version': {
         'version': '3.0.14',
@@ -1294,6 +1312,7 @@ class _BundledRuntimePreparingBridge extends MockCoreBridge {
 }
 
 class _StrategyProgressBridge extends MockCoreBridge {
+  _StrategyProgressBridge() : super(initialRoutingMode: 'blocked_only');
   final StreamController<BridgeEvent> _controller =
       StreamController<BridgeEvent>.broadcast();
   int _eventID = 100;
@@ -1339,7 +1358,7 @@ class _RoutePolicyRecordingBridge extends MockCoreBridge {
   _RoutePolicyRecordingBridge({
     this.restarted = false,
     this.strategyNotFound = false,
-  });
+  }) : super(initialRoutingMode: 'blocked_only');
 
   final bool restarted;
   final bool strategyNotFound;

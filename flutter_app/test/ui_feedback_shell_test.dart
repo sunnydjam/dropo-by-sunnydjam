@@ -165,8 +165,7 @@ void main() {
         final hint = find.text('Подключиться');
         final actionLabel = tester.renderObject<RenderParagraph>(hint);
         final hintRect = tester.getRect(hint);
-        expect(_key('home-routing-selected'), findsNothing);
-        expect(_key('home-routing-all-vpn'), findsNothing);
+        expect(_key('routing-mode-toggle'), findsOneWidget);
         final scene = tester.getRect(_key('atlas-planet-motion'));
         final globe = atlasPlanetGlobeBoundsForTesting(
           tester
@@ -211,7 +210,7 @@ void main() {
         size: const Size(320, 480),
         scale: 2,
       );
-      expect(_key('home-routing-all-vpn'), findsNothing);
+      expect(_key('routing-mode-toggle'), findsOneWidget);
       await tester.ensureVisible(_key('home-connect'));
       await tester.pump();
       expect(tester.takeException(), isNull);
@@ -335,7 +334,7 @@ void main() {
     await _pump(tester, _FeedbackBridge()..connected = true);
     final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
-    await _tap(tester, 'home-routing-selected');
+    await _tap(tester, 'routing-mode-toggle');
     for (final key in ['home-connect', 'nav-sources', 'routing-tab-apps']) {
       await tester.ensureVisible(_key(key));
       await tester.pumpAndSettle();

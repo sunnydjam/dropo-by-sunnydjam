@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'navigation_helpers.dart';
 
 class _HomeBridge extends MockCoreBridge {
+  _HomeBridge() : super(initialRoutingMode: 'blocked_only');
   bool connected = false;
   bool failStatus = false;
   bool failStart = false;
@@ -639,6 +640,35 @@ void main() {
   });
 
   for (final connected in [false, true]) {
+    testWidgets(
+      'Windows window restores the tray mark and follows status changes',
+      (tester) async {
+        const channel = MethodChannel('dropo/window_icon');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final marks = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'setState');
+          marks.add(call.arguments as String);
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+        final bridge = _HomeBridge()..connected = true;
+        await _pumpHome(tester, bridge);
+        await tester.pump(const Duration(seconds: 2));
+        expect(marks, ['connected']);
+        bridge.error = true;
+        await tester.pump(const Duration(seconds: 2));
+        bridge.error = false;
+        bridge.connected = false;
+        await tester.pump(const Duration(seconds: 2));
+        expect(marks, ['connected', 'error', 'idle']);
+        await tester.pumpWidget(const SizedBox());
+      },
+      skip: !Platform.isWindows,
+    );
+
     testWidgets(
       'startup globe stays gray and rotates until core reports connected=$connected',
       (tester) async {
@@ -1442,11 +1472,8 @@ void main() {
               reason: 'Primary action must be in the first viewport',
             );
           }
-          await _tap(tester, 'toggle-navigation');
-          expect(
-            find.byKey(const ValueKey('navigation-drawer')),
-            findsOneWidget,
-          );
+          expect(find.byKey(const ValueKey('toggle-navigation')), findsNothing);
+          expect(find.byKey(const ValueKey('navigation-rail')), findsOneWidget);
           expect(find.byKey(const ValueKey('nav-services')), findsNothing);
           await _tap(tester, 'nav-settings');
           expect(
@@ -1455,7 +1482,7 @@ void main() {
           );
           expect(find.byKey(const ValueKey('navigation-drawer')), findsNothing);
           await _tap(tester, 'nav-home');
-          await _tap(tester, 'home-routing-all-vpn');
+          await _tap(tester, 'routing-mode-toggle');
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         },
@@ -1474,8 +1501,7 @@ void main() {
       for (final key in [
         'atlas-planet',
         'home-connect',
-        'home-routing-selected',
-        'home-routing-all-vpn',
+        'routing-mode-toggle',
         'routing-tab-apps',
       ]) {
         final rect = tester.getRect(find.byKey(ValueKey(key)));
@@ -1488,20 +1514,7 @@ void main() {
         expect(rect.right, lessThanOrEqualTo(700));
       }
       expect(find.byType(DropdownButton<String>), findsNothing);
-      final before = tester.getRect(find.byKey(const ValueKey('home-connect')));
-      await _tap(tester, 'toggle-navigation');
-      expect(
-        tester.getRect(find.byKey(const ValueKey('home-connect'))),
-        before,
-        reason: 'Drawer overlays; it must not reflow content',
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump();
-      expect(find.byKey(const ValueKey('navigation-drawer')), findsNothing);
-      expect(
-        FocusManager.instance.primaryFocus?.debugLabel,
-        'navigation-toggle',
-      );
+      expect(find.byKey(const ValueKey('toggle-navigation')), findsNothing);
     },
   );
 
@@ -1519,7 +1532,7 @@ void main() {
       await mouse.moveTo(const Offset(600, 480));
       await tester.pump(const Duration(milliseconds: 220));
       expect(find.byKey(const ValueKey('navigation-drawer')), findsNothing);
-      await _tap(tester, 'toggle-navigation');
+      await _tap(tester, 'nav-help');
       await tester.tapAt(const Offset(600, 480));
       await tester.pump();
       expect(find.byKey(const ValueKey('navigation-drawer')), findsNothing);
@@ -1542,6 +1555,18 @@ void main() {
             );
             final action = tester.getRect(
               find.byKey(const ValueKey('home-connect')),
+            );
+            final button = tester.widget<FilledButton>(
+              find.byKey(const ValueKey('home-connect')),
+            );
+            expect(button.style!.shape!.resolve({}), isA<CircleBorder>());
+            expect(action.width, closeTo(action.height, .1));
+            final caption = find.text(
+              bridge.connected ? 'Отключить' : 'Подключиться',
+            );
+            expect(
+              tester.getRect(caption).center.dy,
+              greaterThan(action.bottom),
             );
             expect(action.center.dx, closeTo(planet.center.dx, 0.1));
             expect(action.center.dy, closeTo(planet.center.dy, 0.1));
@@ -1988,15 +2013,14 @@ void main() {
     }
     expect(
       tester
-          .widget<OutlinedButton>(
-            find.byKey(const ValueKey('home-routing-all-vpn')),
-          )
-          .onPressed,
+          .widget<Semantics>(find.byKey(const ValueKey('routing-mode-toggle')))
+          .properties
+          .onTap,
       isNotNull,
     );
     await _tap(tester, 'service-route-youtube-direct');
     expect(bridge.policyWrites, 1);
-    await _tap(tester, 'home-routing-all-vpn');
+    await _tap(tester, 'routing-mode-toggle');
     expect((await bridge.routingMode())['mode'], 'all_traffic');
     expect(bridge.connected, isTrue);
     expect(bridge.toggles, 0);
@@ -2266,7 +2290,7 @@ void main() {
       addTearDown(() => debugMobileShellOverride = null);
       final bridge = _OnboardingBridge();
       await _pumpHome(tester, bridge, size: const Size(390, 844));
-      expect(find.byKey(const ValueKey('home-routing-all-vpn')), findsNothing);
+      expect(find.byKey(const ValueKey('routing-mode-toggle')), findsOneWidget);
       await openSection(tester, 'manual-routing');
       for (final tab in ['apps', 'protected', 'domains']) {
         await _tap(tester, 'routing-tab-$tab');
@@ -2436,7 +2460,9 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 300));
-      if (state == 'drawer-700') await _tap(tester, 'toggle-navigation');
+      if (state == 'drawer-700') {
+        expect(find.byKey(const ValueKey('navigation-rail')), findsOneWidget);
+      }
       if (state == 'settings-700') await _tap(tester, 'nav-settings');
       if (state == 'services-700') await _tap(tester, 'nav-service-settings');
       if (state == 'diagnostics-700') {

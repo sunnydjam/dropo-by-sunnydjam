@@ -228,7 +228,7 @@ ThemeData _dropoTheme(Brightness brightness) {
     brightness: brightness,
     fontFamily: 'Inter',
     colorScheme: ColorScheme.fromSeed(
-      seedColor: const Color(0xFF36D399),
+      seedColor: _atlasMint,
       brightness: brightness,
     ),
     scaffoldBackgroundColor: dark
@@ -1941,6 +1941,13 @@ class ChannelCoreBridge implements CoreBridge {
 }
 
 class MockCoreBridge implements CoreBridge {
+  MockCoreBridge({String initialRoutingMode = 'all_traffic'})
+    : _config = AppConfig.defaults.copyWith(
+        routingMode: initialRoutingMode,
+        autoStart: false,
+        autoStartPrompted: true,
+        logLevel: 'info',
+      );
   @override
   Future<List<PublicVpnProviderInfo>> publicVpnProviders() async => const [
     PublicVpnProviderInfo(
@@ -1963,11 +1970,7 @@ class MockCoreBridge implements CoreBridge {
   String _subscriptionUrl = '';
   final Map<String, String> _routeMethods = <String, String>{};
   final Map<String, bool> _homeRouteVisibility = <String, bool>{};
-  AppConfig _config = AppConfig.defaults.copyWith(
-    autoStart: false,
-    autoStartPrompted: true,
-    logLevel: 'info',
-  );
+  AppConfig _config;
   int _nextEventId = 1;
   final List<BridgeEvent> _events = <BridgeEvent>[];
 
@@ -2529,8 +2532,7 @@ class MockCoreBridge implements CoreBridge {
       'dropoSpaceCanCreate': true,
       'privateSpaceSupported': true,
       'promptDismissed': false,
-      'searchUrl':
-          'https://www.google.com/search?q=Google+Pixel+Mock+Android+16+как+клонировать+приложение',
+      'searchUrl': 'https://www.google.com/search?q=Google+Pixel+Mock+Android+16+как+клонировать+приложение',
       'riskApps': [
         {
           'packageName': 'ru.oneme.app',
@@ -2614,8 +2616,7 @@ class MockCoreBridge implements CoreBridge {
   Future<Map<String, dynamic>> openCloneHelpSearch() async {
     return {
       'success': true,
-      'url':
-          'https://www.google.com/search?q=Google+Pixel+Mock+Android+16+как+клонировать+приложение',
+      'url': 'https://www.google.com/search?q=Google+Pixel+Mock+Android+16+как+клонировать+приложение',
     };
   }
 
@@ -3076,7 +3077,7 @@ class AppConfig {
     logLevel: 'trace',
     subUpdateInterval: 24,
     disableFreeAccess: false,
-    routingMode: 'blocked_only',
+    routingMode: 'all_traffic',
     networkMode: 'auto',
     githubRepo: 'sunnydjam/dropo-by-sunnydjam',
     githubUrl: 'https://github.com/sunnydjam/dropo-by-sunnydjam',
@@ -3103,7 +3104,7 @@ class AppConfig {
           ? 24
           : _asInt(json['subUpdateInterval']),
       disableFreeAccess: json['disableFreeAccess'] == true,
-      routingMode: json['routingMode']?.toString() ?? 'blocked_only',
+      routingMode: json['routingMode']?.toString() ?? 'all_traffic',
       networkMode:
           json['networkMode']?.toString() ??
           networkStatus['requested']?.toString() ??
@@ -3930,6 +3931,17 @@ class DropoHomePage extends StatefulWidget {
 class _DropoHomePageState extends State<DropoHomePage>
     with WidgetsBindingObserver {
   CoreStatus status = CoreStatus.fromJson(const {});
+  String _windowIconState = 'idle';
+
+  void _updateWindowIcon(String next) {
+    if (!Platform.isWindows || next == _windowIconState) return;
+    _windowIconState = next;
+    unawaited(
+      const OptionalMethodChannel('dropo/window_icon')
+          .invokeMethod<void>('setState', next),
+    );
+  }
+
   SubscriptionInfo subscription = const SubscriptionInfo(
     hasSubscription: false,
     url: '',
@@ -3984,9 +3996,8 @@ class _DropoHomePageState extends State<DropoHomePage>
     }
     _checkingWidgetSetup = true;
     try {
-      final requested = await const MethodChannel(
-        'dropo/core',
-      ).invokeMethod<bool>('consumeVpnWidgetSetup');
+      final requested = await const MethodChannel('dropo/core')
+          .invokeMethod<bool>('consumeVpnWidgetSetup');
       if (mounted && requested == true && !status.connected) {
         if (activeMenuSection != 'home') await _selectMenuSection('home');
         if (mounted) await _toggleConnection(requestedTarget: true);
@@ -4008,6 +4019,29 @@ class _DropoHomePageState extends State<DropoHomePage>
   bool connectionHintDanger = false;
   bool routeProbeActive = false;
   String? _pendingRoutingMode;
+  String? _queuedRoutingMode;
+  String get _selectedRoutingMode =>
+      _queuedRoutingMode ?? _pendingRoutingMode ?? appConfig.routingMode;
+  bool get _canApplyRoutingChoice =>
+      !controlsDisabled &&
+      !connectionBusy &&
+      !_connectionPreflight &&
+      status.vpnState != 'reconnecting';
+
+  void _chooseRoutingMode(String mode) {
+    setState(() => _queuedRoutingMode = mode);
+    _flushRoutingChoice();
+  }
+
+  void _flushRoutingChoice() {
+    if (!mounted || !_canApplyRoutingChoice || _queuedRoutingMode == null) {
+      return;
+    }
+    final mode = _queuedRoutingMode!;
+    setState(() => _queuedRoutingMode = null);
+    unawaited(_setHomeRoutingMode(mode));
+  }
+
   bool get _usesServiceRoutes =>
       (_pendingRoutingMode ?? appConfig.routingMode) == 'blocked_only';
   bool routeProbeExtendedSearch = false;
@@ -4039,7 +4073,6 @@ class _DropoHomePageState extends State<DropoHomePage>
   int updateDownloaded = 0;
   int updateTotal = 0;
   final _androidCatalogAnchor = GlobalKey();
-  bool homeRoutesExpanded = false;
   bool preparingFullVpnSource = false;
   int connectionAttempt = 0;
   bool _connectionPreflight = false;
@@ -4194,6 +4227,19 @@ class _DropoHomePageState extends State<DropoHomePage>
     _pendingEntitlementNotice = null;
     messenger.showSnackBar(SnackBar(content: Text(message)));
   }
+
+  Widget? _buildTurboOffer() => _showTurboOffer
+      ? FreePlanBanner(
+          signedIn: _accountDisplay.value?.registered == true,
+          onTurbo: () {
+            setState(
+              () => accountTurboRequested =
+                  _accountDisplay.value?.registered == true,
+            );
+            unawaited(_selectMenuSection('account'));
+          },
+        )
+      : null;
 
   bool get _showTurboOffer {
     final display = _accountDisplay.value;
@@ -4570,6 +4616,13 @@ class _DropoHomePageState extends State<DropoHomePage>
           }
         }
       });
+      _updateWindowIcon(
+        loadedStatus.hasError
+            ? 'error'
+            : loadedStatus.connected
+            ? 'connected'
+            : 'idle',
+      );
       unawaited(_refreshHomeSources(force: all));
       unawaited(_applyLiveEntitlement());
       _checkAndroidReviewPrompt();
@@ -4606,6 +4659,7 @@ class _DropoHomePageState extends State<DropoHomePage>
         connectionHint = message;
         connectionHintDanger = true;
       });
+      if (!online) _updateWindowIcon('error');
     }
   }
 
@@ -5424,9 +5478,7 @@ class _DropoHomePageState extends State<DropoHomePage>
             : 'Останавливаем VPN...';
         _connectionPreflight = false;
         statusMessage = target ? 'Подключаем VPN' : 'Отключаем VPN';
-        connectionHint = target
-            ? 'Проверяем конфигурацию и запускаем VPN.'
-            : 'Останавливаем сетевые процессы и возвращаем системные настройки.';
+        connectionHint = target ? 'Проверяем конфигурацию и запускаем VPN.' : 'Останавливаем сетевые процессы и возвращаем системные настройки.';
         connectionHintDanger = false;
       });
       Map<String, dynamic> result;
@@ -5751,8 +5803,7 @@ class _DropoHomePageState extends State<DropoHomePage>
     setState(() {
       externalVpnConflictBlocked = false;
       statusMessage = 'Подключаем VPN';
-      connectionHint =
-          'Перед запуском проверяем активные VPN, packet-filter и туннельные адаптеры.';
+      connectionHint = 'Перед запуском проверяем активные VPN, packet-filter и туннельные адаптеры.';
       connectionHintDanger = false;
     });
 
@@ -5768,8 +5819,7 @@ class _DropoHomePageState extends State<DropoHomePage>
       setState(() {
         externalVpnConflictBlocked = true;
         statusMessage = 'Обнаружен сетевой конфликт';
-        connectionHint =
-            'Закройте найденные VPN или сторонние packet-filter процессы и запустите dropo снова.';
+        connectionHint = 'Закройте найденные VPN или сторонние packet-filter процессы и запустите dropo снова.';
         routeProbeActive = false;
       });
       if (!await _readyForConnectionPrompt()) return false;
@@ -5786,8 +5836,7 @@ class _DropoHomePageState extends State<DropoHomePage>
         setState(() {
           externalVpnConflictBlocked = true;
           statusMessage = 'Обнаружен сетевой конфликт';
-          connectionHint =
-              'Закройте найденные VPN или сторонние packet-filter процессы и запустите dropo снова.';
+          connectionHint = 'Закройте найденные VPN или сторонние packet-filter процессы и запустите dropo снова.';
           routeProbeActive = false;
         });
       }
@@ -5847,8 +5896,7 @@ class _DropoHomePageState extends State<DropoHomePage>
               const _InfoBand(
                 icon: Icons.power_settings_new,
                 title: 'Рекомендуем',
-                body:
-                    'Нажмите «Отмена», закройте сторонний VPN или packet-filter и затем включите dropo заново. Продолжайте только если понимаете риск конфликта.',
+                body: 'Нажмите «Отмена», закройте сторонний VPN или packet-filter и затем включите dropo заново. Продолжайте только если понимаете риск конфликта.',
               ),
             ],
           ),
@@ -5862,8 +5910,7 @@ class _DropoHomePageState extends State<DropoHomePage>
     await _runBusy(() async {
       setState(() {
         statusMessage = 'Проверяем компоненты';
-        connectionHint =
-            'Проверяем и при необходимости восстанавливаем встроенный runtime...';
+        connectionHint = 'Проверяем и при необходимости восстанавливаем встроенный runtime...';
         connectionHintDanger = false;
       });
       Map<String, dynamic> result;
@@ -6130,8 +6177,7 @@ class _DropoHomePageState extends State<DropoHomePage>
                 const _InfoBand(
                   icon: Icons.verified_user_outlined,
                   title: 'Настройки сохранятся',
-                  body:
-                      'Профили и настройки хранятся отдельно в AppData. Сначала запустите новую версию, убедитесь, что всё работает, и только потом удалите старую папку.',
+                  body: 'Профили и настройки хранятся отдельно в AppData. Сначала запустите новую версию, убедитесь, что всё работает, и только потом удалите старую папку.',
                 ),
                 const SizedBox(height: 16),
                 Row(
@@ -6437,8 +6483,7 @@ class _DropoHomePageState extends State<DropoHomePage>
       if (!mounted) return;
       setState(() {
         statusMessage = 'Открыты настройки Telegram';
-        connectionHint =
-            'Удалите старый локальный proxy dropo, затем вернитесь и подтвердите очистку.';
+        connectionHint = 'Удалите старый локальный proxy dropo, затем вернитесь и подтвердите очистку.';
         connectionHintDanger = false;
       });
     } catch (error) {
@@ -6579,7 +6624,7 @@ class _DropoHomePageState extends State<DropoHomePage>
                       value: remaining / 15,
                       minHeight: 6,
                       backgroundColor: Colors.white.withValues(alpha: 0.08),
-                      color: const Color(0xFF36D399),
+                      color: _atlasMint,
                     ),
                   ),
                   const SizedBox(height: 7),
@@ -6629,133 +6674,6 @@ class _DropoHomePageState extends State<DropoHomePage>
     ).whenComplete(() => timer?.cancel());
   }
 
-  Future<void> _setHomeRoutePolicy(RouteService service, String policy) async {
-    if (uiBusy || service.vpnOnly || policy == service.selectedMethod) {
-      return;
-    }
-    setState(() {
-      uiBusy = true;
-      statusMessage = 'Сохраняем маршрут для ${_homeRouteName(service)}';
-      connectionHint = '';
-    });
-    try {
-      final result = await widget.bridge.setFreeAccessServiceMethod(
-        service.tag,
-        policy,
-      );
-      if (result['success'] == false) {
-        throw StateError(result['error']?.toString() ?? 'Маршрут не сохранён');
-      }
-      List<RouteService>? refreshed;
-      try {
-        refreshed = await widget.bridge.routes(live: false);
-      } catch (_) {}
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        liveRoutesConfirmed = false;
-        if (refreshed != null && refreshed.isNotEmpty) {
-          routes = refreshed;
-        } else {
-          routes = routes
-              .map(
-                (route) => route.tag == service.tag
-                    ? route.copyWith(selectedMethod: policy)
-                    : route,
-              )
-              .toList(growable: false);
-        }
-        statusMessage = 'Маршрут для ${_homeRouteName(service)} сохранён';
-        connectionHint = result['restarted'] == true
-            ? 'Соединение автоматически переподключено.'
-            : '';
-        connectionHintDanger = false;
-      });
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          statusMessage = 'Не удалось изменить маршрут';
-          connectionHint = _cleanError(error);
-          connectionHintDanger = true;
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() => uiBusy = false);
-      }
-    }
-  }
-
-  Future<void> _setHomeZapretStrategy(
-    RouteService service,
-    String mode,
-    String strategyTag,
-  ) async {
-    if (uiBusy) return;
-    final experimentalDiscordAuto = service.tag == 'discord' && mode == 'auto';
-    setState(() {
-      uiBusy = true;
-      statusMessage = experimentalDiscordAuto
-          ? 'Запускаем экспериментальный автоподбор Discord'
-          : mode == 'auto'
-          ? 'Запускаем автоподбор Zapret для ${_homeRouteName(service)}'
-          : 'Сохраняем стратегию Zapret для ${_homeRouteName(service)}';
-      connectionHint = '';
-    });
-    try {
-      final result = await widget.bridge.setZapretServiceStrategy(
-        service.tag,
-        mode,
-        strategyTag,
-      );
-      if (result['success'] == false) {
-        throw StateError(
-          result['error']?.toString() ?? 'Стратегия Zapret не сохранена',
-        );
-      }
-      final refreshed = await widget.bridge.routes(live: false);
-      if (!mounted) return;
-      setState(() {
-        routes = refreshed;
-        liveRoutesConfirmed = false;
-        statusMessage = experimentalDiscordAuto
-            ? 'Экспериментальный автоподбор Discord включён'
-            : mode == 'auto'
-            ? 'Автоподбор Zapret для ${_homeRouteName(service)} включён'
-            : 'Стратегия Zapret для ${_homeRouteName(service)} сохранена';
-        connectionHint = result['searchStarted'] == true
-            ? experimentalDiscordAuto
-                  ? 'Discord Zapret экспериментален: web/API не подтверждают voice/video. Для стабильного голосового чата выберите VPN.'
-                  : 'Проверка стратегий идёт в фоне; рабочий вариант сохранится для текущей сети.'
-            : result['restarted'] == true
-            ? 'Подключение автоматически переподключено.'
-            : mode == 'auto'
-            ? 'Подбор начнётся при следующем подключении.'
-            : '';
-        connectionHintDanger = false;
-      });
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          statusMessage = 'Не удалось изменить стратегию Zapret';
-          connectionHint = _cleanError(error);
-          connectionHintDanger = true;
-        });
-      }
-    } finally {
-      if (mounted) setState(() => uiBusy = false);
-    }
-  }
-
-  Future<void> _chooseAndroidHomeMode(String mode) async {
-    if (controlsDisabled || connectionBusy) return;
-    if (mode != appConfig.routingMode) await _setHomeRoutingMode(mode);
-    if (mounted && mode == 'blocked_only' && appConfig.routingMode == mode) {
-      setState(() => homeRoutesExpanded = true);
-    }
-  }
-
   Future<void> _setHomeRoutingMode(String mode) async {
     if (controlsDisabled || connectionBusy || mode == appConfig.routingMode) {
       return;
@@ -6785,7 +6703,6 @@ class _DropoHomePageState extends State<DropoHomePage>
       setState(() {
         appConfig = appConfig.copyWith(routingMode: mode);
         if (mode == 'all_traffic') _clearRouteProbe();
-        homeRoutesExpanded = mode == 'blocked_only';
         liveRoutesConfirmed = false;
         statusMessage = mode == 'all_traffic'
             ? 'Сохранён режим «Автоматический»'
@@ -6810,75 +6727,6 @@ class _DropoHomePageState extends State<DropoHomePage>
           uiBusy = false;
         });
       }
-    }
-  }
-
-  Future<void> _setHomeRouteVisibility(
-    RouteService service,
-    bool visible,
-  ) async {
-    if (uiBusy || isPrimaryHomeRouteService(service.tag)) {
-      return;
-    }
-    setState(() => uiBusy = true);
-    try {
-      final result = await widget.bridge.setHomeRouteServiceVisible(
-        service.tag,
-        visible,
-      );
-      if (result['success'] == false) {
-        throw StateError(result['error']?.toString() ?? 'Выбор не сохранён');
-      }
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        routes = routes
-            .map(
-              (route) => route.tag == service.tag
-                  ? route.copyWith(homeVisible: visible)
-                  : route,
-            )
-            .toList(growable: false);
-      });
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          statusMessage = 'Не удалось изменить список сервисов';
-          connectionHint = _cleanError(error);
-          connectionHintDanger = true;
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() => uiBusy = false);
-      }
-    }
-  }
-
-  Future<void> _openAddHomeRouteService() async {
-    final available =
-        routes
-            .where(
-              (route) =>
-                  !route.vpnOnly &&
-                  !route.homeVisible &&
-                  !isPrimaryHomeRouteService(route.tag),
-            )
-            .toList(growable: false)
-          ..sort((left, right) => left.name.compareTo(right.name));
-    if (available.isEmpty) {
-      return;
-    }
-    final selected = await showModalBottomSheet<RouteService>(
-      context: context,
-      backgroundColor: const Color(0xFF12201D),
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => _AddHomeRouteServiceSheet(services: available),
-    );
-    if (selected != null && mounted) {
-      await _setHomeRouteVisibility(selected, true);
     }
   }
 
@@ -6962,11 +6810,19 @@ class _DropoHomePageState extends State<DropoHomePage>
                   child: notice,
                 ),
               _AndroidAnimatedHome(
-                sceneHeight: (bounds.maxHeight * .76).clamp(450.0, 640.0),
-                connectedFooter: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: _buildRouteControls(summaryOnly: true),
-                ),
+                sceneHeight: _selectedRoutingMode == 'all_traffic'
+                    ? bounds.maxHeight
+                    : (bounds.maxHeight * .76).clamp(450.0, 640.0) -
+                          (manualCatalog ? 26 : 0),
+                connectedFooter: manualCatalog
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: KeyedSubtree(
+                          key: _androidCatalogAnchor,
+                          child: _buildRoutingCatalog(onHome: true),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
                 connected: !booting && online && status.connected,
                 connectedAt: _androidConnectedAt,
                 connecting:
@@ -7004,7 +6860,7 @@ class _DropoHomePageState extends State<DropoHomePage>
                 onConnectionRequested: (target) =>
                     unawaited(_toggleConnection(requestedTarget: target)),
                 onCancel: () => unawaited(_cancelAndroidConnection()),
-                onMode: (mode) => unawaited(_chooseAndroidHomeMode(mode)),
+                onMode: (mode) => unawaited(_setHomeRoutingMode(mode)),
                 onSources: () => unawaited(_openSubscription()),
                 onServices: () {
                   final anchor = _androidCatalogAnchor.currentContext;
@@ -7046,18 +6902,6 @@ class _DropoHomePageState extends State<DropoHomePage>
                   ],
                 ),
               ),
-              if (manualCatalog)
-                _RoutingReveal(
-                  motion: !appConfig.reduceMotion,
-                  child: ConstrainedBox(
-                    key: _androidCatalogAnchor,
-                    constraints: BoxConstraints(minHeight: bounds.maxHeight),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: _buildRoutingCatalog(),
-                    ),
-                  ),
-                ),
               if (!online && !booting && !quitting)
                 TextButton.icon(
                   key: const ValueKey('home-retry-core'),
@@ -7071,6 +6915,12 @@ class _DropoHomePageState extends State<DropoHomePage>
       );
     }
     return _AtlasHomeLayout(
+      manual: manualCatalog,
+      connected:
+          online &&
+          status.connected &&
+          !busyTasks.containsKey('vpn-disconnect') &&
+          !status.disconnecting,
       motion: !appConfig.reduceMotion,
       noticeLabel: showRouteProbe && routeProbeExtendedSearch && !hintDanger
           ? 'Поиск до часа'
@@ -7185,40 +7035,18 @@ class _DropoHomePageState extends State<DropoHomePage>
               ],
             ),
       updateNotice: _buildUpdateNotice(),
-      turboOffer: _showTurboOffer
-          ? FreePlanBanner(
-              signedIn: _accountDisplay.value?.registered == true,
-              onTurbo: () {
-                setState(
-                  () => accountTurboRequested =
-                      _accountDisplay.value?.registered == true,
-                );
-                unawaited(_selectMenuSection('account'));
-              },
-            )
-          : null,
+      turboOffer: _isMobileShell ? _buildTurboOffer() : null,
       catalog: manualCatalog
           ? _RoutingReveal(
               motion: !appConfig.reduceMotion,
-              child: _buildRoutingCatalog(),
-            )
-          : const SizedBox.shrink(),
-      routes: showRouting
-          ? _RoutingReveal(
-              motion: !appConfig.reduceMotion,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildRouteControls(summaryOnly: true),
-                  SizedBox(height: _compactDesktopHome(context) ? 6 : 12),
-                ],
-              ),
+              child: _buildRoutingCatalog(onHome: true),
             )
           : const SizedBox.shrink(),
     );
   }
 
-  Widget _buildRoutingCatalog() => _HomeRoutingCatalog(
+  Widget _buildRoutingCatalog({bool onHome = false}) => _HomeRoutingCatalog(
+    protectionFirst: onHome && !_isMobileShell,
     key: const ValueKey('home-services'),
     bridge: widget.bridge,
     routeSnapshot: online ? routes : null,
@@ -7251,33 +7079,6 @@ class _DropoHomePageState extends State<DropoHomePage>
       ),
     );
   }
-
-  Widget _buildRouteControls({bool summaryOnly = false}) => _HomeRouteControls(
-    atlas: true,
-    summaryOnly: summaryOnly,
-    services: routes
-        .where(
-          (route) =>
-              !route.vpnOnly &&
-              (route.homeVisible || isPrimaryHomeRouteService(route.tag)),
-        )
-        .toList(growable: false),
-    enabled: !controlsDisabled && !connectionBusy,
-    expanded: homeRoutesExpanded,
-    routingMode: appConfig.routingMode,
-    hasSubscription: subscription.hasSubscription,
-    connected: online && status.connected,
-    onExpandedChanged: (expanded) =>
-        setState(() => homeRoutesExpanded = expanded),
-    onRoutingModeChanged: Platform.isAndroid
-        ? _chooseAndroidHomeMode
-        : _setHomeRoutingMode,
-    onPolicyChanged: _setHomeRoutePolicy,
-    onZapretStrategyChanged: _setHomeZapretStrategy,
-    onAdd: controlsDisabled ? null : _openAddHomeRouteService,
-    onRemove: _setHomeRouteVisibility,
-    onAllServices: null,
-  );
 
   Widget _buildMenuSection() {
     return IncidentScope(
@@ -7470,7 +7271,16 @@ class _DropoHomePageState extends State<DropoHomePage>
         ? connectionHint
         : depsProgress;
     final strategyBannerMessage = strategyTransitionNotice.trim();
+    if (_queuedRoutingMode != null && _canApplyRoutingChoice) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _flushRoutingChoice(),
+      );
+    }
     return _AtlasDesktopShell(
+      automaticMode: _selectedRoutingMode == 'all_traffic',
+      onModeToggle: () => _chooseRoutingMode(
+        _selectedRoutingMode == 'all_traffic' ? 'blocked_only' : 'all_traffic',
+      ),
       activeSection: activeMenuSection,
       sectionHistory: _sectionHistory,
       onJump: (section) {
@@ -7506,6 +7316,7 @@ class _DropoHomePageState extends State<DropoHomePage>
       accountDisplay: _accountDisplay.value,
       onBoost: _openBoost,
       offerBoost: _showTurboOffer,
+      turboOffer: _isMobileShell ? null : _buildTurboOffer(),
       onAbout: quitting ? null : _openAbout,
       visible: windowVisible,
       motionEnabled: !appConfig.reduceMotion,
@@ -7606,7 +7417,6 @@ class _DropoHomePageState extends State<DropoHomePage>
         section == 'service-settings' ||
         section == 'android-services') {
       section = 'home';
-      homeRoutesExpanded = true;
     }
     setState(() {
       if (remember && section != activeMenuSection) {
@@ -7664,7 +7474,6 @@ class _DropoHomePageState extends State<DropoHomePage>
       builder: (context) => _AppDialog(
         title: 'О приложении',
         centered: true,
-        icon: Icons.info_outline,
         child: _AboutContent(
           status: status,
           appConfig: appConfig,
@@ -8010,7 +7819,7 @@ class _RouteProbePanelState extends State<_RouteProbePanel> {
     final color = item.failed
         ? const Color(0xFFFCA5A5)
         : item.done
-        ? const Color(0xFF86EFAC)
+        ? _atlasMint
         : item.pending
         ? const Color(0xFFFCD34D)
         : const Color(0xFF9CB0AD);
@@ -8390,7 +8199,7 @@ class _QuitProgressOverlay extends StatelessWidget {
                   child: LinearProgressIndicator(
                     minHeight: 5,
                     backgroundColor: Colors.white.withValues(alpha: 0.08),
-                    color: const Color(0xFF36D399),
+                    color: _atlasMint,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -8410,7 +8219,7 @@ class _QuitProgressOverlay extends StatelessWidget {
 class _AppDialog extends StatelessWidget {
   const _AppDialog({
     required this.title,
-    required this.icon,
+    this.icon,
     required this.child,
     this.width = 540,
     this.centered = false,
@@ -8419,7 +8228,7 @@ class _AppDialog extends StatelessWidget {
   });
 
   final String title;
-  final IconData icon;
+  final IconData? icon;
   final Widget child;
   final double width;
   final bool centered;
@@ -8475,8 +8284,10 @@ class _AppDialog extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(icon, color: const Color(0xFFBAF7D0)),
-                    const SizedBox(width: 10),
+                    if (icon != null) ...[
+                      Icon(icon, color: _atlasMint),
+                      const SizedBox(width: 10),
+                    ],
                     Expanded(
                       child: Text(
                         title,
@@ -8500,7 +8311,14 @@ class _AppDialog extends StatelessWidget {
                 Flexible(
                   child: Scrollbar(
                     thumbVisibility: false,
-                    child: SingleChildScrollView(child: child),
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context)
+                          .copyWith(scrollbars: false),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.only(right: 14),
+                        child: child,
+                      ),
+                    ),
                   ),
                 ),
                 if (actions.isNotEmpty) ...[
@@ -8583,7 +8401,7 @@ class _LogsDialogState extends State<_LogsDialog> {
         const SizedBox(height: 18),
         const Row(
           children: [
-            Icon(Icons.article_outlined, color: Color(0xFFBAF7D0), size: 20),
+            Icon(Icons.article_outlined, color: Color(0xFFB6F7E6), size: 20),
             SizedBox(width: 9),
             Expanded(
               child: Text(
@@ -8916,7 +8734,7 @@ class _InfoBand extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(icon, color: const Color(0xFF36D399)),
+          Icon(icon, color: _atlasMint),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -9311,8 +9129,7 @@ class _ProfilesDialogState extends State<_ProfilesDialog> {
           const _InfoBand(
             icon: Icons.lock,
             title: 'VPN активен',
-            body:
-                'Список можно открыть, но менять профиль и редактировать его безопаснее после отключения VPN.',
+            body: 'Список можно открыть, но менять профиль и редактировать его безопаснее после отключения VPN.',
           ),
           const SizedBox(height: 12),
         ],
@@ -9419,7 +9236,7 @@ class _ProfileTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = active ? const Color(0xFF36D399) : const Color(0xFF8EA2A0);
+    final accent = active ? _atlasMint : const Color(0xFF8EA2A0);
     final details = <String>[
       profile.hasSubscription ? '${profile.proxyCount} proxy' : 'без подписки',
       if (profile.wireguardCount > 0) 'WG ${profile.wireguardCount}',
@@ -9439,7 +9256,7 @@ class _ProfileTile extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: active
-                  ? const Color(0xFF36D399).withValues(alpha: 0.42)
+                  ? _atlasMint.withValues(alpha: 0.42)
                   : Colors.white.withValues(alpha: 0.06),
             ),
           ),
@@ -9471,12 +9288,17 @@ class _ProfileTile extends StatelessWidget {
                         ),
                         if (active) ...[
                           const SizedBox(width: 8),
-                          const Text(
-                            'АКТИВЕН',
-                            style: TextStyle(
-                              color: Color(0xFFBAF7D0),
-                              fontSize: 9,
-                              fontWeight: FontWeight.w900,
+                          const Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'АКТИВЕН',
+                                style: TextStyle(
+                                  color: Color(0xFFB6F7E6),
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -9642,7 +9464,7 @@ class _AndroidCompatibilityPanel extends StatelessWidget {
               const Icon(
                 Icons.work_outline,
                 size: 17,
-                color: Color(0xFFBAF7D0),
+                color: Color(0xFFB6F7E6),
               ),
               const SizedBox(width: 8),
               const Expanded(
@@ -9737,8 +9559,7 @@ class _AndroidCompatibilityPanel extends StatelessWidget {
             const _InfoBand(
               icon: Icons.info_outline,
               title: 'Что делает этот раздел',
-              body:
-                  'Рабочие копии работают отдельно от VPN основного профиля. Добавляйте сюда только приложения, которым нужен прямой доступ без системного флага VPN.',
+              body: 'Рабочие копии работают отдельно от VPN основного профиля. Добавляйте сюда только приложения, которым нужен прямой доступ без системного флага VPN.',
             ),
           ],
         ],
@@ -9757,7 +9578,7 @@ class _DropoSpaceStatusBand extends StatelessWidget {
     final color = info.dropoSpacePaused
         ? const Color(0xFFFBBF24)
         : info.dropoSpaceReady
-        ? const Color(0xFF36D399)
+        ? _atlasMint
         : info.dropoSpaceCanCreate
         ? const Color(0xFFFBBF24)
         : const Color(0xFF93A3A0);
@@ -9845,7 +9666,7 @@ class _AndroidRiskAppRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = app.inDropoSpace
-        ? const Color(0xFF36D399)
+        ? _atlasMint
         : app.installed
         ? const Color(0xFFFBBF24)
         : const Color(0xFF71837F);
@@ -9965,7 +9786,7 @@ class _CompactActionChip extends StatelessWidget {
         OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           minimumSize: const Size(0, 34),
-          foregroundColor: const Color(0xFFBAF7D0),
+          foregroundColor: const Color(0xFFB6F7E6),
           side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
           textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -9993,7 +9814,7 @@ class _IconMiniButton extends StatelessWidget {
       child: _AccessibleIconButton(
         onPressed: onPressed,
         icon: Icon(icon, size: 17),
-        color: const Color(0xFFBAF7D0),
+        color: const Color(0xFFB6F7E6),
         constraints: const BoxConstraints.tightFor(width: 34, height: 34),
         padding: EdgeInsets.zero,
       ),
@@ -10047,7 +9868,7 @@ class _ShortcutPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? const Color(0xFF36D399) : const Color(0xFF8EA19D);
+    final color = active ? _atlasMint : const Color(0xFF8EA19D);
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -10155,8 +9976,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
       });
       await _showDropoSpaceFallbackNotice(
         title: 'Dropo Space не открылся',
-        body:
-            'Android не вернул ответ от системного мастера. Создайте клон приложения штатными средствами телефона или попробуйте открыть раздел ещё раз.',
+        body: 'Android не вернул ответ от системного мастера. Создайте клон приложения штатными средствами телефона или попробуйте открыть раздел ещё раз.',
         details: message,
       );
       return;
@@ -10176,8 +9996,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
         action == 'provisioning_failed') {
       await _showDropoSpaceFallbackNotice(
         title: 'Dropo Space недоступен',
-        body:
-            'Эта прошивка не дала dropo создать рабочий профиль. Используйте встроенное клонирование приложений в настройках телефона.',
+        body: 'Эта прошивка не дала dropo создать рабочий профиль. Используйте встроенное клонирование приложений в настройках телефона.',
         details:
             result['diagnostic']?.toString() ??
             result['error']?.toString() ??
@@ -10208,8 +10027,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
       });
       await _showDropoSpaceFallbackNotice(
         title: 'Не удалось настроить ${app.name}',
-        body:
-            'Android не выполнил действие для Dropo Space. Создайте клон приложения штатными средствами телефона и запускайте клон при включённом VPN.',
+        body: 'Android не выполнил действие для Dropo Space. Создайте клон приложения штатными средствами телефона и запускайте клон при включённом VPN.',
         details: message,
       );
       return;
@@ -10243,8 +10061,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
       } else {
         await _offerManualDropoSpaceInstall(
           app,
-          details:
-              'Android не подтвердил появление приложения после автоматической установки.',
+          details: 'Android не подтвердил появление приложения после автоматической установки.',
         );
       }
     } else if (result['success'] != false && action == 'open_market') {
@@ -10255,8 +10072,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
     } else if (action == 'profile_paused') {
       await _showDropoSpaceFallbackNotice(
         title: 'Dropo Space приостановлен',
-        body:
-            'Разверните системную панель Android, включите рабочий профиль кнопкой с портфелем, затем вернитесь в dropo и нажмите «Обновить».',
+        body: 'Разверните системную панель Android, включите рабочий профиль кнопкой с портфелем, затем вернитесь в dropo и нажмите «Обновить».',
         details: result['error']?.toString() ?? '',
         offerSearch: false,
       );
@@ -10379,8 +10195,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
                 const _InfoBand(
                   icon: Icons.work_outline,
                   title: 'Что нужно сделать',
-                  body:
-                      'Нажмите «Перейти к установке», выберите магазин со значком портфеля, установите приложение и вернитесь в dropo. После этого нажмите «Обновить».',
+                  body: 'Нажмите «Перейти к установке», выберите магазин со значком портфеля, установите приложение и вернитесь в dropo. После этого нажмите «Обновить».',
                 ),
                 if (details.trim().isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -10437,8 +10252,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
       });
       await _showDropoSpaceFallbackNotice(
         title: 'Ярлык не создан',
-        body:
-            'Лаунчер не подтвердил создание ярлыка. Откройте копию приложения из списка приложений рабочего профиля или закрепите ярлык вручную.',
+        body: 'Лаунчер не подтвердил создание ярлыка. Откройте копию приложения из списка приложений рабочего профиля или закрепите ярлык вручную.',
         details: message,
         offerSearch: false,
       );
@@ -10459,8 +10273,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
     } else {
       await _showDropoSpaceFallbackNotice(
         title: 'Ярлык не создан',
-        body:
-            'Лаунчер на этом устройстве не поддержал запрос dropo. Откройте копию приложения из рабочего профиля или закрепите ярлык вручную.',
+        body: 'Лаунчер на этом устройстве не поддержал запрос dropo. Откройте копию приложения из рабочего профиля или закрепите ярлык вручную.',
         details: result['error']?.toString() ?? '',
         offerSearch: false,
       );
@@ -10518,8 +10331,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
             const _InfoBand(
               icon: Icons.info_outline,
               title: 'Если мастер не появился',
-              body:
-                  'Значит прошивка или политика устройства не разрешает создать рабочий профиль из приложения. Используйте штатное клонирование приложений в настройках телефона.',
+              body: 'Значит прошивка или политика устройства не разрешает создать рабочий профиль из приложения. Используйте штатное клонирование приложений в настройках телефона.',
             ),
             const SizedBox(height: 14),
             Row(
@@ -10630,8 +10442,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
             const _InfoBand(
               icon: Icons.info_outline,
               title: 'Важно',
-              body:
-                  'Это будет отдельная копия приложения. Данные и вход в аккаунт не переносятся автоматически.',
+              body: 'Это будет отдельная копия приложения. Данные и вход в аккаунт не переносятся автоматически.',
             ),
             const SizedBox(height: 14),
             _ActionButton(
@@ -10666,8 +10477,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
             const _InfoBand(
               icon: Icons.touch_app_outlined,
               title: 'Чтобы не запутаться',
-              body:
-                  'Уберите старый ярлык с рабочего стола вручную и запускайте копию в Dropo Space или ярлык с иконкой dropo.',
+              body: 'Уберите старый ярлык с рабочего стола вручную и запускайте копию в Dropo Space или ярлык с иконкой dropo.',
             ),
             const SizedBox(height: 14),
             _ActionButton(
@@ -10696,8 +10506,7 @@ class _AndroidCompatibilityPageState extends State<_AndroidCompatibilityPage> {
           const _InfoBand(
             icon: Icons.info_outline,
             title: 'Только Android',
-            body:
-                'Dropo Space доступен в Android-версии. На этой платформе раздел оставлен как справка.',
+            body: 'Dropo Space доступен в Android-версии. На этой платформе раздел оставлен как справка.',
           )
         else ...[
           const _InfoBand(
@@ -11118,8 +10927,7 @@ class _SettingsDialogState extends State<_SettingsDialog>
               if (_isPlayDistribution || widget.updateInfo?.usesPlay == true)
                 _ButtonSetting(
                   title: 'Обновления через Google Play',
-                  description:
-                      'Новые версии устанавливаются через магазин. Настройки обновлений доступны в Google Play.',
+                  description: 'Новые версии устанавливаются через магазин. Настройки обновлений доступны в Google Play.',
                   label: 'Открыть Google Play',
                   icon: Icons.shop_outlined,
                   onPressed: canUseLiveSafe ? widget.onCheckUpdates : null,
@@ -11128,8 +10936,7 @@ class _SettingsDialogState extends State<_SettingsDialog>
                   widget.updateInfo?.usesPlay != true) ...[
                 _SwitchSetting(
                   title: 'Скачивать обновления автоматически',
-                  description:
-                      'Dropo проверяет новую версию при запуске. Если загрузка выключена, предложит обновиться вручную',
+                  description: 'Dropo проверяет новую версию при запуске. Если загрузка выключена, предложит обновиться вручную',
                   value: config.checkUpdates,
                   onChanged: canUseLiveSafe
                       ? (value) =>
@@ -11204,9 +11011,8 @@ class _SettingsDialogState extends State<_SettingsDialog>
                           var requested = false;
                           try {
                             requested =
-                                await const MethodChannel(
-                                  'dropo/core',
-                                ).invokeMethod<bool>('pinVpnWidget') ==
+                                await const MethodChannel('dropo/core')
+                                    .invokeMethod<bool>('pinVpnWidget') ==
                                 true;
                           } on PlatformException {
                             // An alternate launcher can still expose the widget picker.
@@ -11318,8 +11124,7 @@ class _SettingsDialogState extends State<_SettingsDialog>
             children: [
               _ButtonSetting(
                 title: 'Проверить сервисы',
-                description:
-                    'Быстрая проверка доступности заблокированных и прямых сервисов.',
+                description: 'Быстрая проверка доступности заблокированных и прямых сервисов.',
                 label: 'Проверить',
                 icon: Icons.search,
                 onPressed: canUseLiveSafe
@@ -11329,8 +11134,7 @@ class _SettingsDialogState extends State<_SettingsDialog>
               if (!isMobile) ...[
                 _ButtonSetting(
                   title: 'Отпечаток блокировки',
-                  description:
-                      'Снимает RST/таймаут/IP/DNS-поведение провайдера. Запускайте при отключённом VPN.',
+                  description: 'Снимает RST/таймаут/IP/DNS-поведение провайдера. Запускайте при отключённом VPN.',
                   label: 'Снять',
                   icon: Icons.fingerprint,
                   onPressed: canUseLiveSafe
@@ -11421,12 +11225,12 @@ class _ServiceRoutePolicyButton extends StatelessWidget {
         ? const Color(0xFFD3E5DF)
         : const Color(0xFF82958F);
     final background = selected
-        ? const Color(0xFF246448)
+        ? const Color(0xFF216352)
         : enabled
         ? const Color(0xFF172824)
         : const Color(0xFF111C1A);
     final border = selected
-        ? const Color(0xFF5DE0A3)
+        ? _atlasMint
         : enabled
         ? const Color(0xFF45645B)
         : const Color(0xFF2A3B36);
@@ -11541,18 +11345,20 @@ class _SettingShell extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
       ),
-      child: stacked
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [label, const SizedBox(height: 8), trailing],
-            )
-          : Row(
-              children: [
-                Expanded(child: label),
-                const SizedBox(width: 12),
-                trailing,
-              ],
-            ),
+      child: LayoutBuilder(
+        builder: (context, bounds) => stacked || bounds.maxWidth < 260
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [label, const SizedBox(height: 8), trailing],
+              )
+            : Row(
+                children: [
+                  Expanded(child: label),
+                  const SizedBox(width: 12),
+                  trailing,
+                ],
+              ),
+      ),
     );
   }
 }
@@ -11797,8 +11603,7 @@ class _StatsDialogState extends State<_StatsDialog> {
           const _InfoBand(
             icon: Icons.info_outline,
             title: 'Счётчики трафика недоступны',
-            body:
-                'Длительность подключений и количество сессий учитываются отдельно.',
+            body: 'Длительность подключений и количество сессий учитываются отдельно.',
           ),
         const SizedBox(height: 14),
         const _StatsSectionTitle('Текущая сессия'),
@@ -11810,7 +11615,7 @@ class _StatsDialogState extends State<_StatsDialog> {
                   ? stats.current.uploadedStr
                   : 'Нет данных',
               label: 'Отправлено',
-              color: const Color(0xFF36D399),
+              color: _atlasMint,
             ),
             _StatCard(
               icon: Icons.arrow_downward,
@@ -11838,7 +11643,7 @@ class _StatsDialogState extends State<_StatsDialog> {
                   ? stats.total.uploadedStr
                   : 'Нет данных',
               label: 'Отправлено',
-              color: const Color(0xFF36D399),
+              color: _atlasMint,
             ),
             _StatCard(
               icon: Icons.arrow_downward,
@@ -12186,8 +11991,7 @@ class _WireGuardEditDialogState extends State<_WireGuardEditDialog> {
           _LabeledField(
             label: 'WireGuard конфиг',
             controller: configController,
-            hint:
-                '[Interface]\nPrivateKey = ...\nAddress = ...\n\n[Peer]\nPublicKey = ...',
+            hint: '[Interface]\nPrivateKey = ...\nAddress = ...\n\n[Peer]\nPublicKey = ...',
             minLines: 8,
             maxLines: 14,
             onPaste: () => _paste(configController),
@@ -12300,7 +12104,7 @@ class _StatusBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (kind) {
-      'success' => const Color(0xFF86EFAC),
+      'success' => _atlasMint,
       'error' => const Color(0xFFFCA5A5),
       'warning' => const Color(0xFFFCD34D),
       'loading' => const Color(0xFFFCD34D),
@@ -12451,7 +12255,7 @@ class _ChartPlaceholder extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          _MeterLine(color: const Color(0xFF36D399), factor: up),
+          _MeterLine(color: _atlasMint, factor: up),
           SizedBox(height: compact ? 5 : 8),
           _MeterLine(color: const Color(0xFF60A5FA), factor: down),
         ],
@@ -12507,7 +12311,7 @@ class _WireGuardTile extends StatelessWidget {
           ),
           child: Row(
             children: [
-              const Icon(Icons.hub, color: Color(0xFFBAF7D0), size: 20),
+              const Icon(Icons.hub, color: Color(0xFFB6F7E6), size: 20),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -12524,7 +12328,7 @@ class _WireGuardTile extends StatelessWidget {
                       const Text(
                         'Защита handshake',
                         style: TextStyle(
-                          color: Color(0xFF86EFAC),
+                          color: _atlasMint,
                           fontSize: 9,
                           fontWeight: FontWeight.w700,
                         ),
@@ -12654,7 +12458,7 @@ class _TelegramAssetShot extends StatelessWidget {
             title,
             textAlign: TextAlign.center,
             style: const TextStyle(
-              color: Color(0xFFBAF7D0),
+              color: Color(0xFFB6F7E6),
               fontSize: 11,
               fontWeight: FontWeight.w800,
             ),
@@ -12696,7 +12500,7 @@ InputDecoration _fieldDecoration({
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
-      borderSide: const BorderSide(color: Color(0xFF36D399)),
+      borderSide: const BorderSide(color: _atlasMint),
     ),
   );
 }

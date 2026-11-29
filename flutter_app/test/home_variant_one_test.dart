@@ -30,6 +30,17 @@ class _VariantBridge extends MockCoreBridge {
   Future<void> openExternal(String url) async => external.add(url);
 }
 
+class _ImmediateStopBridge extends _VariantBridge {
+  _ImmediateStopBridge() : super(connected: true, reduceMotion: false);
+  int stops = 0;
+  @override
+  Future<Map<String, dynamic>> setConnected(bool value) async {
+    connected = value;
+    if (!value) stops++;
+    return super.setConnected(value);
+  }
+}
+
 class _DisplayTransport implements AccountTransport {
   String name = 'Джамуха';
   DateTime? turboUntil;
@@ -182,6 +193,9 @@ void main() {
     await (FontLoader(
       'Inter',
     )..addFont(rootBundle.load('assets/fonts/InterVariable.ttf'))).load();
+    await (FontLoader('Caveat')
+          ..addFont(rootBundle.load('assets/android_home/vendor/Caveat.ttf')))
+        .load();
     await (FontLoader(
       'MaterialIcons',
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
@@ -406,7 +420,7 @@ void main() {
     (const Size(320, 568), true, 2.0),
   ]) {
     testWidgets(
-      'mode changes preserve Earth and equal segments at $size $scale',
+      'mode switch stays above the profile and reveals the manual catalog at $size $scale',
       (tester) async {
         await _pump(
           tester,
@@ -417,54 +431,86 @@ void main() {
         );
         final planet = find.byKey(const ValueKey('atlas-planet'));
         final connect = find.byKey(const ValueKey('home-connect'));
-        final selected = find.byKey(const ValueKey('home-routing-selected'));
-        final all = find.byKey(const ValueKey('home-routing-all-vpn'));
-        final before = tester.getSize(planet);
-        final actionSize = tester.getSize(connect);
-        final selectedSize = tester.getSize(selected);
+        final selected = find.byKey(const ValueKey('routing-mode-toggle'));
+        void checkModeAlignment() {
+          final track = tester.getRect(
+            find.byKey(const ValueKey('routing-mode-track')),
+          );
+          for (final option in [true, false]) {
+            final icon = tester.getCenter(
+              find.byKey(ValueKey('routing-mode-icon-$option')),
+            );
+            expect(
+              icon.dx,
+              closeTo(track.left + track.width * (option ? .25 : .75), .5),
+            );
+            expect(icon.dy, closeTo(track.center.dy, .5));
+          }
+          final caption = tester.getCenter(
+            find.byKey(const ValueKey('routing-mode-caption')),
+          );
+          expect(caption.dx, closeTo(track.center.dx, .5));
+        }
+
+        checkModeAlignment();
         final planetRect = tester.getRect(planet);
-        final selectedRect = tester.getRect(selected);
-        expect(tester.getSize(all), selectedSize);
+        final profile = find.byKey(const ValueKey('nav-account'));
         expect(
-          find.text('Только выбранные сервисы. Остальное — напрямую.'),
-          findsNothing,
+          tester.getRect(selected).bottom,
+          lessThanOrEqualTo(tester.getRect(profile).top),
         );
+        expect(connect.hitTestable(), findsOneWidget);
         await _capture(
           tester,
           'variant-one-${size.width.toInt()}-$scale-services',
         );
-        await _tap(tester, 'home-routing-all-vpn');
-        expect(tester.getSize(planet), before);
-        expect(tester.getSize(connect), actionSize);
-        expect(tester.getSize(selected), selectedSize);
-        expect(tester.getSize(all), selectedSize);
-        if (scale == 1) {
-          expect(tester.getRect(planet), planetRect);
-          expect(tester.getRect(selected), selectedRect);
-        }
+        await _tap(tester, 'routing-mode-toggle');
         expect(find.byKey(const ValueKey('routing-tab-apps')), findsNothing);
-        await _tap(tester, 'home-routing-selected');
-        expect(tester.getSize(planet), before);
-        expect(find.byKey(const ValueKey('service-search')), findsOneWidget);
-        expect(tester.getSize(selected), selectedSize);
-        if (scale == 1) {
-          expect(tester.getRect(planet), planetRect);
-          expect(tester.getRect(selected), selectedRect);
+        checkModeAlignment();
+        if (!mobile) {
+          expect(
+            tester.getRect(profile).top - tester.getRect(selected).bottom,
+            greaterThanOrEqualTo(40),
+          );
+          await _capture(tester, 'auto-${size.width.toInt()}');
+          final home = tester.getRect(
+            find.byKey(const ValueKey('home-scroll')),
+          );
+          expect(tester.getCenter(planet).dy, closeTo(home.center.dy, 1));
+          expect(tester.getSize(planet).height, greaterThan(planetRect.height));
+          expect(
+            tester.getCenter(planet).dy,
+            greaterThan(planetRect.center.dy),
+          );
         }
+        await _tap(tester, 'routing-mode-toggle');
+        final currentTab = tester
+            .widget<TabBar>(find.byType(TabBar))
+            .controller!
+            .index;
+        expect(
+          tester.widget<TabBar>(find.byType(TabBar)).tabs[currentTab].key,
+          ValueKey(mobile ? 'routing-tab-apps' : 'routing-tab-protected'),
+        );
+        expect(tester.getCenter(planet).dy, closeTo(planetRect.center.dy, 1));
         final manualTabs = find.byType(TabBar);
         await tester.ensureVisible(manualTabs);
         await tester.pumpAndSettle();
         if (scale == 1) {
           final tabBarRect = tester.getRect(manualTabs);
+          double previousLeft = -1;
           for (final tab in [
-            'apps',
+            if (mobile) 'apps',
             'protected',
+            if (!mobile) 'apps',
             'domains',
             if (Platform.isWindows) 'temporary',
           ]) {
             final rect = tester.getRect(
               find.byKey(ValueKey('routing-tab-$tab')),
             );
+            expect(rect.left, greaterThan(previousLeft));
+            previousLeft = rect.left;
             expect(rect.left, greaterThanOrEqualTo(tabBarRect.left));
             expect(rect.right, lessThanOrEqualTo(tabBarRect.right));
           }
@@ -480,7 +526,7 @@ void main() {
   }
 
   testWidgets(
-    'Windows reveals routing after connection and hides it on disconnect',
+    'Windows keeps the mode switch active before, during and after a session',
     (tester) async {
       final bridge = _VariantBridge(reduceMotion: false);
       await _pump(
@@ -489,22 +535,55 @@ void main() {
         providedBridge: bridge,
         mode: 'all_traffic',
       );
-      final selector = find.byKey(const ValueKey('home-routing-selected'));
-      expect(selector, findsNothing);
+      final selector = find.byKey(const ValueKey('routing-mode-toggle'));
+      expect(selector.hitTestable(), findsOneWidget);
       bridge.connected = true;
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
-      final reveal = find
-          .ancestor(of: selector, matching: find.byType(Opacity))
-          .first;
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.widget<Opacity>(reveal).opacity, inExclusiveRange(0, 1));
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(tester.widget<Opacity>(reveal).opacity, 1);
+      expect(selector.hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 370));
       bridge.connected = false;
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
-      expect(selector, findsNothing);
+      expect(selector.hitTestable(), findsOneWidget);
+      final scene = find.byKey(const ValueKey('atlas-planet-motion'));
+      CustomPainter painter() =>
+          tester.widget<CustomPaint>(scene).foregroundPainter!;
+      expect(atlasPlanetFlightStageForTesting(painter()), 'returning');
+      final planet = find.byKey(const ValueKey('atlas-planet'));
+      final start = tester.getSize(planet).width;
+      await tester.pump(const Duration(milliseconds: 210));
+      expect(tester.getSize(planet).width, greaterThan(start));
+      expect(atlasPlanetFlightStageForTesting(painter()), 'returning');
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(atlasPlanetFlightStageForTesting(painter()), 'resting');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'desktop Stop keeps the mascot transition while the scene grows',
+    (tester) async {
+      final bridge = _ImmediateStopBridge();
+      await _pump(tester, size: const Size(960, 720), providedBridge: bridge);
+      final scene = find.byKey(const ValueKey('atlas-planet-motion'));
+      CustomPainter painter() =>
+          tester.widget<CustomPaint>(scene).foregroundPainter!;
+      expect(atlasPlanetFlightStageForTesting(painter()), 'landed');
+      await tester.tap(find.byKey(const ValueKey('home-connect')));
+      await tester.pump();
+      expect(bridge.stops, 1);
+      expect(atlasPlanetFlightStageForTesting(painter()), 'returning');
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(
+        atlasPlanetPaintedPosesForTesting(painter()).keys,
+        isNot(contains('waiting')),
+      );
+      await tester.pump(const Duration(milliseconds: 540));
+      expect(atlasPlanetFlightStageForTesting(painter()), 'resting');
+      expect(atlasPlanetPaintedPosesForTesting(painter()), {'waiting': 1.0});
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -521,21 +600,14 @@ void main() {
       providedBridge: bridge,
     );
     final planet = find.byKey(const ValueKey('atlas-planet'));
-    final selected = find.byKey(const ValueKey('home-routing-selected'));
-    final all = find.byKey(const ValueKey('home-routing-all-vpn'));
-    final planetBefore = tester.getRect(planet);
-    expect(selected, findsNothing);
-    expect(all, findsNothing);
+    final selected = find.byKey(const ValueKey('routing-mode-toggle'));
+    expect(selected, findsOneWidget);
     expect(find.byKey(const ValueKey('home-update-slot')), findsNothing);
-    expect(find.byKey(const ValueKey('home-routing-live')), findsNothing);
     bridge.connected = true;
     await tester.pump(const Duration(seconds: 3));
     await tester.pump();
-    expect(find.byKey(const ValueKey('home-routing-live')), findsOneWidget);
-    expect(tester.widget<OutlinedButton>(selected).onPressed, isNotNull);
-    expect(tester.widget<OutlinedButton>(all).onPressed, isNotNull);
-    expect(tester.getRect(planet).size, planetBefore.size);
-    expect(tester.getCenter(planet).dx, planetBefore.center.dx);
+    expect(selected, findsOneWidget);
+    expect(planet, findsOneWidget);
     await tester.ensureVisible(selected);
     await tester.tap(selected);
     await tester.pumpAndSettle();
@@ -593,7 +665,8 @@ void main() {
       service.paths.where((path) => path.startsWith('/v1/auth/')),
       isEmpty,
     );
-    expect(find.text('Войти через Telegram'), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-display-name')), findsOneWidget);
+    expect(find.text('Аккаунт'), findsWidgets);
     expect(
       find.byKey(const ValueKey('home-connect')).hitTestable(),
       findsOneWidget,
@@ -608,12 +681,7 @@ void main() {
       debugAccountTransport = service;
       debugAccountSessionToken = 'test-only-profile-session';
       await _pump(tester, size: const Size(820, 560), connected: true);
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('account-display-name')))
-            .data,
-        'Аккаунт',
-      );
+      expect(find.text('Аккаунт'), findsWidgets);
       expect(service.paths, ['/v1/capabilities', '/v1/me']);
       expect(find.byKey(const ValueKey('free-plan-banner')), findsNothing);
       expect(
@@ -626,24 +694,192 @@ void main() {
     },
   );
 
-  testWidgets('connected action uses the Android-style dark capsule', (
-    tester,
-  ) async {
-    await _pump(tester, size: const Size(1536, 1024), connected: true);
-    final action = tester.widget<FilledButton>(
-      find.byKey(const ValueKey('home-connect')),
+  testWidgets(
+    'connected desktop action uses the same circular control as connect',
+    (tester) async {
+      await _pump(tester, size: const Size(1536, 1024), connected: true);
+      final action = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('home-connect')),
+      );
+      expect(action.style!.shape!.resolve({}), isA<CircleBorder>());
+      expect(
+        action.style!.backgroundColor!.resolve({}),
+        const Color(0x20FFFFFF),
+      );
+      expect(action.style!.side!.resolve({})!.color, const Color(0x66FFFFFF));
+      expect(find.text('Отключить'), findsOneWidget);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('atlas-planet'))).width,
+        420,
+      );
+      await _capture(tester, 'variant-one-desktop-connected-1536');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final turbo in [false, true]) {
+    testWidgets(
+      'Windows primary pages keep content aligned and show the correct Turbo offer: $turbo',
+      (tester) async {
+        final api = _DisplayTransport();
+        if (turbo) api.turboUntil = DateTime.now().add(const Duration(days: 1));
+        debugAccountTransport = api;
+        debugAccountSessionToken = 'fixture-menu-layout';
+        await _pump(tester, size: const Size(960, 680));
+        Rect? frame;
+        for (final section in ['sources', 'settings', 'help', 'account']) {
+          await _tap(tester, 'nav-$section');
+          final bounds = tester.getRect(
+            find.byKey(const ValueKey('desktop-section-body')),
+          );
+          frame ??= bounds;
+          expect(bounds, frame);
+          expect(find.byKey(const ValueKey('compact-header')), findsNothing);
+          expect(
+            find.byKey(const ValueKey('free-plan-banner')),
+            turbo ? findsNothing : findsOneWidget,
+          );
+          final label = tester.widget<Text>(
+            find.descendant(
+              of: find.byKey(const ValueKey('nav-sources')),
+              matching: find.text('Источники VPN'),
+            ),
+          );
+          expect(label.softWrap, isFalse);
+          expect(label.maxLines, 1);
+        }
+        for (final key in ['navigation-brand', 'app-version']) {
+          await _tap(tester, key);
+          expect(find.byType(Dialog), findsOneWidget);
+          Navigator.of(tester.element(find.byType(Dialog))).pop();
+          await tester.pumpAndSettle();
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
     );
-    expect(action.style!.backgroundColor!.resolve({}), const Color(0xED102019));
-    expect(action.style!.side!.resolve({})!.color, const Color(0x558CAF9D));
-    expect(find.text('Отключить'), findsOneWidget);
-    expect(
-      tester.getSize(find.byKey(const ValueKey('atlas-planet'))).width,
-      600,
-    );
-    await _capture(tester, 'variant-one-desktop-connected-1536');
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+  }
+
+  testWidgets(
+    'Windows text menu tracks the selected section with a mint line',
+    (tester) async {
+      await _pump(tester, size: const Size(1024, 720));
+      final home = find.byKey(const ValueKey('nav-home'));
+      final settings = find.byKey(const ValueKey('nav-settings'));
+      final marker = find.byKey(const ValueKey('navigation-marker-home'));
+      expect(marker, findsOneWidget);
+      expect(
+        tester.getRect(marker).right,
+        lessThan(
+          tester
+              .getRect(
+                find.descendant(of: home, matching: find.text('Главная')),
+              )
+              .left,
+        ),
+      );
+      expect(
+        find.descendant(of: settings, matching: find.byType(Icon)),
+        findsNothing,
+      );
+      await _capture(tester, 'windows-text-navigation');
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(marker, findsNothing);
+      expect(
+        find.byKey(const ValueKey('navigation-marker-settings')),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Desktop hover and destination share icons, mint and the same page inset',
+    (tester) async {
+      await _pump(tester, size: const Size(960, 720));
+      await _capture(tester, 'windows-4x3-home');
+      final mouse = await tester.createGesture(
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      await mouse.addPointer(location: Offset.zero);
+      final sources = find.byKey(const ValueKey('nav-sources'));
+      await mouse.moveTo(tester.getCenter(sources));
+      await tester.pump();
+      expect(
+        find.descendant(of: sources, matching: find.byType(Icon)),
+        findsNothing,
+      );
+      expect(
+        tester.widget<TextButton>(sources).style!.foregroundColor!.resolve({
+          WidgetState.hovered,
+        }),
+        Colors.white,
+      );
+      await _tap(tester, 'nav-sources');
+      final body = find.byKey(const ValueKey('desktop-section-body'));
+      final origin = tester.getTopLeft(body);
+      expect(find.text('Источники VPN'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('add-personal-vpn')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: body, matching: find.byIcon(Icons.dns_outlined)),
+        findsNothing,
+      );
+      await _tap(tester, 'nav-settings');
+      final advanced = find.byKey(const ValueKey('link-advanced'));
+      await mouse.moveTo(tester.getCenter(advanced));
+      await tester.pump();
+      for (final icon in tester.widgetList<Icon>(
+        find.descendant(of: advanced, matching: find.byType(Icon)),
+      )) {
+        expect(icon.color, const Color(0xFF49EFC1));
+      }
+      await _tap(tester, 'link-advanced');
+      expect(tester.getTopLeft(body), origin);
+      final breadcrumb = tester.widget<TextButton>(
+        find.byKey(const ValueKey('breadcrumb-advanced')),
+      );
+      expect(
+        breadcrumb.style!.foregroundColor!.resolve({WidgetState.disabled}),
+        const Color(0xFF49EFC1),
+      );
+      await _capture(tester, 'windows-4x3-settings');
+      await _tap(tester, 'nav-help');
+      expect(tester.getTopLeft(body), origin);
+      await _tap(tester, 'link-guided-help');
+      expect(tester.getTopLeft(body), origin);
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Windows keeps its text rail while resizing across the old mobile breakpoint',
+    (tester) async {
+      await _pump(tester, size: const Size(820, 615));
+      final planet = find.byKey(const ValueKey('atlas-planet'));
+      final initial = tester.getSize(planet).width;
+      for (final w in [810.0, 799.0, 790.0, 520.0]) {
+        tester.view.physicalSize = Size(w, w * .75);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('toggle-navigation')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('nav-sources')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(tester.getSize(planet).width, lessThan(initial));
+      }
+      await _tap(tester, 'nav-sources');
+      expect(
+        find.byKey(const ValueKey('navigation-marker-sources')),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('anonymous account is anchored below the desktop navigation', (
     tester,
@@ -653,16 +889,14 @@ void main() {
     expect(account, findsOneWidget);
     final accountRect = tester.getRect(account);
     expect(accountRect.left, lessThan(208));
-    expect(accountRect.bottom, greaterThan(530));
+    expect(accountRect.bottom, lessThan(560));
     expect(
       tester.getRect(find.byKey(const ValueKey('nav-help'))).bottom,
       lessThan(accountRect.top),
     );
-    expect(find.text('Войти через Telegram'), findsOneWidget);
-    expect(
-      find.ancestor(of: account, matching: find.byType(Scrollable)),
-      findsNothing,
-    );
+    expect(find.byKey(const ValueKey('account-display-name')), findsOneWidget);
+    expect(find.text('Аккаунт'), findsWidgets);
+    expect(account.hitTestable(), findsOneWidget);
     await _tap(tester, 'nav-account');
     expect(find.byKey(const ValueKey('account-section')), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -682,10 +916,7 @@ void main() {
       );
       await _tap(tester, 'toggle-navigation');
       expect(account, findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('account-drawer-footer')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('navigation-drawer')), findsOneWidget);
       await _tap(tester, 'nav-account');
       expect(find.byKey(const ValueKey('account-section')), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -713,12 +944,7 @@ void main() {
         find.byKey(const ValueKey('account-display-name')),
         findsOneWidget,
       );
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('account-display-name')))
-            .data,
-        'Войти через Telegram',
-      );
+      expect(find.text('Аккаунт'), findsWidgets);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -737,12 +963,8 @@ void main() {
     await tester.pumpAndSettle();
     service.firstProfile!.complete(service.profile);
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('account-display-name')))
-          .data,
-      'Войти через Telegram',
-    );
+    expect(find.byKey(const ValueKey('account-display-name')), findsOneWidget);
+    expect(find.text('Аккаунт'), findsWidgets);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

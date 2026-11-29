@@ -93,7 +93,7 @@ _AndroidVpnProtectionCopy _androidVpnProtectionCopy(
       body:
           'Android подтвердил Always-on VPN и «Блокировать подключения без VPN». Kill switch активен.',
       icon: Icons.gpp_good,
-      color: Color(0xFF36D399),
+      color: _atlasMint,
     );
   }
   if (protection.alwaysOn == true && protection.lockdown == false) {

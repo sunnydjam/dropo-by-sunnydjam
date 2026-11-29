@@ -29,7 +29,7 @@ DisableProgramGroupPage=yes
 OutputDir={#OutputDir}
 OutputBaseFilename={#SetupBaseName}
 SetupIconFile={#SetupIconFile}
-UninstallDisplayIcon={app}\dropo.exe
+UninstallDisplayIcon={app}\branding\{#ShellIconName}
 Compression=lzma2/normal
 ; Keep the LZMA match finder single-threaded so the release gate can compare
 ; independent installer builds byte-for-byte on machines with different load.
@@ -69,12 +69,13 @@ Type: files; Name: "{app}\resources\bin\tg-ws-proxy.exe"; Check: IsUpgradeInstal
 Type: files; Name: "{app}\resources\licenses\tg-ws-proxy-LICENSE.txt"; Check: IsUpgradeInstall
 
 [Files]
+Source: "{#SetupIconFile}"; DestDir: "{app}\branding"; DestName: "{#ShellIconName}"; Flags: ignoreversion notimestamp
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs notimestamp; BeforeInstall: EnsureRuntimeUnlocked
 Source: "{#SourcePath}\install-mode.json"; DestDir: "{app}"; Flags: ignoreversion notimestamp
 
 [Icons]
-Name: "{autoprograms}\dropo"; Filename: "{app}\dropo.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\dropo"; Filename: "{app}\dropo.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\dropo"; Filename: "{app}\dropo.exe"; IconFilename: "{app}\branding\{#ShellIconName}"; WorkingDir: "{app}"
+Name: "{autodesktop}\dropo"; Filename: "{app}\dropo.exe"; IconFilename: "{app}\branding\{#ShellIconName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""dropo-background-core"" /F"; Flags: runhidden waituntilterminated logoutput 64bit; Check: IsWin64

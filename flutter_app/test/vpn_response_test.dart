@@ -335,10 +335,8 @@ void main() {
     testWidgets('response and version fit $size scale $scale', (tester) async {
       await _pump(tester, _TelemetryBridge(), size, scale);
       final header = find.byKey(const ValueKey('compact-header'));
-      expect(
-        find.descendant(of: header, matching: find.text('Подключение')),
-        findsNothing,
-      );
+      expect(header, findsNothing);
+      expect(tester.getTopLeft(find.byKey(const ValueKey('home-scroll'))).dy, 0);
       final metric = find.byKey(
         ValueKey(
           size.width >= 1000 ? 'vpn-response-panel' : 'vpn-response-compact',

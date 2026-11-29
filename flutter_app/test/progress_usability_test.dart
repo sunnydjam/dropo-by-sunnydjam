@@ -152,13 +152,13 @@ void main() {
       emitProgress();
       await tester.pumpAndSettle();
       expect(_key('notice-overlay'), findsNothing);
-      await tester.tap(_key('home-routing-selected'));
+      await tester.tap(_key('routing-mode-toggle'));
       await tester.pumpAndSettle();
       expect(_key('notice-overlay'), findsNothing);
       emitProgress();
       await tester.pumpAndSettle();
       expect(_key('route-probe-details'), findsOneWidget);
-      await tester.tap(_key('home-routing-all-vpn'));
+      await tester.tap(_key('routing-mode-toggle'));
       await tester.pumpAndSettle();
       expect(_key('notice-overlay'), findsNothing);
       emitProgress();

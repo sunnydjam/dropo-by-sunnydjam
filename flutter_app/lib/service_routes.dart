@@ -8,9 +8,11 @@ class _FeaturePage extends StatefulWidget {
     required this.icon,
     this.child,
     this.headerAction,
+    this.showTitle = true,
     this.slivers = const [],
   });
   final String title;
+  final bool showTitle;
   final IconData icon;
   final Widget? child;
   final Widget? headerAction;
@@ -45,49 +47,85 @@ class _FeaturePageState extends State<_FeaturePage> {
           child: widget.headerAction,
         ),
       );
-      final heading = Padding(
-        padding: const EdgeInsets.all(20),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final title = Row(
-              children: [
-                Icon(widget.icon, color: _homeAccent),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    widget.title,
-                    style: TextStyle(
-                      fontSize: pageConstraints.maxWidth < 330
-                          ? 18
-                          : pageConstraints.maxWidth < 500
-                          ? 20
-                          : 24,
-                      fontWeight: FontWeight.w700,
-                      color: _homeText,
-                    ),
-                  ),
-                ),
-              ],
+      final heading = !widget.showTitle
+          ? compactAction
+          : Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                _isMobileShell ? 20 : _desktopSectionTopInset,
+                20,
+                20,
+              ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final title = Row(
+                    children: [
+                      Icon(
+                        context
+                                .dependOnInheritedWidgetOfExactType<
+                                  _SectionIconScope
+                                >()
+                                ?.icon ??
+                            widget.icon,
+                        color: _homeAccent,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.title,
+                          style: TextStyle(
+                            fontSize: pageConstraints.maxWidth < 330
+                                ? 18
+                                : pageConstraints.maxWidth < 500
+                                ? 20
+                                : 24,
+                            fontWeight: FontWeight.w700,
+                            color: _homeText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                  if (widget.headerAction == null ||
+                      (compact && _isMobileShell)) {
+                    return title;
+                  }
+                  if (compact) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        title,
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: widget.headerAction!,
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: title),
+                      const SizedBox(width: 12),
+                      widget.headerAction!,
+                    ],
+                  );
+                },
+              ),
             );
-            if (widget.headerAction == null || compact) return title;
-            return Row(
-              children: [
-                Expanded(child: title),
-                const SizedBox(width: 12),
-                widget.headerAction!,
-              ],
-            );
-          },
-        ),
-      );
       final body = Scrollbar(
         controller: scroll,
         child: CustomScrollView(
           controller: scroll,
           slivers: [
-            if (widget.headerAction != null && compact && !pinHeader)
+            if (widget.headerAction != null &&
+                compact &&
+                _isMobileShell &&
+                !pinHeader)
               SliverToBoxAdapter(child: compactAction),
-            if (widget.headerAction == null || compact || !pinHeader)
+            if (widget.headerAction == null ||
+                (compact && _isMobileShell) ||
+                !pinHeader)
               SliverToBoxAdapter(child: heading),
             if (widget.child != null)
               SliverPadding(
@@ -105,7 +143,7 @@ class _FeaturePageState extends State<_FeaturePage> {
             ? body
             : Column(
                 children: [
-                  if (compact) compactAction else heading,
+                  if (compact && _isMobileShell) compactAction else heading,
                   Expanded(child: body),
                 ],
               ),

@@ -406,7 +406,7 @@ class _GuidedHelpPageState extends State<_GuidedHelpPage> {
       constraints: const BoxConstraints(maxWidth: 620),
       child: ListView(
         key: const ValueKey('guided-help-page'),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.fromLTRB(12, _desktopSectionTopInset, 12, 8),
         children: [
           const Text(
             'С чем помочь?',

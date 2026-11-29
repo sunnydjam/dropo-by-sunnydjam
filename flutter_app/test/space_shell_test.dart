@@ -230,8 +230,8 @@ void main() {
       await _pumpScene(tester, bridge, size, scale);
       await _capture(tester, 'android-home-${size.width.toInt()}-$scale');
       expect(find.byKey(const ValueKey('link-service-settings')), findsNothing);
-      final selectedMode = find.byKey(const ValueKey('home-routing-selected'));
-      expect(selectedMode, findsNothing);
+      final selectedMode = find.byKey(const ValueKey('routing-mode-toggle'));
+      expect(selectedMode, findsOneWidget);
       await openSection(tester, 'manual-routing');
       final disclosure = find.byKey(const ValueKey('routing-tab-apps'));
       await tester.ensureVisible(disclosure);
@@ -583,10 +583,10 @@ void main() {
         kind: ui.PointerDeviceKind.mouse,
       );
       await mouse.addPointer(location: Offset.zero);
-      final menu = find.byKey(const ValueKey('toggle-navigation'));
+      final menu = find.byKey(const ValueKey('nav-home'));
       expect(TooltipVisibility.of(tester.element(menu)), isFalse);
       final semantics = tester.ensureSemantics();
-      expect(tester.getSemantics(menu).label, contains('Открыть меню'));
+      expect(tester.getSemantics(menu).label, contains('Главная'));
       await mouse.moveTo(tester.getCenter(menu));
       await tester.pump(const Duration(seconds: 2));
       expect(find.text('Открыть меню'), findsNothing);
@@ -612,23 +612,14 @@ void main() {
     },
   );
 
-  testWidgets('compact drawer keeps the same full-window star field', (
-    tester,
-  ) async {
-    await _pumpScene(tester, _SpaceBridge(), const Size(390, 568), 1);
-    await tester.tap(find.byKey(const ValueKey('toggle-navigation')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    final phase = _phase(tester);
-    await tester.pump(const Duration(seconds: 5));
-    expect(_phase(tester), phase);
-    await _capture(tester, 'drawer-390');
+  testWidgets('compact Windows keeps its navigation over the full-window star field', (tester) async {
+    await _pumpScene(tester, _SpaceBridge(), const Size(800, 600), 1);
+    expect(find.byKey(const ValueKey('toggle-navigation')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('nav-sources')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(VpnSourcesDialog), findsOneWidget);
-    await _capture(tester, 'sources-390');
-    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('atlas-space-background')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
