@@ -28,7 +28,7 @@ $body = $androidFunction[0].Extent.Text
 foreach ($required in @(
     'Restore-FlutterLockedPackages -FlutterCmd $FlutterCmd -Offline:$UseCachedFlutterPackages',
     "`$androidBuildArguments += '--no-pub'", '"-ExpectedVersion", $AppVersion',
-    'Get-DropoAccountBuildArguments -Endpoint $AccountEndpoint'
+    'Get-DropoAccountBuildArguments -Endpoint $AccountEndpoint -Android'
 )) {
     if (-not $body.Contains($required)) { throw 'Android build option integration missing.' }
 }
@@ -148,6 +148,12 @@ $expectedBundleArguments = @(
 )
 if (($bundleArguments -join "`n") -cne ($expectedBundleArguments -join "`n")) {
     throw 'Google Play bundle command fixture failed (release, ABI, version or account/channel define).'
+}
+$androidAccountDefine = 'DROPO_ACCOUNT_ENDPOINT=https://api.droponevedimka.ru'
+if ((Get-DropoAccountBuildArguments -Endpoint 'https://dropo.fun' -Android) -cnotcontains $androidAccountDefine -or
+    (Get-DropoAndroidBundleBuildArguments -AppVersion '4.0.37' -BuildNumber 40037 -Endpoint 'https://dropo.fun') -cnotcontains $androidAccountDefine -or
+    (Get-DropoAccountBuildArguments -Endpoint 'https://dropo.fun') -cnotcontains 'DROPO_ACCOUNT_ENDPOINT=https://dropo.fun') {
+    throw 'Android APK and AAB must use the canonical API for the public Dropo origin.'
 }
 if ($bundleArguments -contains '--profile' -or $bundleArguments -contains '--debug') {
     throw 'Google Play bundles must never use profile/debug signing.'

@@ -100,11 +100,16 @@ Keystore и properties в Google Play не загружаются.
 через `tools/prepare-android-bundletool.ps1 -Download`. Загрузка относится только к
 инструменту сборки, не к runtime приложения.
 
+Для штатных Android-сборок указывайте `https://api.droponevedimka.ru`.
+Этот origin обслуживает API аккаунтов и подписанный каталог VPN. Если в
+команде остался старый origin `https://dropo.fun`, Android-сборка использует
+канонический API.
+
 Только AAB:
 
 ```powershell
 pwsh -File .\scripts\build\build.ps1 -AndroidBundle `
-    -KeepExistingBuilds -AccountEndpoint https://dropo.fun
+    -KeepExistingBuilds -AccountEndpoint https://api.droponevedimka.ru
 ```
 
 Android Preview APK и Play AAB:
@@ -112,7 +117,7 @@ Android Preview APK и Play AAB:
 ```powershell
 pwsh -File .\scripts\build\build.ps1 -AndroidPreview -AndroidBundle `
     -AndroidArchitecture universal -KeepExistingBuilds `
-    -AccountEndpoint https://dropo.fun
+    -AccountEndpoint https://api.droponevedimka.ru
 ```
 
 Windows installer, Windows portable, Android Preview APK и Play AAB:
@@ -120,7 +125,7 @@ Windows installer, Windows portable, Android Preview APK и Play AAB:
 ```powershell
 pwsh -File .\scripts\build\build.ps1 -All -AndroidPreview `
     -AndroidArchitecture universal -KeepExistingBuilds `
-    -AccountEndpoint https://dropo.fun
+    -AccountEndpoint https://api.droponevedimka.ru
 ```
 
 `-All` без `-AndroidPreview` собирает стабильный APK и поэтому дополнительно

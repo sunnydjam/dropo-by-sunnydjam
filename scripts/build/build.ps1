@@ -120,7 +120,12 @@ function Resolve-DropoAccountEndpoint {
 }
 
 function Get-DropoAccountBuildArguments {
-    param([string]$Endpoint)
+    param([string]$Endpoint, [switch]$Android)
+    # The public web origin serves account pages but not the signed VPN catalog.
+    # Use the canonical account API for Android's managed profile enrollment.
+    if ($Android -and $Endpoint -ceq 'https://dropo.fun') {
+        $Endpoint = 'https://api.droponevedimka.ru'
+    }
     if (-not [string]::IsNullOrWhiteSpace($Endpoint)) {
         return @('--dart-define', "DROPO_ACCOUNT_ENDPOINT=$Endpoint")
     }
@@ -141,7 +146,7 @@ function Get-DropoAndroidBundleBuildArguments {
         '--dart-define', 'DROPO_PLAY_DISTRIBUTION=true',
         '--dart-define', 'DROPO_PURCHASES_ENABLED=false'
     )
-    $arguments += @(Get-DropoAccountBuildArguments -Endpoint $Endpoint)
+    $arguments += @(Get-DropoAccountBuildArguments -Endpoint $Endpoint -Android)
     return $arguments
 }
 
@@ -1557,7 +1562,7 @@ function Build-AndroidApplication {
             '--dart-define', "DROPO_APP_VERSION=$AppVersion",
             '--dart-define', 'DROPO_PLAY_DISTRIBUTION=false'
         )
-        $androidBuildArguments += @(Get-DropoAccountBuildArguments -Endpoint $AccountEndpoint)
+        $androidBuildArguments += @(Get-DropoAccountBuildArguments -Endpoint $AccountEndpoint -Android)
         $androidBuildArguments += @('--dart-define', 'DROPO_PURCHASES_ENABLED=true')
         Restore-FlutterLockedPackages -FlutterCmd $FlutterCmd -Offline:$UseCachedFlutterPackages
         $androidBuildArguments += '--no-pub'
