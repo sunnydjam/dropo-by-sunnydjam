@@ -134,7 +134,7 @@ var clientQuickCheckServices = []clientQuickCheckService{
 	{Index: 44, Name: "Claude Code API", URL: aicatalog.ClaudeModelsURL, Category: "AI-VPNOnly", EndpointOnly: true, ProviderProbe: aicatalog.ClaudeModels},
 	{Index: 45, Name: "Gemini API", URL: aicatalog.GeminiDiscoveryURL, Category: "AI-VPNOnly", EndpointOnly: true, ProviderProbe: aicatalog.GeminiDiscovery},
 	{Index: 60, Name: "Cursor HTTP/2", URL: aicatalog.CursorHTTP2URL, Category: "AI-VPNOnly", EndpointOnly: true, ProviderProbe: aicatalog.CursorHTTP2},
-	{Index: 35, Name: "Copilot proxy", URL: "https://copilot-proxy.githubusercontent.com", Category: "AI-VPNOnly"},
+	{Index: 35, Name: "Copilot proxy", URL: "https://copilot-proxy.githubusercontent.com/_ping", Category: "AI-VPNOnly"},
 	{Index: 36, Name: "Cursor API", URL: "https://api2.cursor.sh", Category: "AI-VPNOnly"},
 	{Index: 37, Name: "Canva", URL: "https://www.canva.com", Category: "VPNOnly"},
 	{Index: 38, Name: "Notion", URL: "https://www.notion.com", Category: "VPNOnly"},

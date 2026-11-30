@@ -10,6 +10,7 @@ class ConnectionHealthResult {
     required this.statusText,
     required this.expectedRoute,
     required this.latencyMs,
+    required this.httpStatus,
     required this.error,
     required this.regional,
     required this.routeVerified,
@@ -22,6 +23,7 @@ class ConnectionHealthResult {
   final String statusText;
   final String expectedRoute;
   final int latencyMs;
+  final int httpStatus;
   final String error;
   final bool regional;
   final bool routeVerified;
@@ -67,6 +69,9 @@ class ConnectionHealthResult {
           ? expectedRoute
           : json['methodTag']?.toString().trim().toLowerCase() ?? '',
       latencyMs: latency,
+      httpStatus: _asInt(
+        usesProxyProbe ? json['proxyStatus'] : json['normalStatus'],
+      ),
       error: error,
       regional: json['regional'] == true,
       // Windows verifies the selected client transport when the core exposes a
@@ -837,6 +842,9 @@ class _HealthResultRow extends StatelessWidget {
     final route = group.route;
     final expected = _healthExpectedRoute(group.expectedRoute);
     final actual = route == null ? '' : _healthActualRoute(route.method);
+    final canvaRejected =
+        group.keyName == 'canva' &&
+        group.results.any((item) => !item.success && item.httpStatus == 403);
     final responseText = group.regionalLimit
         ? 'Адрес недоступен из текущего региона'
         : group.tlsReachable
@@ -844,6 +852,12 @@ class _HealthResultRow extends StatelessWidget {
             context,
             'Сервер отвечает · сертификат HTTPS не прошёл проверку',
             'Server responds · HTTPS certificate could not be verified',
+          )
+        : canvaRejected
+        ? _tr(
+            context,
+            'Сайт отклонил тестовый запрос',
+            'The site rejected the test request',
           )
         : group.routeVerified
         ? group.success
