@@ -516,6 +516,18 @@ func TestClientQuickCheckServiceTag(t *testing.T) {
 	}
 }
 
+func TestCopilotQuickCheckUsesPingEndpoint(t *testing.T) {
+	for _, service := range clientQuickCheckServices {
+		if service.Name == "Copilot proxy" {
+			if service.URL != "https://copilot-proxy.githubusercontent.com/_ping" {
+				t.Fatalf("Copilot check uses %q instead of the GitHub ping endpoint", service.URL)
+			}
+			return
+		}
+	}
+	t.Fatal("Copilot check is missing from the catalog")
+}
+
 func TestClientQuickCheckCatalogUsesDenseRuntimeIndexes(t *testing.T) {
 	services := denseClientQuickCheckServices(clientQuickCheckServices)
 	results := make([]clientQuickCheckResult, len(services))

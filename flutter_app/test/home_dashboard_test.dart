@@ -409,9 +409,9 @@ class _HealthBridge extends _HomeBridge {
       'success': false,
       'checkedAt': '2026-09-21T09:30:00Z',
       'durationMs': 1250,
-      'total': 3,
+      'total': 4,
       'okCount': 2,
-      'failedCount': 1,
+      'failedCount': 2,
       'services': [
         {
           'serviceTag': 'youtube',
@@ -443,6 +443,16 @@ class _HealthBridge extends _HomeBridge {
           'expectedRoute': 'zapret',
           'normalTimeMs': 240,
           'normalError': 'connection reset',
+        },
+        {
+          'serviceTag': 'canva',
+          'name': 'Canva',
+          'success': false,
+          'statusText': 'FAIL',
+          'routeVerified': true,
+          'expectedRoute': 'vpn',
+          'proxyStatus': 403,
+          'proxyError': '403 Forbidden',
         },
       ],
     };
@@ -928,7 +938,7 @@ void main() {
         find.textContaining('Некоторые маршруты не ответили'),
         findsOneWidget,
       );
-      expect(find.textContaining('2 из 3 проверок успешны'), findsOneWidget);
+      expect(find.textContaining('2 из 4 проверок успешны'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('diagnostics-health-youtube')),
         findsOneWidget,
@@ -939,6 +949,15 @@ void main() {
       );
       expect(find.textContaining('Нет ответа через: обход'), findsOneWidget);
       expect(find.text('connection reset'), findsOneWidget);
+      final canva = find.byKey(const ValueKey('diagnostics-health-canva'));
+      expect(
+        find.descendant(
+          of: canva,
+          matching: find.textContaining('Сайт отклонил тестовый запрос'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('403 Forbidden'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
