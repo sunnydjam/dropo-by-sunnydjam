@@ -78,14 +78,14 @@ func TestScopedZapretFilterCapturesOnlyRelayTLSAndLeavesSteamOut(t *testing.T) {
 		DomainSuffixes: []string{"discord.com"}, TCPPorts: []int{443},
 	}}
 	filter, err := BuildSelectiveWinDivertFilterForModeAndZapretProxy(
-		services, 32123, false, PortRange{First: 20000, Last: 21999},
+		services, RelayPorts{TCP: 32123, UDP: 32124}, false, PortRange{First: 20000, Last: 21999},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, required := range []string{
 		"tcp.SrcPort >= 20000", "tcp.SrcPort <= 21999", "tcp.PayloadLength >= 4",
-		"tcp.SrcPort == 32123", "udp.DstPort == 53",
+		"tcp.SrcPort == 32123", "udp.SrcPort == 32124", "udp.DstPort == 53",
 	} {
 		if !strings.Contains(filter, required) {
 			t.Fatalf("scoped Zapret filter is missing %q: %s", required, filter)
@@ -103,7 +103,7 @@ func TestScopedZapretFilterRejectsUnsafeSourceRanges(t *testing.T) {
 	for _, portRange := range []PortRange{
 		{First: 1, Last: 100}, {First: 22000, Last: 20000}, {First: 20000, Last: 25000},
 	} {
-		if _, err := BuildSelectiveWinDivertFilterForModeAndZapretProxy(nil, 32123, false, portRange); err == nil {
+		if _, err := BuildSelectiveWinDivertFilterForModeAndZapretProxy(nil, RelayPorts{TCP: 32123, UDP: 32124}, false, portRange); err == nil {
 			t.Fatalf("unsafe scoped Zapret source range accepted: %+v", portRange)
 		}
 	}

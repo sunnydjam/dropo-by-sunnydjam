@@ -2,6 +2,7 @@ package trafficorchestrator
 
 import (
 	"encoding/binary"
+	"net"
 	"testing"
 )
 
@@ -16,7 +17,23 @@ func TestProcessorReflectsAndRestoresSelectiveVPNUDP(t *testing.T) {
 		t.Fatal("YouTube fake IP is missing")
 	}
 	registry := NewUDPRedirectRegistry()
-	redirector, err := NewUDPPacketRedirector(registry, 34010)
+	// Hold a UDP port unavailable throughout startup, as on hosts with
+	// protocol-specific port reservations.
+	occupied, err := net.ListenUDP("udp", &net.UDPAddr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	relay, err := StartUDPRelay(registry, "127.0.0.1:1080", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = relay.Close() })
+	port := relay.Port()
+	if port == occupied.LocalAddr().(*net.UDPAddr).Port {
+		t.Fatalf("allocated occupied UDP port %d", port)
+	}
+	redirector, err := NewUDPPacketRedirector(registry, port)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,12 +50,12 @@ func TestProcessorReflectsAndRestoresSelectiveVPNUDP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reflected.source != relayPeer4 || reflected.destination.String() != "192.0.2.1" || reflected.sourcePort != 40000 || reflected.destinationPort != 34010 {
+	if reflected.source != relayPeer4 || reflected.destination.String() != "192.0.2.1" || reflected.sourcePort != 40000 || reflected.destinationPort != port {
 		t.Fatalf("reflected UDP tuple = %+v", reflected.flowTuple())
 	}
 
 	response := testIPv4UDPPacket(relayPeer4.String(), 40000, []byte("reply"))
-	binary.BigEndian.PutUint16(response[20:22], 34010)
+	binary.BigEndian.PutUint16(response[20:22], uint16(port))
 	calculateChecksums(response)
 	restoredDecision := processor.Process(response)
 	if restoredDecision.Dropped || !restoredDecision.Transformed || restoredDecision.Direction != PacketDirectionInbound || restoredDecision.Reason != "restored selective VPN UDP relay response" {

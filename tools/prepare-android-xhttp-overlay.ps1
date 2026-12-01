@@ -18,8 +18,8 @@ $overlayRoot = Split-Path $resolvedManifest
 $manifest = Get-Content -LiteralPath $resolvedManifest -Raw | ConvertFrom-Json
 if ($manifest.schemaVersion -ne 1 -or
     $manifest.module -cne 'github.com/xtls/xray-core' -or
-    $manifest.moduleVersion -cne 'v1.260327.1-0.20261031132019-a4a3dff5b20c' -or
-    $manifest.sourceRevision -cne 'a4a3dff5b20c2faae567b742c172c7b95e75c083' -or
+    $manifest.moduleVersion -cne 'v1.260327.1-0.20261109052709-676eaf66f8f0' -or
+    $manifest.sourceRevision -cne '676eaf66f8f05d4d558ee7a74b4736623d3feeb9' -or
     $manifest.license -cne 'MPL-2.0') {
     throw 'Android XHTTP overlay manifest does not identify the approved pinned source.'
 }
@@ -52,7 +52,7 @@ function Assert-OverlaySHA256 {
 if (-not $ModuleDirectory) {
     Push-Location (Join-Path $repositoryRoot 'app/mobile/dropoandroid')
     try {
-        $moduleOutput = & $GoCommand mod download -json 'github.com/xtls/xray-core@v1.260327.1-0.20261031132019-a4a3dff5b20c' 2>$null
+        $moduleOutput = & $GoCommand mod download -json 'github.com/xtls/xray-core@v1.260327.1-0.20261109052709-676eaf66f8f0' 2>$null
         if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the pinned Android XHTTP Go module.' }
         $moduleInfo = ($moduleOutput -join "`n") | ConvertFrom-Json
         if ($moduleInfo.Path -cne $manifest.module -or $moduleInfo.Version -cne $manifest.moduleVersion -or

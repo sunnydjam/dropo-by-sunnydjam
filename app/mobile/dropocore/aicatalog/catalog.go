@@ -25,11 +25,15 @@ var Services = []Service{
 		// Shared sign-in sites, IDE processes and cloud/CDN suffixes cannot
 		// identify a browser or editor request as belonging to an AI service.
 		Domains: []string{"githubcopilot.com", "copilot-proxy.githubusercontent.com", "copilot-telemetry.githubusercontent.com",
-			"cursor.com", "cursor.sh", "cursorapi.com", "cursor-cdn.com", "copilot.microsoft.com",
+			"cursor.com", "cursor.sh", "cursorapi.com", "cursor-cdn.com", "cursorvm.com",
+			"anysphere-binaries.s3.us-east-1.amazonaws.com", "copilot.microsoft.com",
 			"perplexity.ai", "poe.com", "gemini.google.com", "aistudio.google.com", "ai.google.dev",
-			"generativelanguage.googleapis.com", "notebooklm.google.com", "grok.com", "x.ai",
+			"generativelanguage.googleapis.com", "notebooklm.google.com", "antigravity.google",
+			"antigravity.google.com", "cloudcode-pa.googleapis.com", "businessaicode.googleapis.com",
+			"businessaicode.us.rep.googleapis.com", "businessaicode.eu.rep.googleapis.com", "businessaicode.mtls.googleapis.com",
+			"grok.com", "x.ai",
 			"meta.ai", "ai.meta.com", "llama.com", "deepseek.com", "mistral.ai"},
-		Processes: []string{"Cursor.exe", "GitHubCopilot.exe"},
+		Processes: []string{"Cursor.exe", "GitHubCopilot.exe", "copilot.exe", "Antigravity.exe", "agy.exe"},
 		Packages:  []string{"com.google.android.apps.bard", "ai.perplexity.app.android", "com.poe.android", "ai.x.grok", "com.deepseek.chat", "ai.mistral.chat"},
 		ProbeURLs: []string{"https://gemini.google.com"},
 	},

@@ -3,16 +3,19 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'navigation_helpers.dart';
 
 class _HomeBridge extends MockCoreBridge {
+  _HomeBridge() : super(initialRoutingMode: 'blocked_only');
   bool connected = false;
   bool failStatus = false;
   bool failStart = false;
+  Completer<void>? startup;
   bool failSources = false;
   bool failSettingsSave = false;
   bool error = false;
@@ -24,6 +27,7 @@ class _HomeBridge extends MockCoreBridge {
 
   @override
   Future<void> ensureStarted() async {
+    if (startup != null) await startup!.future;
     if (failStart) throw StateError('Ядро недоступно');
   }
 
@@ -88,6 +92,12 @@ class _HomeBridge extends MockCoreBridge {
   }
 }
 
+class _ConflictingVpnBridge extends _HomeBridge {
+  @override
+  Future<VpnConflictInfo> externalVpnConflicts() async =>
+      VpnConflictInfo.fromJson({'hasConflicts': true});
+}
+
 class _ProtectedSettingsBridge extends _HomeBridge {
   bool enabled = true;
   final custom = <String, Map<String, dynamic>>{};
@@ -120,6 +130,101 @@ class _ProtectedSettingsBridge extends _HomeBridge {
           'name': args[1],
           'domains': (args[2] as String).split('\n'),
         };
+      }
+      return {'success': true};
+    }
+    return super.callMap(method, args: args, timeout: timeout);
+  }
+}
+
+class _CatalogBridge extends _HomeBridge {
+  final kept = <String>[];
+  bool recoveryEnabled = true;
+  final temporary = <String>['asset.example.org'];
+  final queries = <String>[];
+  final addresses = <String>[];
+  final apps = <Map<String, String>>[];
+  @override
+  Future<Map<String, dynamic>> callMap(
+    String method, {
+    List<Object?> args = const [],
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    if (method == 'SetPersonalAddress') {
+      if (args[1] == true) {
+        addresses.remove(args[0]);
+      } else {
+        addresses.add(args[0] as String);
+      }
+      return {'success': true};
+    }
+    if (method == 'RouteRecoverySettings' || method == 'NetworkMemory') {
+      return {
+        'success': true,
+        'enabled': recoveryEnabled,
+        'networkView': 'test-network',
+        'limits': {
+          'domainHours': 24,
+          'recheckHours': 12,
+          'strategyHours': 24,
+          'domains': 256,
+          'networks': 4,
+          'sourceNetworks': 12,
+        },
+        'strategies': [],
+        'connected': true,
+        'items': [
+          for (final h in temporary)
+            {
+              'host': h,
+              'confirmed': '2026-11-28T12:00:00Z',
+              'expires': '2026-11-29T12:00:00Z',
+            },
+        ],
+      };
+    }
+    if (method == 'SetRouteRecovery') {
+      recoveryEnabled = args.single as bool;
+      return {'success': true};
+    }
+    if (method == 'EditRecoveredRoute') {
+      if (args.length != 3 || args[2] != 'test-network') {
+        return {'success': false, 'error': 'stale view'};
+      }
+      if (args[1] == 'keep') kept.add(args.first as String);
+      if (args[1] != 'check') temporary.remove(args.first);
+      return {'success': true};
+    }
+    if (method == 'SearchBlockedCatalog') {
+      final q = args.single as String;
+      queries.add(q);
+      return {
+        'success': true,
+        'total': 99000 + addresses.length,
+        'personal': addresses,
+        'items': q.isEmpty
+            ? [
+                ...addresses,
+                ...List.generate(10, (i) => 'host$i.example'),
+              ].take(10).toList()
+            : ['old-match.example'],
+      };
+    }
+    if (method == 'GetApplicationBindings') {
+      return {
+        'success': true,
+        'bindings': List.of(apps),
+        'services': {
+          'user-app-vpn': 'Через VPN',
+          'discord': 'Discord',
+          'claude': 'Claude',
+        },
+      };
+    }
+    if (method == 'SetApplicationBinding') {
+      apps.removeWhere((b) => b['path'] == args[0]);
+      if (args[1] != '') {
+        apps.add({'path': args[1] as String, 'service': args[2] as String});
       }
       return {'success': true};
     }
@@ -304,9 +409,9 @@ class _HealthBridge extends _HomeBridge {
       'success': false,
       'checkedAt': '2026-09-21T09:30:00Z',
       'durationMs': 1250,
-      'total': 3,
+      'total': 4,
       'okCount': 2,
-      'failedCount': 1,
+      'failedCount': 2,
       'services': [
         {
           'serviceTag': 'youtube',
@@ -338,6 +443,16 @@ class _HealthBridge extends _HomeBridge {
           'expectedRoute': 'zapret',
           'normalTimeMs': 240,
           'normalError': 'connection reset',
+        },
+        {
+          'serviceTag': 'canva',
+          'name': 'Canva',
+          'success': false,
+          'statusText': 'FAIL',
+          'routeVerified': true,
+          'expectedRoute': 'vpn',
+          'proxyStatus': 403,
+          'proxyError': '403 Forbidden',
         },
       ],
     };
@@ -534,6 +649,108 @@ void main() {
         .setMockMethodCallHandler(const MethodChannel('dropo/core'), null);
   });
 
+  for (final connected in [false, true]) {
+    testWidgets(
+      'Windows window restores the tray mark and follows status changes',
+      (tester) async {
+        const channel = MethodChannel('dropo/window_icon');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final marks = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'setState');
+          marks.add(call.arguments as String);
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+        final bridge = _HomeBridge()..connected = true;
+        await _pumpHome(tester, bridge);
+        await tester.pump(const Duration(seconds: 2));
+        expect(marks, ['connected']);
+        bridge.error = true;
+        await tester.pump(const Duration(seconds: 2));
+        bridge.error = false;
+        bridge.connected = false;
+        await tester.pump(const Duration(seconds: 2));
+        expect(marks, ['connected', 'error', 'idle']);
+        await tester.pumpWidget(const SizedBox());
+      },
+      skip: !Platform.isWindows,
+    );
+
+    testWidgets(
+      'startup globe stays gray and rotates until core reports connected=$connected',
+      (tester) async {
+        final bridge = _HomeBridge()
+          ..startup = Completer<void>()
+          ..connected = connected;
+        await _pumpHome(tester, bridge, motion: true);
+        CustomPainter painter() => tester
+            .widget<CustomPaint>(
+              find.byKey(const ValueKey('atlas-planet-motion')),
+            )
+            .foregroundPainter!;
+        final phase = atlasPlanetPhaseForTesting(painter());
+        expect(atlasPlanetColorForTesting(painter()), const Color(0xFFADADAD));
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(atlasPlanetPhaseForTesting(painter()), greaterThan(phase));
+        expect(atlasPlanetLightsForTesting(painter()), 0);
+        expect(atlasPlanetFlightStageForTesting(painter()), 'resting');
+        bridge.startup!.complete();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(
+          find.byKey(
+            ValueKey(connected ? 'planet-connected' : 'planet-disconnected'),
+          ),
+          findsOneWidget,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
+    'mascot takes off before conflict prompt and can retry after cancel',
+    (tester) async {
+      final bridge = _ConflictingVpnBridge();
+      await _pumpHome(tester, bridge, motion: true);
+      final button = find.byKey(const ValueKey('home-connect'));
+      final dialog = find.text('Работает другой VPN или packet-filter');
+      String stage() => atlasPlanetFlightStageForTesting(
+        tester
+            .widget<CustomPaint>(
+              find.byKey(const ValueKey('atlas-planet-motion')),
+            )
+            .foregroundPainter!,
+      );
+      await tester.tap(button);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(stage(), 'launch');
+      expect(dialog, findsNothing);
+      expect(bridge.toggles, 0);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(dialog, findsOneWidget);
+      expect(stage(), isIn(['launch', 'orbit']));
+      await tester.tap(find.text('Отмена'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(stage(), 'resting');
+      expect(bridge.toggles, 0);
+      await _tap(tester, 'home-connect');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Понятно, включить'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(bridge.toggles, 1);
+      expect(bridge.connected, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test('traffic capability keeps unavailable counters distinct from zero', () {
     final unavailable = TrafficDataInfo.fromJson({
       'trafficAvailable': false,
@@ -634,10 +851,8 @@ void main() {
     expect(report.routesVerified, isFalse);
     expect(report.sessionValid, isTrue);
     expect(
-      ConnectionHealthReport.fromJson({
-        'success': true,
-        'sessionValid': false,
-      }).sessionValid,
+      ConnectionHealthReport.fromJson({'success': true, 'sessionValid': false})
+          .sessionValid,
       isFalse,
     );
 
@@ -723,7 +938,7 @@ void main() {
         find.textContaining('Некоторые маршруты не ответили'),
         findsOneWidget,
       );
-      expect(find.textContaining('2 из 3 проверок успешны'), findsOneWidget);
+      expect(find.textContaining('2 из 4 проверок успешны'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('diagnostics-health-youtube')),
         findsOneWidget,
@@ -734,6 +949,15 @@ void main() {
       );
       expect(find.textContaining('Нет ответа через: обход'), findsOneWidget);
       expect(find.text('connection reset'), findsOneWidget);
+      final canva = find.byKey(const ValueKey('diagnostics-health-canva'));
+      expect(
+        find.descendant(
+          of: canva,
+          matching: find.textContaining('Сайт отклонил тестовый запрос'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('403 Forbidden'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1140,12 +1364,14 @@ void main() {
   });
 
   testWidgets(
-    'Windows VPN-only offline protection can be toggled',
+    'Automatic routing defaults to Windows offline protection and respects the switch',
     (tester) async {
       final bridge = _ProtectedSettingsBridge();
+      await bridge.setRoutingMode('all_traffic');
       await _pumpHome(tester, bridge, size: const Size(760, 560));
       await openSection(tester, 'settings');
-      await _tap(tester, 'link-vpn-only-services');
+      await _tap(tester, 'link-manual-routing');
+      await _tap(tester, 'routing-tab-protected');
 
       const key = 'protect-vpn-only-when-off';
       final control = find.byKey(const ValueKey(key));
@@ -1175,11 +1401,11 @@ void main() {
           );
           expect(tester.takeException(), isNull);
           await _tap(tester, 'nav-service-settings');
-          await _tap(tester, 'toggle-home-route-services');
-          await _tap(tester, 'toggle-home-route-services');
+          await _tap(tester, 'routing-tab-protected');
+          await _tap(tester, 'routing-tab-apps');
           expect(tester.takeException(), isNull);
-          await _tap(tester, 'request-home-service');
-          expect(find.text('Предложить сервис'), findsWidgets);
+          await _tap(tester, 'add-local-app');
+          expect(find.text('Добавить приложение'), findsWidgets);
           expect(tester.takeException(), isNull);
         },
       );
@@ -1232,9 +1458,8 @@ void main() {
         final image = await boundary.toImage(pixelRatio: 1);
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         await Directory('build/ui-review').create(recursive: true);
-        await File(
-          'build/ui-review/home-$state.png',
-        ).writeAsBytes(bytes!.buffer.asUint8List());
+        await File('build/ui-review/home-$state.png')
+            .writeAsBytes(bytes!.buffer.asUint8List());
         image.dispose();
       });
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1252,7 +1477,12 @@ void main() {
       testWidgets(
         'compact shell ${size.width}x${size.height} at $scale remains usable',
         (tester) async {
-          await _pumpHome(tester, _HomeBridge(), size: size, scale: scale);
+          await _pumpHome(
+            tester,
+            _HomeBridge()..connected = true,
+            size: size,
+            scale: scale,
+          );
           final connect = find.byKey(const ValueKey('home-connect'));
           if (scale == 1) {
             expect(
@@ -1261,11 +1491,8 @@ void main() {
               reason: 'Primary action must be in the first viewport',
             );
           }
-          await _tap(tester, 'toggle-navigation');
-          expect(
-            find.byKey(const ValueKey('navigation-drawer')),
-            findsOneWidget,
-          );
+          expect(find.byKey(const ValueKey('toggle-navigation')), findsNothing);
+          expect(find.byKey(const ValueKey('navigation-rail')), findsOneWidget);
           expect(find.byKey(const ValueKey('nav-services')), findsNothing);
           await _tap(tester, 'nav-settings');
           expect(
@@ -1274,7 +1501,7 @@ void main() {
           );
           expect(find.byKey(const ValueKey('navigation-drawer')), findsNothing);
           await _tap(tester, 'nav-home');
-          await _tap(tester, 'home-routing-all-vpn');
+          await _tap(tester, 'routing-mode-toggle');
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         },
@@ -1285,13 +1512,16 @@ void main() {
   testWidgets(
     '700x500 keeps planet, modes and service entry on screen without dropdowns',
     (tester) async {
-      await _pumpHome(tester, _HomeBridge(), size: const Size(700, 500));
+      await _pumpHome(
+        tester,
+        _HomeBridge()..connected = true,
+        size: const Size(700, 500),
+      );
       for (final key in [
         'atlas-planet',
         'home-connect',
-        'home-routing-selected',
-        'home-routing-all-vpn',
-        'toggle-home-route-services',
+        'routing-mode-toggle',
+        'routing-tab-apps',
       ]) {
         final rect = tester.getRect(find.byKey(ValueKey(key)));
         expect(rect.top, greaterThanOrEqualTo(0));
@@ -1303,20 +1533,7 @@ void main() {
         expect(rect.right, lessThanOrEqualTo(700));
       }
       expect(find.byType(DropdownButton<String>), findsNothing);
-      final before = tester.getRect(find.byKey(const ValueKey('home-connect')));
-      await _tap(tester, 'toggle-navigation');
-      expect(
-        tester.getRect(find.byKey(const ValueKey('home-connect'))),
-        before,
-        reason: 'Drawer overlays; it must not reflow content',
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump();
-      expect(find.byKey(const ValueKey('navigation-drawer')), findsNothing);
-      expect(
-        FocusManager.instance.primaryFocus?.debugLabel,
-        'navigation-toggle',
-      );
+      expect(find.byKey(const ValueKey('toggle-navigation')), findsNothing);
     },
   );
 
@@ -1334,7 +1551,7 @@ void main() {
       await mouse.moveTo(const Offset(600, 480));
       await tester.pump(const Duration(milliseconds: 220));
       expect(find.byKey(const ValueKey('navigation-drawer')), findsNothing);
-      await _tap(tester, 'toggle-navigation');
+      await _tap(tester, 'nav-help');
       await tester.tapAt(const Offset(600, 480));
       await tester.pump();
       expect(find.byKey(const ValueKey('navigation-drawer')), findsNothing);
@@ -1357,6 +1574,18 @@ void main() {
             );
             final action = tester.getRect(
               find.byKey(const ValueKey('home-connect')),
+            );
+            final button = tester.widget<FilledButton>(
+              find.byKey(const ValueKey('home-connect')),
+            );
+            expect(button.style!.shape!.resolve({}), isA<CircleBorder>());
+            expect(action.width, closeTo(action.height, .1));
+            final caption = find.text(
+              bridge.connected ? 'Отключить' : 'Подключиться',
+            );
+            expect(
+              tester.getRect(caption).center.dy,
+              greaterThan(action.bottom),
             );
             expect(action.center.dx, closeTo(planet.center.dx, 0.1));
             expect(action.center.dy, closeTo(planet.center.dy, 0.1));
@@ -1445,18 +1674,19 @@ void main() {
         expect(find.byKey(ValueKey('home-service-row-$tag')), findsNothing);
       }
       expect(bridge.policyWrites, 0);
-      await _tap(tester, 'toggle-home-route-services');
+      await _tap(tester, 'routing-tab-protected');
       expect(find.byKey(const ValueKey('service-search')), findsNothing);
-      await _tap(tester, 'toggle-home-route-services');
+      await _tap(tester, 'routing-tab-apps');
       await tester.enterText(
         find.byKey(const ValueKey('service-search')),
-        'google',
+        'twitch',
       );
       await tester.pump();
-      await _tap(tester, 'home-service-row-google');
-      expect(find.byKey(const ValueKey('pin-service-google')), findsOneWidget);
+      await _tap(tester, 'home-service-row-twitch');
+      expect(find.byKey(const ValueKey('pin-service-twitch')), findsOneWidget);
       await openSection(tester, 'settings');
-      await _tap(tester, 'link-vpn-only-services');
+      await _tap(tester, 'link-manual-routing');
+      await _tap(tester, 'routing-tab-protected');
       for (final tag in ['openai', 'claude', 'ai-other']) {
         expect(find.byKey(ValueKey('vpn-only-$tag')), findsOneWidget);
       }
@@ -1802,15 +2032,14 @@ void main() {
     }
     expect(
       tester
-          .widget<OutlinedButton>(
-            find.byKey(const ValueKey('home-routing-all-vpn')),
-          )
-          .onPressed,
+          .widget<Semantics>(find.byKey(const ValueKey('routing-mode-toggle')))
+          .properties
+          .onTap,
       isNotNull,
     );
     await _tap(tester, 'service-route-youtube-direct');
     expect(bridge.policyWrites, 1);
-    await _tap(tester, 'home-routing-all-vpn');
+    await _tap(tester, 'routing-mode-toggle');
     expect((await bridge.routingMode())['mode'], 'all_traffic');
     expect(bridge.connected, isTrue);
     expect(bridge.toggles, 0);
@@ -1833,9 +2062,13 @@ void main() {
     tester,
   ) async {
     final bridge = _HomeBridge();
-    await _pumpHome(tester, bridge, size: const Size(700, 500));
-    await _tap(tester, 'toggle-home-route-services');
-    await _tap(tester, 'toggle-home-route-services');
+    await _pumpHome(
+      tester,
+      bridge..connected = true,
+      size: const Size(700, 500),
+    );
+    await _tap(tester, 'routing-tab-protected');
+    await _tap(tester, 'routing-tab-apps');
     expect(find.byKey(const ValueKey('home-connect')), findsOneWidget);
     await _tap(tester, 'nav-settings');
     await _tap(tester, 'nav-app-settings');
@@ -1867,13 +2100,158 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Network memory uses the current backend snapshot without edit actions',
+    (tester) async {
+      final bridge = _CatalogBridge();
+      await _pumpHome(tester, bridge, size: const Size(900, 720));
+      await _tap(tester, 'nav-settings');
+      await _tap(tester, 'link-network-memory');
+      expect(find.text('asset.example.org'), findsOneWidget);
+      expect(find.textContaining('24 ч'), findsWidgets);
+      expect(find.byType(SwitchListTile), findsNothing);
+      expect(find.byType(PopupMenuButton<String>), findsNothing);
+      bridge.temporary.clear();
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pump();
+      expect(find.text('Для этой сети записей пока нет'), findsOneWidget);
+    },
+    skip: !Platform.isWindows,
+  );
+
+  testWidgets('Home routing tabs add local entries inline', (tester) async {
+    final bridge = _CatalogBridge();
+    await _pumpHome(tester, bridge, size: const Size(684, 461));
+    await openSection(tester, 'services');
+    await _tap(tester, 'add-local-app');
+    final dialog = find.byType(AlertDialog);
+    await tester.enterText(
+      find.descendant(of: dialog, matching: find.byType(TextField)),
+      r'C:\Programs\demo.exe',
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Сохранить'));
+    await tester.pumpAndSettle();
+    expect(bridge.apps.single['service'], 'user-app-vpn');
+    expect(find.text(r'C:\Programs\demo.exe'), findsOneWidget);
+    await _tap(tester, 'routing-tab-protected');
+    expect(find.text('Добавить сервис'), findsOneWidget);
+    await _tap(tester, 'routing-tab-domains');
+    expect(find.text('Записей в каталоге: 99000'), findsOneWidget);
+    await _tap(tester, 'add-personal-address');
+    await tester.enterText(
+      find.byKey(const ValueKey('personal-address-input')),
+      'example.org',
+    );
+    await _tap(tester, 'save-personal-address');
+    expect(find.text('example.org'), findsOneWidget);
+    expect(find.text('Записей в каталоге: 99001'), findsOneWidget);
+    final remove = find.byTooltip('Удалить адрес');
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    await _tap(tester, 'save-personal-address');
+    expect(bridge.addresses, isEmpty);
+    expect(find.text('Записей в каталоге: 99000'), findsOneWidget);
+    if (Platform.isWindows) {
+      final entry = find.text('Временно через VPN');
+      await tester.ensureVisible(entry);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.text('asset.example.org'), findsOneWidget);
+      final toggle = find.widgetWithText(
+        SwitchListTile,
+        'Автоматически восстанавливать доступ',
+      );
+      await tester.ensureVisible(toggle);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(bridge.recoveryEnabled, isFalse);
+      final actions = find.descendant(
+        of: find.byKey(const ValueKey('temporary-asset.example.org')),
+        matching: find.byType(PopupMenuButton<String>),
+      );
+      await tester.ensureVisible(actions);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Всегда через VPN').last);
+      await tester.pumpAndSettle();
+      expect(bridge.kept, contains('asset.example.org'));
+      expect(bridge.addresses, isNot(contains('asset.example.org')));
+      expect(bridge.temporary, isEmpty);
+      expect(
+        find.text('Для этой сети временных маршрутов нет'),
+        findsOneWidget,
+      );
+    }
+  });
+
+  testWidgets(
+    'Manual lists search the whole catalog and edit an executable binding',
+    (tester) async {
+      final bridge = _CatalogBridge();
+      await bridge.setRoutingMode('all_traffic');
+      await _pumpHome(tester, bridge, size: const Size(1000, 800));
+      await openSection(tester, 'settings');
+      await _tap(tester, 'link-manual-routing');
+      for (final tab in ['apps', 'protected', 'domains']) {
+        expect(find.byKey(ValueKey('routing-tab-$tab')), findsOneWidget);
+      }
+      await _tap(tester, 'routing-tab-domains');
+      expect(find.text('Записей в каталоге: 99000'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'old-match');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+      expect(bridge.queries, ['', 'old-match']);
+      expect(find.text('old-match.example'), findsOneWidget);
+      await _tap(tester, 'routing-tab-apps');
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('add-local-app')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await _tap(tester, 'add-local-app');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      const path = r'C:\Programs\alternative.exe';
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        path,
+      );
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text('Discord').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.widgetWithText(FilledButton, 'Сохранить'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+      expect(bridge.apps.single, {'path': path, 'service': 'discord'});
+      await tester.ensureVisible(find.byTooltip('Удалить привязку'));
+      await tester.tap(find.byTooltip('Удалить привязку'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.widgetWithText(FilledButton, 'Удалить'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(bridge.apps, isEmpty);
+    },
+  );
+
   testWidgets('Only custom VPN services can be added, edited and deleted', (
     tester,
   ) async {
     final bridge = _ProtectedSettingsBridge();
     await _pumpHome(tester, bridge, size: const Size(900, 650));
     await _tap(tester, 'nav-settings');
-    await _tap(tester, 'link-vpn-only-services');
+    await _tap(tester, 'link-manual-routing');
+    await _tap(tester, 'routing-tab-protected');
     await _tap(tester, 'add-custom-vpn-service');
     await tester.enterText(
       find.byKey(const ValueKey('custom-vpn-name')),
@@ -1924,20 +2302,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Android can save all-traffic mode before adding a source', (
-    tester,
-  ) async {
-    debugMobileShellOverride = true;
-    addTearDown(() => debugMobileShellOverride = null);
-    final bridge = _OnboardingBridge();
-    await _pumpHome(tester, bridge, size: const Size(390, 844));
-    await _tap(tester, 'home-routing-all-vpn');
-    expect((await bridge.appConfig())['routingMode'], 'all_traffic');
-    expect(find.byType(VpnSourcesDialog), findsNothing);
-    expect(bridge.personalAdds, 0);
-    expect(bridge.toggles, 0);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'Android can edit all three lists offline without adding a source',
+    (tester) async {
+      debugMobileShellOverride = true;
+      addTearDown(() => debugMobileShellOverride = null);
+      final bridge = _OnboardingBridge();
+      await _pumpHome(tester, bridge, size: const Size(390, 844));
+      expect(find.byKey(const ValueKey('routing-mode-toggle')), findsOneWidget);
+      await openSection(tester, 'manual-routing');
+      for (final tab in ['apps', 'protected', 'domains']) {
+        await _tap(tester, 'routing-tab-$tab');
+      }
+      expect(find.byType(VpnSourcesDialog), findsNothing);
+      expect(bridge.personalAdds, 0);
+      expect(bridge.toggles, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Android add form remains usable with keyboard and large text', (
     tester,
@@ -2014,11 +2396,13 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     final moved = phase();
     expect(moved, greaterThan(first));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     await tester.pump(const Duration(seconds: 1));
     final paused = phase();
     await tester.pump(const Duration(seconds: 2));
     expect(phase(), paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
@@ -2095,7 +2479,9 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 300));
-      if (state == 'drawer-700') await _tap(tester, 'toggle-navigation');
+      if (state == 'drawer-700') {
+        expect(find.byKey(const ValueKey('navigation-rail')), findsOneWidget);
+      }
       if (state == 'settings-700') await _tap(tester, 'nav-settings');
       if (state == 'services-700') await _tap(tester, 'nav-service-settings');
       if (state == 'diagnostics-700') {
@@ -2112,9 +2498,8 @@ void main() {
         final image = await boundary.toImage(pixelRatio: 1);
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         await Directory(captureDir).create(recursive: true);
-        await File(
-          '$captureDir/$state.png',
-        ).writeAsBytes(bytes!.buffer.asUint8List());
+        await File('$captureDir/$state.png')
+            .writeAsBytes(bytes!.buffer.asUint8List());
         image.dispose();
       });
       await tester.pumpWidget(const SizedBox.shrink());

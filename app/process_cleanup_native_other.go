@@ -2,10 +2,10 @@
 
 package main
 
-func resetWindowsSystemProxyNativeForPorts(_ []int) (bool, string, error) {
+func resetStaleDropoPAC() (bool, string, error) {
 	return false, "", nil
 }
 
-func killWindowsDropoManagedSidecarsNative(_ []string, _ []string, _ int) ([]int, error) {
+func killWindowsDropoManagedSidecarsNative(_ []string, _ []string, _ []int) ([]int, error) {
 	return nil, nil
 }

@@ -94,7 +94,8 @@ function New-WindowsInstaller {
     }
     $outputDir = Split-Path -Parent $DestinationExe
     $baseName = [IO.Path]::GetFileNameWithoutExtension($DestinationExe)
-    & $iscc "/DSourceDir=$SourceAppFolder" "/DOutputDir=$outputDir" "/DAppVersion=$PackageVersion" "/DSetupBaseName=$baseName" "/DSetupIconFile=$setupIcon" $script
+    $iconHash = (Get-FileHash -LiteralPath $setupIcon -Algorithm SHA256).Hash.Substring(0, 16)
+    & $iscc "/DShellIconName=dropo-$iconHash.ico" "/DSourceDir=$SourceAppFolder" "/DOutputDir=$outputDir" "/DAppVersion=$PackageVersion" "/DSetupBaseName=$baseName" "/DSetupIconFile=$setupIcon" $script
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
     }

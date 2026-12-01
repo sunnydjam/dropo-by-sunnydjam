@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -199,8 +200,8 @@ func TestBuildConfigWithoutSubscriptionUsesFreeAccess(t *testing.T) {
 	if containsDomainSuffixRouteRule(config, "telegram.org", ServiceBypassGroupTag("telegram")) {
 		t.Fatal("generated config without subscription must not route telegram.org through a fake Telegram bypass group")
 	}
-	if containsDNSDomainSuffixServer(config, "telegram.org", "dns-remote") {
-		t.Fatal("generated config without subscription must not force telegram.org through dns-remote")
+	if !containsDNSDomainSuffixServer(config, "telegram.org", "dns-remote") {
+		t.Fatal("a VPN-policy Telegram DNS request must not resolve directly")
 	}
 	for _, domain := range []string{"youtubei.googleapis.com", "googlevideo.com", "ytstatic.com"} {
 		expectedRoute := NoRouteOutboundTag
@@ -219,11 +220,11 @@ func TestBuildConfigWithoutSubscriptionUsesFreeAccess(t *testing.T) {
 		if tag == "" {
 			t.Fatalf("test fixture has no expected service for %s", domain)
 		}
-		if !containsDomainSuffixRouteRule(config, domain, "direct") {
-			t.Fatalf("generated config does not route %s directly by default", domain)
+		if !containsDomainSuffixRouteRule(config, domain, NoRouteOutboundTag) {
+			t.Fatalf("generated config does not block %s without its default VPN", domain)
 		}
-		if !containsDNSDomainSuffixServer(config, domain, "dns-direct") {
-			t.Fatalf("generated config does not resolve %s through dns-direct", domain)
+		if !containsDNSDomainSuffixServer(config, domain, "dns-remote") {
+			t.Fatalf("generated config does not resolve %s through dns-remote", domain)
 		}
 	}
 	if !containsScopedIPProcessRoute(config, "66.22.192.0/18", "Discord.exe", NoRouteOutboundTag) {
@@ -1055,6 +1056,7 @@ func TestApplyCachedRouteProbeToConfigUsesPersistedSelection(t *testing.T) {
 	basePath := t.TempDir()
 	app := &App{basePath: basePath}
 	report := &routeProbeReport{
+		network:    vpnSourceNetworkKey(),
 		DurationMS: 123,
 		Services: []routeProbeServiceResult{
 			{Tag: "telegram", Name: "Telegram", Success: true, MethodTag: "byedpi-sni", MethodKind: "proxy", MethodLabel: "ByeDPI SNI split", LatencyMS: 41},
@@ -1088,7 +1090,7 @@ func TestApplyCachedRouteProbeToConfigUsesPersistedSelection(t *testing.T) {
 		t.Fatalf("write active config failed: %v", err)
 	}
 
-	applied, fresh, err := app.applyCachedRouteProbeToConfig(configPath, true, []string{"byedpi", "byedpi-sni"})
+	applied, fresh, err := app.applyCachedRouteProbeToConfig(configPath, []string{"byedpi", "byedpi-sni"})
 	if err != nil {
 		t.Fatalf("apply cached route probe failed: %v", err)
 	}
@@ -1122,6 +1124,7 @@ func TestApplyCachedRouteProbeSkipsUnavailableTransparentMethod(t *testing.T) {
 	basePath := t.TempDir()
 	app := &App{basePath: basePath}
 	report := &routeProbeReport{
+		network:    vpnSourceNetworkKey(),
 		DurationMS: 50,
 		Services: []routeProbeServiceResult{
 			{Tag: "telegram", Name: "Telegram", Success: true, MethodTag: "zapret-winws-desync", MethodKind: "transparent", MethodLabel: "zapret2 winws2 desync", LatencyMS: 20},
@@ -1147,7 +1150,7 @@ func TestApplyCachedRouteProbeSkipsUnavailableTransparentMethod(t *testing.T) {
 		t.Fatalf("write active config failed: %v", err)
 	}
 
-	applied, _, err := app.applyCachedRouteProbeToConfig(configPath, true, []string{"byedpi"})
+	applied, _, err := app.applyCachedRouteProbeToConfig(configPath, []string{"byedpi"})
 	if err != nil {
 		t.Fatalf("apply cached route probe failed: %v", err)
 	}
@@ -1298,6 +1301,11 @@ func TestStoredProxyStrategyDoesNotOverrideDefaultZapret(t *testing.T) {
 			makeFreeAccessStrategySelection(FreeAccessService{Tag: "discord", DisplayName: "Discord"}, ByeDPIOutboundTag, "cached-probe", 47),
 		},
 	}
+	strategyFile.Network = vpnSourceNetworkKey()
+	strategyFile.StrategiesVersion = serviceStrategiesVersion()
+	for i := range strategyFile.Services {
+		strategyFile.Services[i].Confirmed = time.Now()
+	}
 	strategyData, err := json.MarshalIndent(strategyFile, "", "  ")
 	if err != nil {
 		t.Fatalf("marshal strategy file failed: %v", err)
@@ -1365,6 +1373,11 @@ func TestStoredVPNStrategyDoesNotOverrideAvailableFreeMethod(t *testing.T) {
 		Services: []freeAccessStrategySelection{
 			makeFreeAccessStrategySelection(FreeAccessService{Tag: "youtube", DisplayName: "YouTube"}, FreeAccessMethodVPN, "manual-probe", 120),
 		},
+	}
+	strategyFile.Network = vpnSourceNetworkKey()
+	strategyFile.StrategiesVersion = serviceStrategiesVersion()
+	for i := range strategyFile.Services {
+		strategyFile.Services[i].Confirmed = time.Now()
 	}
 	strategyData, err := json.MarshalIndent(strategyFile, "", "  ")
 	if err != nil {
@@ -1458,7 +1471,7 @@ func TestApplyServiceFreeFallbackUsesVPNWhenSubscriptionAvailable(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	app.applyServiceFreeFallback("youtube", 3)
+	app.applyServiceFreeFallback(vpnSourceNetworkKey(), "youtube", 3)
 
 	updated, err := readJSONConfig(configPath)
 	if err != nil {
@@ -1499,7 +1512,7 @@ func TestApplyServiceFreeFallbackKeepsExplicitZapretOffVPN(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app.applyServiceFreeFallback("youtube", 3)
+	app.applyServiceFreeFallback(vpnSourceNetworkKey(), "youtube", 3)
 
 	updated, err := readJSONConfig(configPath)
 	if err != nil {
@@ -1545,7 +1558,7 @@ func TestStoredServiceVPNFallbackDoesNotOverrideExplicitZapret(t *testing.T) {
 		},
 	})
 	setTestServiceMethod(t, app.storage, "youtube", FreeAccessMethodZapret)
-	app.cacheServiceMethod("youtube", FreeAccessMethodVPN, "fallback-vpn")
+	app.cacheServiceMethod(vpnSourceNetworkKey(), "youtube", FreeAccessMethodVPN, "fallback-vpn")
 
 	changed, err := app.applyStoredFreeAccessStrategiesToConfig(configPath, []string{ByeDPIOutboundTag})
 	if err != nil {
@@ -2530,7 +2543,7 @@ func TestTunRouteExcludesProxyAndXrayEndpoints(t *testing.T) {
 		},
 	}
 
-	addTunRouteExcludesForProxyEndpoints(config, xrayConfig)
+	addTunRouteExcludesForProxyEndpoints(context.Background(), config, xrayConfig)
 
 	for _, cidr := range []string{
 		"198.51.100.10/32",

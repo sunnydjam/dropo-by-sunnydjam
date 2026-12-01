@@ -2,11 +2,62 @@ package main
 
 import (
 	"net/netip"
+	"runtime"
 	"testing"
 	"time"
 
 	traffic "dropo/trafficorchestrator"
 )
+
+func TestPersonalVPNBindingOverridesZapretCONNECT(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows executable binding")
+	}
+	app := NewApp()
+	app.storage, app.initialized = NewStorage(t.TempDir()), true
+	if err := app.storage.Init(); err != nil {
+		t.Fatal(err)
+	}
+	app.signalInitDone()
+	settings := app.storage.GetAppSettings()
+	settings.RoutingMode = RoutingModeBlockedOnly
+	if err := app.storage.UpdateAppSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	path := `C:\Apps\Test Browser\client.exe`
+	if result := app.SetApplicationBinding("", path, personalAppVPN); !apiResultSucceeded(result) {
+		t.Fatal(result)
+	}
+	plan, err := app.buildNativeTrafficPlan(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Services = append(plan.Services, traffic.ServiceRule{
+		ID: "fixture", DisplayName: "Fixture", DomainSuffixes: []string{"video.example"}, TCPPorts: []int{443},
+	})
+	plan.Routes = append(plan.Routes, traffic.ServiceRoute{ServiceID: "fixture", Kind: traffic.ServiceRouteZapret})
+	scope, err := compileZapretConnectScope(cloneTrafficPlan(plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !scope.allows("video.example", 443) || scope.allows("unrelated.example", 443) {
+		t.Fatal("VPN binding changed the domains accepted by the CONNECT listener")
+	}
+	for _, tc := range []struct {
+		owner string
+		want  traffic.ServiceRouteKind
+	}{
+		{path, traffic.ServiceRouteVPN},
+		{"c:/apps/TEST BROWSER/client.exe", traffic.ServiceRouteVPN},
+		{`C:\Apps\Other Browser\client.exe`, traffic.ServiceRouteZapret},
+		{"client.exe", traffic.ServiceRouteZapret},
+		{"", traffic.ServiceRouteUnavailable},
+	} {
+		if got := scope.ownerRoute(tc.owner); got != tc.want {
+			t.Errorf("CONNECT route for %q = %q, want %q", tc.owner, got, tc.want)
+		}
+	}
+}
 
 func TestZapretConnectScopeAllowsOnlySelectedServicesAndDirectWins(t *testing.T) {
 	plan := traffic.TrafficPlan{

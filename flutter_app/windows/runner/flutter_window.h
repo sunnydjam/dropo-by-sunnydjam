@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "account_session_channel.h"
+#include "resource.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -24,11 +25,16 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void ApplyConnectionIcon(HWND window);
+  int icon_resource_ = IDI_APP_ICON;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> icon_channel_;
+
   // The project to run.
   flutter::DartProject project_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> applications_channel_;
   std::unique_ptr<dropo::AccountSessionChannel> account_session_channel_;
 };
 

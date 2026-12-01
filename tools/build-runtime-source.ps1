@@ -18,7 +18,7 @@ function Assert-RuntimeHash([string]$Path, [string]$Expected) {
         throw "Runtime source checksum mismatch: $Path"
     }
 }
-foreach ($file in @('go.mod', 'go.sum')) {
+foreach ($file in @('go.mod', 'go.sum','recovery.go.txt','domain-cache.go.txt','domain-cache_test.go.txt','recovery-overlay.ps1','recovery_test.go.txt')) {
     Assert-RuntimeHash (Join-Path $moduleRoot $file) $lock.files.$file
 }
 $version = Get-Content -LiteralPath (Join-Path $repo 'version.json') -Raw | ConvertFrom-Json
@@ -79,7 +79,21 @@ try {
     if ($existing -ne $entry.executableSha256) {
         $arguments = @('build', '-mod=readonly', '-trimpath', '-buildvcs=false', "-ldflags=$($entry.ldflags)")
         if ($entry.tags) { $arguments += "-tags=$($entry.tags)" }
-        & go @arguments -o $candidate $entry.package
+        if ($Component -eq 'singbox') {
+            . (Join-Path $moduleRoot 'recovery-overlay.ps1')
+            New-RecoveryOverlay $source.Dir $work
+            Push-Location -LiteralPath $work
+        }
+        try {
+            if ($Component -eq 'singbox') {
+                & go test -mod=readonly ./upstream/route/rule/dropo_domain_cache.go ./upstream/route/rule/dropo_domain_cache_test.go
+                if ($LASTEXITCODE -ne 0) {throw 'Domain matcher cache regression test failed.'}
+                & go test -mod=readonly -run '^TestDropoTrustedTemporaryDomain$' ./upstream/route/dropo_recovery.go ./upstream/route/dropo_recovery_test.go
+                if ($LASTEXITCODE -ne 0) {throw 'Temporary route provenance test failed.'}
+            }
+            & go @arguments -o $candidate $entry.package
+        }
+        finally { if ($Component -eq 'singbox') { Pop-Location } }
         if ($LASTEXITCODE -ne 0) { throw 'Runtime source build failed; installed cache has not been replaced.' }
         Assert-RuntimeHash $candidate $entry.executableSha256
         New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null

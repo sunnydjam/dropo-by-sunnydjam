@@ -18,11 +18,18 @@ No third-party photograph or remote runtime image URL is used.
 - SHA-256: `7c076c237aa555405e17973e2eb187a48711c16d891e0064194703228ee8ffae`.
 - The approved app concept supplied the appearance reference: dark emerald
   terrain and clouds, small warm city lights, thin atmosphere, black space.
-- Windows projects the bundled atlas onto a rotating sphere and lights its warm
-  city layer in every connection state. Android and the Windows rendering
+- Windows projects this atlas for the grayscale offline, muted connecting and
+  carmine error states. Android and the Windows rendering
   fallback use the bundled perspective artwork. There are no runtime downloads.
 - Geographic details and city illumination are artistic approximations, not
   navigational or scientific data.
+
+## Windows connected surface
+
+During takeoff the grayscale surface slowly pulses to at most 18% of the connected color, once per 2.65 seconds. Reduced motion keeps it gray.
+The connected surface adds a screen-space light from the upper left and grades
+the existing relief into blue water, muted green, sand and cloud highlights.
+Cities remain visible on the night side. Disconnect fades at the same longitude.
 
 ## Asset brief
 

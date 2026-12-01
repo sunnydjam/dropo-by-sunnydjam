@@ -5,7 +5,7 @@ const _homeSurface = _atlasSurface;
 const _homeBorder = _atlasBorder;
 const _homeText = Color(0xFFE8F3EF);
 const _homeMuted = Color(0xFFA8BAB5);
-const _homeAccent = Color(0xFF75E3AD);
+const _homeAccent = _atlasMint;
 
 bool _compactDesktopHome(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= 600 &&
@@ -41,7 +41,7 @@ class FreePlanBanner extends StatelessWidget {
             key: const ValueKey('free-plan-turbo'),
             onPressed: onTurbo,
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFC1F5DD),
+              backgroundColor: const Color(0xFFA1F5DD),
               foregroundColor: const Color(0xFF12281F),
               minimumSize: const Size(72, 48),
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
@@ -95,12 +95,12 @@ class FreePlanBanner extends StatelessWidget {
                     width: 32,
                     height: 32,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF203F33),
+                      color: const Color(0xFF183F36),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: const Icon(
                       Icons.bolt_rounded,
-                      color: Color(0xFF9EEBC7),
+                      color: Color(0xFF86F2D4),
                       size: 23,
                     ),
                   ),
@@ -265,8 +265,10 @@ class _HomeConnectionPanel extends StatelessWidget {
     final checking = status.connected && status.sourceVerification == 'pending';
     final failed = status.connected && status.sourceVerification == 'failed';
     final danger =
-        !booting && (!online || status.hasError || operationError || failed);
-    final connected = online && status.connected && !checking && !danger;
+        !booting &&
+        (!online || (status.hasError && !starting) || operationError || failed);
+    final connected =
+        !booting && online && status.connected && !checking && !danger;
     final stopping = disconnecting || status.disconnecting;
     final title = booting
         ? 'Запуск приложения'
@@ -276,11 +278,11 @@ class _HomeConnectionPanel extends StatelessWidget {
         ? 'Не удалось подключиться'
         : checking
         ? 'Проверяем соединение…'
-        : status.hasError || operationError
+        : danger
         ? 'Требуется внимание'
         : stopping
         ? 'Отключение'
-        : status.connecting
+        : starting || status.connecting
         ? 'Подключение'
         : connected
         ? 'Подключено'
@@ -299,7 +301,7 @@ class _HomeConnectionPanel extends StatelessWidget {
         : connected
         ? 'Подключение активно. Доступность сервисов проверяется отдельно.'
         : 'Выберите режим и нажмите «Подключить».';
-    final mode = routingMode == 'all_traffic' ? 'Всё через VPN' : 'По сервисам';
+    final mode = routingMode == 'all_traffic' ? 'Автоматический' : 'Ручное';
     if (atlas) {
       return _AtlasConnectionPanel(
         title: title,
@@ -307,7 +309,10 @@ class _HomeConnectionPanel extends StatelessWidget {
         connected: connected,
         sessionActive: status.connected,
         checking: checking,
-        connecting: !stopping && (starting || status.connecting || checking),
+        connecting:
+            !booting &&
+            !stopping &&
+            (starting || status.connecting || checking),
         animatedScene: animatedScene,
         connectionAttempt: connectionAttempt,
         onLanded: onLanded,
@@ -408,246 +413,6 @@ class _HomeConnectionPanel extends StatelessWidget {
             style: const TextStyle(color: _homeMuted, fontSize: 13),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _HomeRouteControls extends StatelessWidget {
-  const _HomeRouteControls({
-    required this.services,
-    required this.enabled,
-    required this.expanded,
-    required this.routingMode,
-    required this.hasSubscription,
-    required this.connected,
-    required this.onExpandedChanged,
-    required this.onRoutingModeChanged,
-    required this.onPolicyChanged,
-    required this.onZapretStrategyChanged,
-    required this.onAdd,
-    required this.onRemove,
-    this.atlas = false,
-    this.onAllServices,
-    this.summaryOnly = false,
-  });
-
-  final List<RouteService> services;
-  final bool enabled;
-  final bool expanded;
-  final String routingMode;
-  final bool hasSubscription;
-  final bool connected;
-  final ValueChanged<bool> onExpandedChanged;
-  final ValueChanged<String> onRoutingModeChanged;
-  final void Function(RouteService service, String policy) onPolicyChanged;
-  final void Function(RouteService service, String mode, String strategyTag)
-  onZapretStrategyChanged;
-  final VoidCallback? onAdd;
-  final void Function(RouteService service, bool visible) onRemove;
-  final bool atlas;
-  final VoidCallback? onAllServices;
-  final bool summaryOnly;
-
-  @override
-  Widget build(BuildContext context) {
-    final ordered = List<RouteService>.from(services);
-    final primaryOrder = primaryHomeRouteServiceTags.toList();
-    ordered.sort((left, right) {
-      final leftIndex = primaryOrder.indexOf(left.tag);
-      final rightIndex = primaryOrder.indexOf(right.tag);
-      if (leftIndex >= 0 || rightIndex >= 0) {
-        if (leftIndex < 0) return 1;
-        if (rightIndex < 0) return -1;
-        return leftIndex.compareTo(rightIndex);
-      }
-      return left.name.compareTo(right.name);
-    });
-
-    if (atlas) return _AtlasRouteControls(controls: this, services: ordered);
-    return Container(
-      key: const ValueKey('home-route-controls'),
-      width: double.infinity,
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: _homeSurface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _homeBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Режим подключения',
-            style: TextStyle(
-              color: Color(0xFFE8F3EF),
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Flex(
-            direction: MediaQuery.textScalerOf(context).scale(14) > 21
-                ? Axis.vertical
-                : Axis.horizontal,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                fit: FlexFit.loose,
-                child: _HomeRoutingModeButton(
-                  key: const ValueKey('home-routing-selected'),
-                  icon: Icons.account_tree_outlined,
-                  label: 'По сервисам',
-                  selected: routingMode != 'all_traffic',
-                  enabled: enabled,
-                  onPressed: () => onRoutingModeChanged('blocked_only'),
-                ),
-              ),
-              const SizedBox(width: 8, height: 8),
-              Flexible(
-                fit: FlexFit.loose,
-                child: _AccessibleDescription(
-                  message: hasSubscription
-                      ? 'Направить сервисы из списка блокировок и ИИ-сервисы через VPN'
-                      : _isMobileShell
-                      ? 'Сначала добавьте VPN-подписку'
-                      : 'Бесплатный публичный источник или своя подписка',
-                  child: _HomeRoutingModeButton(
-                    key: const ValueKey('home-routing-all-vpn'),
-                    icon: Icons.shield_outlined,
-                    label: 'Всё через VPN',
-                    selected: routingMode == 'all_traffic',
-                    enabled: enabled,
-                    onPressed: () => onRoutingModeChanged('all_traffic'),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            routingMode == 'all_traffic'
-                ? 'Заблокированные сервисы и сервисы с ограничениями для РФ идут через VPN. Остальные сайты открываются напрямую.'
-                : 'Маршруты сервисов и каталоги блокировок. Остальное — напрямую.',
-            style: const TextStyle(
-              color: _homeMuted,
-              fontSize: 13,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 16),
-          const Divider(height: 1, color: _homeBorder),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              const Icon(Icons.alt_route, size: 16, color: Color(0xFF75E3AD)),
-              const SizedBox(width: 7),
-              const Expanded(
-                child: Text(
-                  'Маршруты сервисов',
-                  style: TextStyle(
-                    color: Color(0xFFE8F3EF),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              TextButton(
-                key: const ValueKey('toggle-home-route-services'),
-                onPressed: () => onExpandedChanged(!expanded),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(expanded ? 'Скрыть' : 'Показать'),
-                    const SizedBox(width: 3),
-                    Icon(
-                      expanded ? Icons.expand_less : Icons.expand_more,
-                      size: 18,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (expanded) ...[
-            if (routingMode == 'all_traffic')
-              const Padding(
-                padding: EdgeInsets.fromLTRB(4, 5, 4, 2),
-                child: Text(
-                  'Политики ниже сохранены для режима «По сервисам».',
-                  style: TextStyle(color: Color(0xFFA8BAB5), fontSize: 11),
-                ),
-              ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                key: const ValueKey('add-home-route-service'),
-                onPressed: onAdd,
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text('Добавить сервис'),
-              ),
-            ),
-            ...ordered.map(
-              (service) => _HomeRouteServiceRow(
-                service: service,
-                connected: connected,
-                allTraffic: routingMode == 'all_traffic',
-                enabled: enabled,
-                onPolicyChanged: (policy) => onPolicyChanged(service, policy),
-                onZapretStrategyChanged: (mode, strategyTag) =>
-                    onZapretStrategyChanged(service, mode, strategyTag),
-                onRemove: isPrimaryHomeRouteService(service.tag)
-                    ? null
-                    : () => onRemove(service, false),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _HomeRoutingModeButton extends StatelessWidget {
-  const _HomeRoutingModeButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.enabled,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final bool enabled;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return OutlinedButton.icon(
-      onPressed: enabled ? onPressed : null,
-      icon: Icon(icon, size: 16),
-      label: Text(label, textAlign: TextAlign.center),
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(double.infinity, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-        textStyle: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 14,
-          fontWeight: FontWeight.w700,
-        ),
-        foregroundColor: selected
-            ? const Color(0xFF08140F)
-            : const Color(0xFFD8E4E0),
-        backgroundColor: selected
-            ? const Color(0xFF75E3AD)
-            : Colors.transparent,
-        side: BorderSide(
-          color: selected ? const Color(0xFF75E3AD) : const Color(0xFF3C554E),
-        ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     );
   }
@@ -801,7 +566,7 @@ class _HomeRouteServiceRow extends StatelessWidget {
                   : !connected
                   ? 'Применится при подключении'
                   : allTraffic
-                  ? 'Сейчас действует режим «Всё через VPN»'
+                  ? 'Сейчас действует режим «Автоматический»'
                   : _homeServiceConnectionCaption(service.method),
               style: const TextStyle(
                 color: _homeMuted,
@@ -979,62 +744,6 @@ class _HomeZapretStrategyControls extends StatelessWidget {
                 : null,
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _AddHomeRouteServiceSheet extends StatelessWidget {
-  const _AddHomeRouteServiceSheet({required this.services});
-
-  final List<RouteService> services;
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.72,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(18, 4, 18, 12),
-              child: Text(
-                'Добавить сервис',
-                style: TextStyle(
-                  color: Color(0xFFE8F3EF),
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            Expanded(
-              child: ListView.separated(
-                padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
-                itemCount: services.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 4),
-                itemBuilder: (context, index) {
-                  final service = services[index];
-                  return ListTile(
-                    key: ValueKey('add-home-route-${service.tag}'),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    tileColor: const Color(0xFF172824),
-                    title: Text(
-                      _homeRouteName(service),
-                      style: const TextStyle(color: Color(0xFFE8F3EF)),
-                    ),
-                    trailing: const Icon(Icons.add_circle_outline),
-                    onTap: () => Navigator.of(context).pop(service),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

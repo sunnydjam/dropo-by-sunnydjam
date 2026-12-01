@@ -9,6 +9,8 @@ using dropo::window_geometry::LogicalPixels;
 using dropo::window_geometry::Rect;
 using dropo::window_geometry::SavedPlacement;
 using dropo::window_geometry::ScaleForDpi;
+using dropo::window_geometry::ClientLimits;
+using dropo::window_geometry::ResizeClient;
 using dropo::window_geometry::ValidPlacement;
 
 constexpr bool Equal(Rect a, Rect b) {
@@ -16,6 +18,11 @@ constexpr bool Equal(Rect a, Rect b) {
          a.bottom == b.bottom;
 }
 
+constexpr auto normal = ClientLimits(1920, 1040, 16, 39, 96);
+static_assert(normal.minimum == 200 && normal.maximum == 280);
+static_assert(Equal(ResizeClient({0, 0, 976, 400}, normal, false, false, false), {0, 0, 976, 759}));
+static_assert(Equal(ResizeClient({0, 0, 976, 639}, normal, true, true, true), {160, 0, 976, 639}));
+static_assert(ClientLimits(1280, 680, 22, 56, 144).maximum == 189);
 static_assert(ScaleForDpi(820, 96) == 820);
 static_assert(dropo::window_geometry::InitialClientWidth(820,1)==1200);
 static_assert(dropo::window_geometry::InitialClientHeight(560,1)==820);

@@ -401,12 +401,14 @@ class _GuidedHelpPageState extends State<_GuidedHelpPage> {
 
   @override
   Widget build(BuildContext context) => Align(
-    alignment: Alignment.topCenter,
+    alignment: _isDesktopNavigation ? Alignment.topLeft : Alignment.topCenter,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 620),
       child: ListView(
         key: const ValueKey('guided-help-page'),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: _isDesktopNavigation
+            ? const EdgeInsets.fromLTRB(20, 0, 20, 8)
+            : const EdgeInsets.fromLTRB(12, 8, 12, 8),
         children: [
           const Text(
             'С чем помочь?',
@@ -567,7 +569,7 @@ class _GuidedHelpPageState extends State<_GuidedHelpPage> {
             ? selective
                   ? 'Откройте нужный сервис на главной и проверьте выбранный '
                         'способ подключения: «Напрямую» или «VPN».'
-                  : 'В режиме «Всё через VPN» настройки отдельных сервисов '
+                  : 'В режиме «Автоматический» настройки отдельных сервисов '
                         'не применяются. Проверьте выбранный VPN-источник.'
             : 'Подключение запущено. Проверка поможет понять, отвечают ли тестовые адреса.',
       ),

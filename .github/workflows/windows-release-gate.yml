@@ -38,7 +38,7 @@ jobs:
           # temporary merge commit created only for the pull-request UI.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache-dependency-path: |
@@ -50,7 +50,7 @@ jobs:
             tools/runtime-source/runtime.lock.json
       - uses: ./.github/actions/setup-flutter
         with:
-          flutter-version: "3.47.1"
+          flutter-version: "3.50.1"
           channel: stable
           cache: true
       - name: Install Inno Setup
@@ -102,7 +102,7 @@ jobs:
       - name: Compile WinDivert capture filter with pinned runtime
         shell: powershell
         working-directory: app
-        run: go test ./trafficorchestrator -run '^TestWinDivertCaptureFilterCompilesWithBundledRuntime$' -count=1
+        run: go test ./trafficorchestrator -run '^(TestWinDivertCaptureFilterCompilesWithBundledRuntime|TestOrdinaryMemoRespectsFullIdentityAndPlanRevision)$' -count=1
       - name: Exercise both service routing modes using the packaged runtime
         shell: pwsh
         working-directory: app
@@ -110,7 +110,7 @@ jobs:
           $binaries = @(Get-ChildItem '../release/dropo-*/dropo/resources/bin/sing-box.exe')
           if ($binaries.Count -ne 1) { throw 'Expected one packaged sing-box executable' }
           $env:DROPO_TEST_SINGBOX = $binaries[0].FullName
-          go test -count=1 -v -run '^(TestWindowsServiceRoutingDataplane|TestSelectiveBundledPACAndScopedIPRoutes)$' .
+          go test -count=1 -v -run '^(TestWindowsServiceRoutingDataplane|TestWindowsApplicationUDPRouting|TestSelectiveBundledPACAndScopedIPRoutes|TestRecoveryWindowsDataplane|TestRecoveryHistoryNetworkTTLAndCancellation|TestRecoveryDifferentialProbe|TestRecoveryBoundedAndFenced|TestRecoveryStorageLimitsAndUnknownNetwork)$' .
           if ($LASTEXITCODE -ne 0) { throw 'Windows catalog routing regression' }
       - name: Verify reproducible Windows rebuild
         shell: powershell
@@ -163,7 +163,7 @@ jobs:
             -RequireDefender `
             -InstallSmoke
       - name: Preserve verified Windows packages
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.intent == 'release' && format('dropo-windows-release-{0}-{1}', github.run_id, github.run_attempt) || 'dropo-windows-packages' }}
           path: |

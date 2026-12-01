@@ -248,6 +248,8 @@ type TrafficPlan struct {
 	Routes          []ServiceRoute     `json:"routes,omitempty"`
 	WorkNetworks    []WorkNetworkRule  `json:"workNetworks,omitempty"`
 	DirectRules     []DirectRule       `json:"directRules,omitempty"`
+	// VPNAppPaths are full executable paths explicitly assigned to VPN.
+	VPNAppPaths []string `json:"vpnAppPaths,omitempty"`
 }
 
 // FlowEvidence contains observable properties used to classify a flow.

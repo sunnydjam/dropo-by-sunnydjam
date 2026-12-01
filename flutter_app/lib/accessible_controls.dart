@@ -30,7 +30,6 @@ class _AccessibleIconButton extends IconButton {
     super.mouseCursor,
     super.padding,
     super.color,
-    super.style,
     super.visualDensity,
   }) : super(
          icon: Semantics(label: tooltip, child: icon),

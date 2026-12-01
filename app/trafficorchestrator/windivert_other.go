@@ -26,6 +26,6 @@ func (*WinDivertBackend) Close() error {
 	return nil
 }
 
-func OpenSelectiveWinDivertBackend(string, string, int) (*WinDivertBackend, error) {
+func OpenSelectiveWinDivertBackend(string, string, RelayPorts) (*WinDivertBackend, error) {
 	return nil, errors.New("WinDivert is available only on Windows")
 }

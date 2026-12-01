@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ type NativeTrafficManager struct {
 }
 
 type nativeSelectiveSession struct {
+	pacAddress              string
 	proxyAddress            string
 	catalog                 []traffic.ServiceRule
 	captureProtocolEvidence bool
@@ -113,13 +115,13 @@ func (m *NativeTrafficManager) SuccessfulOpenCount() uint64 {
 // ConfigureSelectiveSession selects the no-TUN Windows path for the next
 // engine open. Configuration is retained across an in-session engine stop so
 // strategy maintenance can restart the same session without widening capture.
-func (m *NativeTrafficManager) ConfigureSelectiveSession(proxyAddress string, catalog []traffic.ServiceRule, captureProtocolEvidence bool) error {
+func (m *NativeTrafficManager) ConfigureSelectiveSession(proxyAddress, pacAddress string, catalog []traffic.ServiceRule, captureProtocolEvidence bool) error {
 	if m == nil {
 		return errors.New("traffic engine manager is nil")
 	}
 	// Compile a representative filter before mutating manager state. The real
 	// relay chooses its port at StartPlan and the exact same builder is rerun.
-	if _, err := traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(catalog, 32000, captureProtocolEvidence, zapretConnectSourcePorts); err != nil {
+	if _, err := traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(catalog, traffic.RelayPorts{TCP: 32000, UDP: 32000}, captureProtocolEvidence, zapretConnectSourcePorts); err != nil {
 		return fmt.Errorf("validate selective capture catalog: %w", err)
 	}
 	m.mu.Lock()
@@ -128,7 +130,7 @@ func (m *NativeTrafficManager) ConfigureSelectiveSession(proxyAddress string, ca
 		return errors.New("cannot change Windows traffic session while the engine is active")
 	}
 	m.selective = &nativeSelectiveSession{
-		proxyAddress:            strings.TrimSpace(proxyAddress),
+		proxyAddress: strings.TrimSpace(proxyAddress), pacAddress: pacAddress,
 		catalog:                 append([]traffic.ServiceRule(nil), catalog...),
 		captureProtocolEvidence: captureProtocolEvidence,
 	}
@@ -140,13 +142,13 @@ func (m *NativeTrafficManager) ConfigureSelectiveSession(proxyAddress string, ca
 func (m *NativeTrafficManager) coversSelectiveSettings(settings GlobalAppSettings) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.engine == nil || m.selective == nil || m.relay == nil {
+	if m.engine == nil || m.selective == nil || m.relay == nil || m.udpRelay == nil {
 		return false
 	}
 	current := m.selective.catalog
 	required := append(append([]traffic.ServiceRule(nil), current...), nativeSelectiveCaptureCatalogForSettings(settings)...)
 	filter := func(rules []traffic.ServiceRule) (string, error) {
-		return traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(rules, m.relay.Port(), m.selective.captureProtocolEvidence, zapretConnectSourcePorts)
+		return traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(rules, traffic.RelayPorts{TCP: m.relay.Port(), UDP: m.udpRelay.Port()}, m.selective.captureProtocolEvidence, zapretConnectSourcePorts)
 	}
 	existing, err := filter(current)
 	if err != nil {
@@ -220,35 +222,7 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.engine != nil {
-		if plan.Revision <= m.plan.Revision {
-			plan.Revision = m.plan.Revision + 1
-		}
-		previous := cloneTrafficPlan(m.plan)
-		overlayChanged := m.selective != nil && !sameSelectiveRoutingOverlay(previous, plan)
-		if err := m.engine.ApplyPlan(plan); err != nil {
-			return err
-		}
-		if overlayChanged {
-			if err := m.zapretProxy.Update(plan); err != nil {
-				m.rollbackSelectivePlan(previous, plan.Revision)
-				return fmt.Errorf("update scoped Zapret CONNECT routing: %w", err)
-			}
-			if err := m.resolver.Update(selectiveNameResolutionPlan{Plan: plan, Directory: m.fakeIPs}); err != nil {
-				m.rollbackSelectivePlan(previous, plan.Revision)
-				_ = m.zapretProxy.Update(previous)
-				return fmt.Errorf("update selective name resolution: %w", err)
-			}
-			if err := m.proxyPAC.Update(plan); err != nil {
-				m.rollbackSelectivePlan(previous, plan.Revision)
-				_ = m.zapretProxy.Update(previous)
-				_ = m.resolver.Update(selectiveNameResolutionPlan{Plan: m.plan, Directory: m.fakeIPs})
-				return fmt.Errorf("update selective PAC routing: %w", err)
-			}
-			m.log(fmt.Sprintf("selective routing overlay updated; VPN domains=%d native-app hosts=%d", m.proxyPAC.DomainCount(), m.resolver.PrimedMappings()))
-		}
-		m.plan = plan
-		m.activeTag = composedStrategyTag
-		return nil
+		return m.applyRunningPlanLocked(plan)
 	}
 	var (
 		processor   *traffic.Processor
@@ -270,7 +244,7 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 		if directoryErr != nil {
 			return fmt.Errorf("compile selective fake-IP directory: %w", directoryErr)
 		}
-		zapretProxy, err = startZapretConnectProxy(plan, m.log)
+		zapretProxy, err = startZapretConnectProxy(plan, m.selective.proxyAddress, m.log)
 		registry := traffic.NewTCPRedirectRegistry()
 		if err == nil {
 			relay, err = traffic.StartTCPRelayWithDialer(registry, func(ctx context.Context, target traffic.TCPRedirectTarget) (net.Conn, error) {
@@ -293,14 +267,10 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 		}
 		if err == nil {
 			udpRegistry := traffic.NewUDPRedirectRegistry()
-			udpRelay, err = traffic.StartUDPRelay(udpRegistry, m.selective.proxyAddress, relay.Port(), m.log)
-			if err != nil {
-				_ = relay.Close()
-				relay = nil
-			}
+			udpRelay, err = traffic.StartUDPRelay(udpRegistry, m.selective.proxyAddress, m.log)
 			var udpRedirector *traffic.UDPPacketRedirector
 			if err == nil {
-				udpRedirector, err = traffic.NewUDPPacketRedirector(udpRegistry, relay.Port())
+				udpRedirector, err = traffic.NewUDPPacketRedirector(udpRegistry, udpRelay.Port())
 			}
 			var redirector *traffic.TCPPacketRedirector
 			if err == nil {
@@ -308,12 +278,13 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 			}
 			if err == nil {
 				var filter string
-				filter, err = traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(m.selective.catalog, relay.Port(), m.selective.captureProtocolEvidence, zapretConnectSourcePorts)
+				ports := traffic.RelayPorts{TCP: relay.Port(), UDP: udpRelay.Port()}
+				filter, err = traffic.BuildSelectiveWinDivertFilterForModeAndZapretProxy(m.selective.catalog, ports, m.selective.captureProtocolEvidence, zapretConnectSourcePorts)
 				if err == nil {
 					processor, err = traffic.NewProcessorWithScopedZapretRuntime(plan, traffic.NewWindowsFlowIdentityResolver(), redirector, udpRedirector, directory, zapretConnectSourcePorts)
 				}
 				if err == nil {
-					backend, err = traffic.OpenSelectiveWinDivertBackend(m.dllPath(), filter, relay.Port())
+					backend, err = traffic.OpenSelectiveWinDivertBackend(m.dllPath(), filter, ports)
 				}
 			}
 		}
@@ -374,7 +345,7 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 			}
 			return fmt.Errorf("prepare selective name resolution: %w", err)
 		}
-		proxyPAC, err = prepareSelectiveProxyRouting(plan, m.selective.proxyAddress, zapretProxy.Address())
+		proxyPAC, err = prepareSelectiveProxyRouting(plan, m.selective.pacAddress, zapretProxy.Address())
 		if err != nil {
 			_ = resolver.Restore()
 			_ = engine.Stop()
@@ -403,7 +374,7 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 	m.openCount++
 	mode := "tun-sidecar"
 	if m.selective != nil {
-		mode = fmt.Sprintf("selective relay=%d scoped_zapret=%s protocol_evidence=%t", relay.Port(), zapretProxy.Address(), m.selective.captureProtocolEvidence)
+		mode = fmt.Sprintf("selective tcp_relay=%d udp_relay=%d scoped_zapret=%s protocol_evidence=%t", relay.Port(), udpRelay.Port(), zapretProxy.Address(), m.selective.captureProtocolEvidence)
 		if resolver != nil {
 			m.log(fmt.Sprintf("selective DNS cache refreshed; primed %d native-app host(s), temporarily disabled %d conflicting hosts mapping(s)", resolver.PrimedMappings(), resolver.DisabledMappings()))
 		}
@@ -412,6 +383,40 @@ func (m *NativeTrafficManager) StartPlan(plan traffic.TrafficPlan) error {
 		}
 	}
 	m.log(fmt.Sprintf("single WinDivert owner active; mode=%s revision=%d services=%d workNetworks=%d", mode, plan.Revision, len(plan.Services), len(plan.WorkNetworks)))
+	return nil
+}
+
+// Caller holds m.mu and has verified an active engine.
+func (m *NativeTrafficManager) applyRunningPlanLocked(plan traffic.TrafficPlan) error {
+	if plan.Revision <= m.plan.Revision {
+		plan.Revision = m.plan.Revision + 1
+	}
+	previous := cloneTrafficPlan(m.plan)
+	overlayChanged := m.selective != nil && !sameSelectiveRoutingOverlay(previous, plan)
+
+	if err := m.engine.ApplyPlan(plan); err != nil {
+		return err
+	}
+	if overlayChanged {
+		if err := m.zapretProxy.Update(plan); err != nil {
+			m.rollbackSelectivePlan(previous, plan.Revision)
+			return fmt.Errorf("update scoped Zapret CONNECT routing: %w", err)
+		}
+		if err := m.resolver.Update(selectiveNameResolutionPlan{Plan: plan, Directory: m.fakeIPs}); err != nil {
+			m.rollbackSelectivePlan(previous, plan.Revision)
+			_ = m.zapretProxy.Update(previous)
+			return fmt.Errorf("update selective name resolution: %w", err)
+		}
+		if err := m.proxyPAC.Update(plan); err != nil {
+			m.rollbackSelectivePlan(previous, plan.Revision)
+			_ = m.zapretProxy.Update(previous)
+			_ = m.resolver.Update(selectiveNameResolutionPlan{Plan: m.plan, Directory: m.fakeIPs})
+			return fmt.Errorf("update selective PAC routing: %w", err)
+		}
+		m.log(fmt.Sprintf("selective routing overlay updated; VPN domains=%d native-app hosts=%d", m.proxyPAC.DomainCount(), m.resolver.PrimedMappings()))
+	}
+	m.plan = plan
+	m.activeTag = composedStrategyTag
 	return nil
 }
 
@@ -600,6 +605,7 @@ func cloneTrafficPlan(plan traffic.TrafficPlan) traffic.TrafficPlan {
 	copyPlan.Routes = append([]traffic.ServiceRoute(nil), plan.Routes...)
 	copyPlan.WorkNetworks = append([]traffic.WorkNetworkRule(nil), plan.WorkNetworks...)
 	copyPlan.DirectRules = append([]traffic.DirectRule(nil), plan.DirectRules...)
+	copyPlan.VPNAppPaths = slices.Clone(plan.VPNAppPaths)
 	return copyPlan
 }
 

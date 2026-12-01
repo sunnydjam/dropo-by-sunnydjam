@@ -1733,3 +1733,14 @@ func TestVPNOnlyIdentitiesFailClosedOnSharedAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectorRejectsAllOptionalTargets(t *testing.T) {
+	request := selectorRequest()
+	request.Targets = request.Targets[1:]
+	request.Targets[0].Optional = true
+	runtime := &fakeSelectorRuntime{}
+	selector, _ := NewSelector(runtime, runtime)
+	if _, err := selector.Select(context.Background(), request); err == nil || runtime.committed != "" {
+		t.Fatal("strategy accepted without a required target")
+	}
+}

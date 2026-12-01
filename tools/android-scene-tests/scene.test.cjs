@@ -61,6 +61,11 @@ async function pageFor(t, {viewport={width:390,height:760}, deviceScaleFactor=1,
   });
   const page = await context.newPage(), errors=[], external=[];
   page.on('pageerror', e => errors.push(e.message));
+  page.on('console', message => {
+    if (message.type() === 'error' && /shader|WebGLProgram/i.test(message.text())) {
+      errors.push(message.text());
+    }
+  });
   await page.route('**/*', async route => {
     const url=route.request().url();
     if (!url.startsWith(origin + '/')) {external.push(url);return route.abort();}
@@ -250,13 +255,13 @@ test('motion preference changes never replay a stale flight or error transition'
 
 test('mascot resources remain the exact approved original green poses', async t => {
   const page=await pageFor(t);
-  const data=await page.evaluate(()=>Object.fromEntries(['waiting','flying','puzzled','rising','pushOff','recovering'].map(k=>[k,window.DropoArt[k]])));
+  const data=await page.evaluate(()=>Object.fromEntries(['waiting','flying','hovering','blink','glasses','peekLift','glide','puzzled','rising','pushOff','recovering'].map(k=>[k,window.DropoArt[k]])));
   for (const [kind,url] of Object.entries(data)) {
-    assert.deepEqual(Buffer.from(url.split(',')[1],'base64'),fs.readFileSync(path.join(assets,'mascot',`droppo_${kind === 'pushOff' ? 'push_off' : kind}.png`)));
+    assert.deepEqual(Buffer.from(url.split(',')[1],'base64'),fs.readFileSync(path.join(assets,'mascot',`droppo_${kind === 'pushOff' ? 'push_off' : kind === 'peekLift' ? 'peek_lift' : kind}.png`)));
   }
 });
 
-for (const file of ['scene.js','art.js','scene.css','vendor/three-0.160.1.min.js']) {
+for (const file of ['scene.js','art.js','scene.css','vendor/three-0.187.0.min.js']) {
   test(`missing ${file} asks Flutter to show native fallback controls`, async t => {
     const page=await pageFor(t,{fault:file});
     await page.waitForFunction(()=>window.sceneMessages.some(x=>x.action==='failed'));
@@ -334,6 +339,25 @@ test('embedded home announces landing once after the orbit on a fast connection'
   assert.equal((await state(page)).hidden, true);
 });
 
+test('fast disconnect keeps the return animation and reconnect controls on the moving Earth', async t => {
+  const page = await pageFor(t);
+  await update(page, {...idle, sharedRouteControls:true, connected:true});
+  await page.waitForFunction(() => document.querySelector('.dp-main').dataset.phase === 'connected');
+  await page.evaluate(() => {
+    window.DropoHome.update({connected:true, disconnecting:true, enabled:false});
+    window.DropoHome.update({connected:false, disconnecting:false, enabled:true});
+  });
+  assert.equal((await state(page)).phase, 'return');
+  await page.waitForFunction(() => {
+    const main = document.querySelector('.dp-main');
+    const hit = document.querySelector('.dp-earth-action'), start = document.querySelector('.dp-start');
+    return main.dataset.phase === 'return' && !start.disabled &&
+      Math.abs(parseFloat(start.style.top) - parseFloat(hit.style.top) - parseFloat(hit.style.height)/2) < 1;
+  });
+  await page.waitForFunction(() => document.querySelector('.dp-main').dataset.phase === 'idle');
+  assert.equal((await state(page)).state, 'idle');
+});
+
 test('dense Android scene uses the original atlas resolution and a transparent full-height surface', async t => {
   const page = await pageFor(t, {viewport:{width:360,height:800}, deviceScaleFactor:3});
   const result = await page.evaluate(async () => {
@@ -351,5 +375,24 @@ test('WebGL1 uploads the atlas and idle mascot at their original texture sizes',
   const page = await pageFor(t, {webGL1:true});
   const sizes = await page.evaluate(() => window.uploadSizes.map(size => size.join('x')));
   assert.ok(sizes.includes('1774x887'), sizes.toString());
-  assert.ok(sizes.includes('640x569'), sizes.toString());
+  const idleSize = await page.evaluate(async () => {
+    const img = new Image(); img.src = window.DropoArt.waiting; await img.decode();
+    return img.naturalWidth + 'x' + img.naturalHeight;
+  });
+  assert.ok(sizes.includes(idleSize), sizes.toString());
+});
+
+test('idle cable hangs from the clipped mascot, sways, and rests with reduced motion', async t => {
+  const page=await pageFor(t);
+  const end=page.locator('.dp-cable > g');
+  const initial=await end.getAttribute('transform');
+  await page.waitForFunction(v=>document.querySelector('.dp-cable > g').getAttribute('transform')!==v,initial);
+  await update(page,{...idle,motion:false});
+  await page.waitForTimeout(100);
+  const still=await end.getAttribute('transform');
+  await page.waitForTimeout(120);
+  assert.equal(await end.getAttribute('transform'),still);
+  assert.equal(await page.locator('.dp-cable .spark:visible').count(),0);
+  await update(page,{...idle,connected:true,motion:false});
+  await page.locator('.dp-cable > g').waitFor({state:'hidden'});
 });

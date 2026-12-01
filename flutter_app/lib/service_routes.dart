@@ -8,12 +8,16 @@ class _FeaturePage extends StatefulWidget {
     required this.icon,
     this.child,
     this.headerAction,
+    this.headerActionAlignment = AlignmentDirectional.centerEnd,
+    this.showTitle = true,
     this.slivers = const [],
   });
   final String title;
+  final bool showTitle;
   final IconData icon;
   final Widget? child;
   final Widget? headerAction;
+  final AlignmentGeometry headerActionAlignment;
   final List<Widget> slivers;
 
   @override
@@ -31,6 +35,7 @@ class _FeaturePageState extends State<_FeaturePage> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, pageConstraints) {
+      final titleInBreadcrumb = _SectionBreadcrumbScope.isPresent(context);
       final compact =
           pageConstraints.maxWidth < 500 ||
           MediaQuery.textScalerOf(context).scale(1) > 1.4;
@@ -39,55 +44,80 @@ class _FeaturePageState extends State<_FeaturePage> {
           pageConstraints.maxHeight >= 160 &&
           MediaQuery.viewInsetsOf(context).bottom == 0;
       final compactAction = Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+        padding: EdgeInsets.fromLTRB(20, _isDesktopNavigation ? 0 : 8, 20, 8),
         child: Align(
-          alignment: Alignment.centerRight,
+          alignment: widget.headerActionAlignment,
           child: widget.headerAction,
         ),
       );
-      final heading = Padding(
-        padding: const EdgeInsets.all(20),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final title = Row(
-              children: [
-                Icon(widget.icon, color: _homeAccent),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    widget.title,
-                    style: TextStyle(
-                      fontSize: pageConstraints.maxWidth < 330
-                          ? 18
-                          : pageConstraints.maxWidth < 500
-                          ? 20
-                          : 24,
-                      fontWeight: FontWeight.w700,
-                      color: _homeText,
-                    ),
-                  ),
-                ),
-              ],
+      final heading = titleInBreadcrumb || !widget.showTitle
+          ? widget.headerAction == null
+                ? const SizedBox.shrink()
+                : compactAction
+          : Padding(
+              padding: EdgeInsets.fromLTRB(20, _isMobileShell ? 20 : 0, 20, 20),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final title = Row(
+                    children: [
+                      Icon(widget.icon, color: _homeAccent),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.title,
+                          style: TextStyle(
+                            fontSize: pageConstraints.maxWidth < 330
+                                ? 18
+                                : pageConstraints.maxWidth < 500
+                                ? 20
+                                : 24,
+                            fontWeight: FontWeight.w700,
+                            color: _homeText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                  if (widget.headerAction == null ||
+                      (compact && _isMobileShell)) {
+                    return title;
+                  }
+                  if (compact) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        title,
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: widget.headerAction!,
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: title),
+                      const SizedBox(width: 12),
+                      widget.headerAction!,
+                    ],
+                  );
+                },
+              ),
             );
-            if (widget.headerAction == null || compact) return title;
-            return Row(
-              children: [
-                Expanded(child: title),
-                const SizedBox(width: 12),
-                widget.headerAction!,
-              ],
-            );
-          },
-        ),
-      );
       final body = Scrollbar(
         controller: scroll,
         child: CustomScrollView(
           controller: scroll,
           slivers: [
-            if (widget.headerAction != null && compact && !pinHeader)
+            if (widget.headerAction != null &&
+                compact &&
+                _isMobileShell &&
+                !pinHeader)
               SliverToBoxAdapter(child: compactAction),
-            if (widget.headerAction == null || compact || !pinHeader)
+            if (widget.headerAction == null ||
+                (compact && _isMobileShell) ||
+                !pinHeader)
               SliverToBoxAdapter(child: heading),
             if (widget.child != null)
               SliverPadding(
@@ -105,7 +135,7 @@ class _FeaturePageState extends State<_FeaturePage> {
             ? body
             : Column(
                 children: [
-                  if (compact) compactAction else heading,
+                  if (compact && _isMobileShell) compactAction else heading,
                   Expanded(child: body),
                 ],
               ),
@@ -161,7 +191,7 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
         !loading &&
         widget.routeSnapshot != null &&
         !identical(oldWidget.routeSnapshot, widget.routeSnapshot)) {
-      services = widget.routeSnapshot!;
+      services = widget.routeSnapshot!.where((s) => !s.vpnOnly).toList();
       loadError = '';
     }
     if (!busy &&
@@ -216,7 +246,7 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
         () => feedback = !routeChange
             ? 'Быстрый список сохранён.'
             : widget.routingMode == 'all_traffic'
-            ? 'Маршрут сохранён. Применится в режиме «По сервисам».'
+            ? 'Маршрут сохранён. Применится в режиме «Ручное».'
             : result['applied'] == true
             ? 'Маршрут применён.'
             : result['restarted'] == true
@@ -247,7 +277,7 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
             .where(
               (s) =>
                   (!pinnedOnly || _pinned(s)) &&
-                  '${_homeRouteName(s)} ${s.tag} ${s.domainSuffixes.join(' ')}'
+                  '${_homeRouteName(s)} ${s.tag} ${s.domainSuffixes.join(' ')} ${s.processNames.join(' ')}'
                       .toLowerCase()
                       .contains(query),
             )
@@ -265,7 +295,7 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
           });
     final enabled = widget.enabled && !busy && !loading && loadError.isEmpty;
     return _FeaturePage(
-      title: 'Сервисы',
+      title: 'Приложения',
       icon: Icons.apps_outlined,
       slivers: [
         SliverPadding(
@@ -281,7 +311,7 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
                 const SizedBox(height: 12),
                 Text(
                   widget.routingMode == 'all_traffic'
-                      ? 'Сейчас выбран режим «Всё через VPN». Индивидуальные маршруты сохраняются для режима выбранных сервисов.'
+                      ? 'Сейчас выбран режим «Автоматический». Индивидуальные маршруты сохраняются для режима выбранных сервисов.'
                       : 'В режиме выбранных сервисов остальные сайты и игры идут напрямую, если не заданы дополнительные правила.',
                   style: const TextStyle(color: _homeText, height: 1.5),
                 ),
@@ -324,17 +354,6 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
                       'Найдено: ${filtered.length}',
                       style: const TextStyle(color: _homeMuted),
                     ),
-                    TextButton.icon(
-                      onPressed: busy
-                          ? null
-                          : () => showDialog<void>(
-                              context: context,
-                              builder: (_) =>
-                                  _RequestServiceDialog(bridge: widget.bridge),
-                            ),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Предложить сервис'),
-                    ),
                   ],
                 ),
                 if (loading || busy) const LinearProgressIndicator(),
@@ -366,7 +385,7 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
                   const Padding(
                     padding: EdgeInsets.all(20),
                     child: Text(
-                      'Сервисы не найдены. Измените поиск или предложите новый сервис.',
+                      'Сервисы не найдены. Измените поиск или добавьте приложение.',
                     ),
                   ),
               ],
@@ -436,11 +455,13 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
                       ),
                     ),
                   ),
+                  if (service.processNames.isNotEmpty)
+                    SelectableText(service.processNames.join(', ')),
                   if (service.tag == 'discord' && !_isMobileShell)
                     const Padding(
                       padding: EdgeInsets.only(top: 6),
                       child: Text(
-                        'Discord: для стабильного voice/video рекомендуется VPN. Zapret — экспериментальный метод, работа голоса не гарантируется.',
+                        'Для звонков и стримов Discord рекомендуется VPN. В браузере Dropo узнаёт Discord по доменам. Если WebRTC соединяется по IP без имени, можно привязать отдельный браузер к Discord. Это охватит все вкладки этого браузера.',
                         style: TextStyle(
                           color: _homeMuted,
                           fontSize: 12,
@@ -471,6 +492,16 @@ class _ServiceRoutesPageState extends State<ServiceRoutesPage> {
                 ],
               );
             },
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          sliver: SliverToBoxAdapter(
+            child: _ApplicationBindingsEditor(
+              bridge: widget.bridge,
+              enabled: enabled,
+              onBusyChanged: widget.onBusyChanged,
+            ),
           ),
         ),
       ],

@@ -79,7 +79,7 @@ func clientQuickCheckServiceTag(name string) string {
 		return "spotify"
 	case value == "twitch":
 		return "twitch"
-	case value == "telegram":
+	case value == "telegram" || strings.HasPrefix(value, "telegram web k"):
 		return "telegram"
 	case value == "signal":
 		return "signal"
@@ -95,7 +95,9 @@ func clientQuickCheckServiceTag(name string) string {
 		return "tiktok"
 	case value == "chatgpt" || value == "openai api":
 		return "openai"
-	case value == "copilot proxy" || value == "cursor api":
+	case value == "claude code api":
+		return "claude"
+	case value == "copilot proxy" || value == "cursor api" || value == "cursor http/2" || value == "gemini api":
 		return "ai-other"
 	case value == "canva":
 		return "canva"
@@ -262,6 +264,12 @@ func (a *App) applyServiceStrategySelection(result routeProbeServiceResult) {
 }
 
 func (a *App) mergeFreeAccessStrategySelection(result routeProbeServiceResult) error {
+	a.serviceStrategyCacheMu.Lock()
+	defer a.serviceStrategyCacheMu.Unlock()
+	network := vpnSourceNetworkKey()
+	if network == "" {
+		return nil
+	}
 	path := a.freeAccessStrategyPath()
 	if path == "" || !result.Success || result.MethodTag == "" {
 		return nil
@@ -272,11 +280,12 @@ func (a *App) mergeFreeAccessStrategySelection(result routeProbeServiceResult) e
 	}
 	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
 		_ = json.Unmarshal(data, &existing)
-		if existing.Version != freeAccessStrategyVersion {
+		if existing.Version != freeAccessStrategyVersion || existing.Network != network || existing.StrategiesVersion != serviceStrategiesVersion() {
 			existing = freeAccessStrategyFile{Version: freeAccessStrategyVersion}
 		}
 	}
 	selection := freeAccessStrategySelection{
+		Confirmed:   time.Now(),
 		Tag:         result.Tag,
 		Name:        result.Name,
 		MethodTag:   result.MethodTag,
@@ -296,6 +305,8 @@ func (a *App) mergeFreeAccessStrategySelection(result routeProbeServiceResult) e
 	if !replaced {
 		existing.Services = append(existing.Services, selection)
 	}
+	existing.Network = network
+	existing.StrategiesVersion = serviceStrategiesVersion()
 	existing.Version = freeAccessStrategyVersion
 	existing.UpdatedAt = time.Now()
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -305,7 +316,7 @@ func (a *App) mergeFreeAccessStrategySelection(result routeProbeServiceResult) e
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	return atomicWriteFile(path, data, 0600)
 }
 
 func findFreeAccessService(tag string) (FreeAccessService, bool) {

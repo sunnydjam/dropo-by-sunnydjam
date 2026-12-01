@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -252,17 +252,17 @@ void main() {
   test('mode explanations never equate a probe with all routed traffic', () {
     const snapshot = VpnResponseSnapshot();
     final selective = snapshot.scopeDescription('blocked_only');
-    expect(selective, contains('«По сервисам»'));
+    expect(selective, contains('«Ручное»'));
     expect(selective, contains('не описывает прямой трафик'));
-    expect(selective, isNot(contains('«Всё через VPN»')));
+    expect(selective, isNot(contains('«Автоматический»')));
     final full = snapshot.scopeDescription('all_traffic');
-    expect(full, contains('«Всё через VPN»'));
+    expect(full, contains('«Автоматический»'));
     expect(full, contains('не проверка всех сайтов'));
-    expect(full, isNot(contains('«По сервисам»')));
+    expect(full, isNot(contains('«Ручное»')));
     final unknown = snapshot.scopeDescription('unknown-mode');
     expect(unknown, contains('только к проверяемому VPN-источнику'));
-    expect(unknown, isNot(contains('«Всё через VPN»')));
-    expect(unknown, isNot(contains('«По сервисам»')));
+    expect(unknown, isNot(contains('«Автоматический»')));
+    expect(unknown, isNot(contains('«Ручное»')));
   });
 
   for (final (state, label, detail) in [
@@ -335,10 +335,8 @@ void main() {
     testWidgets('response and version fit $size scale $scale', (tester) async {
       await _pump(tester, _TelemetryBridge(), size, scale);
       final header = find.byKey(const ValueKey('compact-header'));
-      expect(
-        find.descendant(of: header, matching: find.text('Подключение')),
-        findsNothing,
-      );
+      expect(header, findsNothing);
+      expect(tester.getTopLeft(find.byKey(const ValueKey('home-scroll'))).dy, 0);
       final metric = find.byKey(
         ValueKey(
           size.width >= 1000 ? 'vpn-response-panel' : 'vpn-response-compact',
@@ -399,14 +397,14 @@ void main() {
     expect(
       find.descendant(
         of: explanation,
-        matching: find.textContaining('В режиме «Всё через VPN»'),
+        matching: find.textContaining('В режиме «Автоматический»'),
       ),
       findsOneWidget,
     );
     expect(
       find.descendant(
         of: explanation,
-        matching: find.textContaining('В режиме «По сервисам»'),
+        matching: find.textContaining('В режиме «Ручное»'),
       ),
       findsNothing,
     );

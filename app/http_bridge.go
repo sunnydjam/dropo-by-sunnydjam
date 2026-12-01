@@ -38,8 +38,16 @@ var bridgeCallableMethods = map[string]struct{}{
 	"DeleteProfile":                   {},
 	"DeleteWireGuard":                 {},
 	"DownloadAndInstallUpdate":        {},
+	"SetPersonalAddress":              {},
+	"SetApplicationBinding":           {},
+	"GetApplicationBindings":          {},
+	"SearchBlockedCatalog":            {},
 	"GetAppConfig":                    {},
 	"SetProtectedRouting":             {},
+	"NetworkMemory":                   {},
+	"RouteRecoverySettings":           {},
+	"SetRouteRecovery":                {},
+	"EditRecoveredRoute":              {},
 	"SetCustomVPNService":             {},
 	"GetBypassRouteSummary":           {},
 	"GetCurrentSubscription":          {},
@@ -239,6 +247,9 @@ func newBridgeMux(app *App, token string) http.Handler {
 			return
 		}
 		writeBridgeJSON(w, map[string]interface{}{"success": true})
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
 		go app.FinalizeQuit()
 	})
 

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -18,6 +18,14 @@ class _DelayedSourceBridge extends MockCoreBridge {
   bool externalStarting = false;
   int starts = 0;
   int routeWrites = 0;
+  final modeWrites = <String>[];
+
+  @override
+  Future<Map<String, dynamic>> setRoutingMode(String mode) async {
+    modeWrites.add(mode);
+    return super.setRoutingMode(mode);
+  }
+
   int observedStarting = 0;
 
   @override
@@ -160,20 +168,16 @@ void main() {
   ) async {
     final bridge = _DelayedSourceBridge();
     await _pump(tester, bridge);
-    await _tap(tester, 'toggle-home-route-services');
-    await _tap(tester, 'home-service-row-youtube');
-    final route = find.descendant(
-      of: _key('service-route-youtube-vpn'),
-      matching: find.byType(OutlinedButton),
-    );
-    expect(tester.widget<OutlinedButton>(route).onPressed, isNotNull);
-
+    final modes = _key('routing-mode-toggle');
+    expect(modes.hitTestable(), findsOneWidget);
     final pending = Completer<List<VpnSourceInfo>>();
     bridge.pendingSources = pending;
     await _tap(tester, 'home-connect');
     expect(tester.widget<FilledButton>(_key('home-connect')).onPressed, isNull);
-    expect(tester.widget<OutlinedButton>(route).onPressed, isNull);
-    await _tap(tester, 'service-route-youtube-vpn');
+    expect(modes.hitTestable(), findsOneWidget);
+    expect(_key('routing-tab-apps'), findsNothing);
+    await _tap(tester, 'routing-mode-toggle');
+    expect(bridge.modeWrites, isEmpty);
     expect(bridge.routeWrites, 0);
     await _tap(tester, 'home-connect');
     expect(bridge.starts, 0);
@@ -182,6 +186,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(bridge.starts, 1);
     expect(bridge.connected, isTrue);
+    expect(modes, findsOneWidget);
+    expect(bridge.modeWrites, ['all_traffic']);
     expect(bridge.routeWrites, 0);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

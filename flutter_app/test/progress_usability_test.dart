@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -152,13 +152,13 @@ void main() {
       emitProgress();
       await tester.pumpAndSettle();
       expect(_key('notice-overlay'), findsNothing);
-      await tester.tap(_key('home-routing-selected'));
+      await tester.tap(_key('routing-mode-toggle'));
       await tester.pumpAndSettle();
       expect(_key('notice-overlay'), findsNothing);
       emitProgress();
       await tester.pumpAndSettle();
       expect(_key('route-probe-details'), findsOneWidget);
-      await tester.tap(_key('home-routing-all-vpn'));
+      await tester.tap(_key('routing-mode-toggle'));
       await tester.pumpAndSettle();
       expect(_key('notice-overlay'), findsNothing);
       emitProgress();
@@ -197,7 +197,13 @@ void main() {
       });
       await tester.pump(const Duration(milliseconds: 300));
       final visibleWarning = _expectWarningActuallyVisible(tester);
-      expect(find.textContaining('Discord'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('route-probe-details')),
+          matching: find.textContaining('Discord'),
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('способ 1/3'), findsOneWidget);
       expect(find.textContaining('попытка 2/4'), findsOneWidget);
       await tester.tapAt(visibleWarning);

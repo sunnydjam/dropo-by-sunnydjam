@@ -1,15 +1,16 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Exercise real navigation; legacy service test names open Home's accordion.
+/// Exercise real navigation; service settings open the Applications tab on Home.
 Future<void> openSection(WidgetTester tester, String section) async {
   if (section == 'services' || section == 'service-settings') {
     await openSection(tester, 'home');
-    if (find
-        .byKey(const ValueKey('toggle-home-route-services'))
-        .evaluate()
-        .isEmpty) {
-      final selectedMode = find.byKey(const ValueKey('home-routing-selected'));
+    if (find.byKey(const ValueKey('routing-tab-apps')).evaluate().isEmpty) {
+      final selectedMode = find.byKey(const ValueKey('routing-mode-toggle'));
+      if (find.byKey(const ValueKey('planet-connected')).evaluate().isEmpty) {
+        await openSection(tester, 'manual-routing');
+        return;
+      }
       await tester.ensureVisible(selectedMode);
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(selectedMode);
@@ -17,9 +18,7 @@ Future<void> openSection(WidgetTester tester, String section) async {
       await tester.pump(const Duration(milliseconds: 600));
     }
     if (find.byKey(const ValueKey('service-search')).evaluate().isEmpty) {
-      final disclosure = find.byKey(
-        const ValueKey('toggle-home-route-services'),
-      );
+      final disclosure = find.byKey(const ValueKey('routing-tab-apps'));
       await tester.ensureVisible(disclosure);
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(disclosure);
@@ -39,8 +38,11 @@ Future<void> openSection(WidgetTester tester, String section) async {
   var target = locate();
   if (target.evaluate().isEmpty) {
     if (primary.contains(section)) {
-      await tester.tap(find.byKey(const ValueKey('toggle-navigation')));
+      final toggle = find.byKey(const ValueKey('toggle-navigation'));
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       target = locate();
     } else {
       final parent = switch (section) {
@@ -54,10 +56,17 @@ Future<void> openSection(WidgetTester tester, String section) async {
       await openSection(tester, parent);
       target = locate();
       if (target.evaluate().isEmpty) {
+        final desktopBody = find.byKey(const ValueKey('desktop-section-body'));
+        final scrollables = desktopBody.evaluate().isEmpty
+            ? find.byType(Scrollable)
+            : find.descendant(
+                of: desktopBody,
+                matching: find.byType(Scrollable),
+              );
         await tester.scrollUntilVisible(
           target,
           160,
-          scrollable: find.byType(Scrollable).last,
+          scrollable: scrollables.last,
         );
       }
     }

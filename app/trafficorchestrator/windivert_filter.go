@@ -9,6 +9,14 @@ import (
 	"strings"
 )
 
+type RelayPorts struct {
+	TCP, UDP int
+}
+
+func (p RelayPorts) valid() bool {
+	return p.TCP > 0 && p.TCP <= 65535 && p.UDP > 0 && p.UDP <= 65535
+}
+
 const maxWinDivertFilterLength = 16 * 1024
 
 // winDivertCaptureFilter mirrors the protocol evidence understood by
@@ -72,7 +80,7 @@ func BuildSelectiveWinDivertFilter(services []ServiceRule, relayPort int) (strin
 // process+CIDR catalog. Unrelated TLS/QUIC traffic (Steam, games and other direct
 // applications) never enters user mode.
 func BuildSelectiveWinDivertFilterForMode(services []ServiceRule, relayPort int, captureProtocolEvidence bool) (string, error) {
-	return BuildSelectiveWinDivertFilterForModeAndZapretProxy(services, relayPort, captureProtocolEvidence, PortRange{})
+	return BuildSelectiveWinDivertFilterForModeAndZapretProxy(services, RelayPorts{TCP: relayPort, UDP: relayPort}, captureProtocolEvidence, PortRange{})
 }
 
 // BuildSelectiveWinDivertFilterForModeAndZapretProxy adds one bounded source
@@ -80,9 +88,9 @@ func BuildSelectiveWinDivertFilterForMode(services []ServiceRule, relayPort int,
 // Electron traffic selected by PAC is re-originated from that range, allowing
 // Zapret classification without diverting every unrelated TLS/QUIC handshake
 // on the machine through user mode.
-func BuildSelectiveWinDivertFilterForModeAndZapretProxy(services []ServiceRule, relayPort int, captureProtocolEvidence bool, zapretSourcePorts PortRange) (string, error) {
-	if relayPort < 1 || relayPort > 65535 {
-		return "", errors.New("TCP relay port is outside 1..65535")
+func BuildSelectiveWinDivertFilterForModeAndZapretProxy(services []ServiceRule, ports RelayPorts, captureProtocolEvidence bool, zapretSourcePorts PortRange) (string, error) {
+	if !ports.valid() {
+		return "", errors.New("relay port is outside 1..65535")
 	}
 	if zapretSourcePorts != (PortRange{}) {
 		if zapretSourcePorts.First < 1024 || zapretSourcePorts.Last > 65535 || zapretSourcePorts.First > zapretSourcePorts.Last {
@@ -218,8 +226,8 @@ func BuildSelectiveWinDivertFilterForModeAndZapretProxy(services []ServiceRule, 
 		))
 	}
 	parts = append(parts,
-		fmt.Sprintf("(outbound and !impostor and tcp and tcp.SrcPort == %d)", relayPort),
-		fmt.Sprintf("(outbound and !impostor and udp and udp.SrcPort == %d)", relayPort),
+		fmt.Sprintf("(outbound and !impostor and tcp and tcp.SrcPort == %d)", ports.TCP),
+		fmt.Sprintf("(outbound and !impostor and udp and udp.SrcPort == %d)", ports.UDP),
 		"(outbound and !loopback and !impostor and udp and udp.DstPort == 53)",
 	)
 	parts = append(parts,

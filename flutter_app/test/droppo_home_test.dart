@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,9 +97,8 @@ Future<void> _pumpHome(
           textTheme: ThemeData.dark().textTheme.apply(fontFamily: 'Inter'),
         ),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(scale)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
           child: child!,
         ),
         home: DropoHomePage(bridge: bridge),
@@ -149,9 +148,9 @@ void main() {
     if (const bool.fromEnvironment('DROPO_UI_CAPTURE') && Platform.isWindows) {
       for (final family in ['Consolas', 'monospace']) {
         await (FontLoader(family)..addFont(
-              File(
-                'C:/Windows/Fonts/consola.ttf',
-              ).readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
+              File('C:/Windows/Fonts/consola.ttf')
+                  .readAsBytes()
+                  .then((bytes) => ByteData.sublistView(bytes)),
             ))
             .load();
       }
@@ -172,7 +171,7 @@ void main() {
     ('android', Size(320, 640), 1.6),
   ]) {
     for (final (state, pose) in const [
-      ('connected', 'flying'),
+      ('connected', 'hovering'),
       ('disconnected', 'waiting'),
       ('error', 'puzzled'),
       ('connecting', 'flying'),
@@ -184,13 +183,7 @@ void main() {
           final bridge = _DrOppoBridge(state);
           await _pumpHome(tester, bridge, viewport, scale);
           expect(_key('planet-$state'), findsOneWidget);
-          final expectedPose = platform == 'android' && state == 'connecting'
-              ? 'waiting'
-              : pose;
-          expect(
-            atlasPlanetMascotPoseForTesting(_painter(tester)),
-            expectedPose,
-          );
+          expect(atlasPlanetMascotPoseForTesting(_painter(tester)), pose);
 
           final scene = tester.getRect(_key('atlas-planet-motion'));
           final localMascot = atlasPlanetMascotBoundsForTesting(
@@ -206,14 +199,8 @@ void main() {
             final radius = globe.width * .432;
             expect(localMascot.center.dx, lessThan(globe.center.dx));
             expect(localMascot.center.dy, lessThan(globe.center.dy - radius));
-            // Corners enclosing the entire metal chestpiece, and seated hip.
-            for (final point in const [
-              Offset(.78, .90),
-              Offset(1, .90),
-              Offset(.78, .995),
-              Offset(1, .995),
-              Offset(.24, .95),
-            ]) {
+            // Both ends of the diaphragm sit on the surface in the waiting sprite.
+            for (final point in const [Offset(.74, .92), Offset(.86, .92)]) {
               final pixel =
                   localMascot.topLeft +
                   Offset(
@@ -243,7 +230,8 @@ void main() {
           );
           expect(tester.takeException(), isNull);
 
-          final mode = _key('home-routing-selected');
+          final mode = _key('routing-mode-toggle');
+          expect(mode, findsOneWidget);
           final modeRect = tester.getRect(mode);
           final captureName =
               'droppo-$platform-${viewport.width.toInt()}-$state-$scale';
@@ -292,7 +280,9 @@ void main() {
               'waiting',
             );
             expect(
-              (tester.getRect(action).center - scene.center).distance,
+              (tester.getRect(action).center -
+                      tester.getRect(_key('atlas-planet-motion')).center)
+                  .distance,
               lessThan(0.1),
             );
           }

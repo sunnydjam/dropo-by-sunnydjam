@@ -7,7 +7,7 @@
 ## Сцена подключения Android
 
 Локальная сцена в `flutter_app/assets/android_home/` использует
-[Three.js 0.160.1](https://github.com/mrdoob/three.js/tree/r160) (MIT) и шрифт
+[Three.js 0.187.0](https://github.com/mrdoob/three.js/tree/r187) для WebGL 2, [Three.js 0.160.1 для WebGL 1](https://github.com/mrdoob/three.js/tree/r160) (MIT) и шрифт
 [Caveat](https://github.com/google/fonts/tree/main/ofl/caveat) (SIL OFL 1.1).
 Тексты лицензий находятся рядом с ресурсами в `vendor/`. Inter используется
 из существующего локального набора шрифтов приложения. Все ресурсы входят
@@ -93,18 +93,18 @@ SOFTWARE.
 ## Компоненты Android
 
 Android использует встроенный gomobile bridge: sing-box отвечает за TUN и
-маршрутизацию, а Xray-core 26.10.31 обеспечивает VLESS XHTTP через локальный
+маршрутизацию, а Xray-core 26.11.9 обеспечивает VLESS XHTTP через локальный
 bridge внутри процесса приложения. Windows-исполняемые файлы, shell runtime,
 загрузка исполняемых зависимостей при первом запуске и базы geoip/geosite Xray
 для этого пути не используются.
 
-Закреплённый Go module — `github.com/xtls/xray-core v1.260327.1-0.20261031132019-a4a3dff5b20c`, исходная
-ревизия — `a4a3dff5b20c2faae567b742c172c7b95e75c083`.
+Закреплённый Go module — `github.com/xtls/xray-core v1.260327.1-0.20261109052709-676eaf66f8f0`, исходная
+ревизия — `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`.
 Полный неизменённый текст MPL-2.0 и notice с точной версией и ссылками на
 соответствующий исходный код входят в APK как Flutter assets:
 `assets/licenses/Xray-core-LICENSE.txt` и `assets/licenses/Xray-core-NOTICE.txt`.
-Исходники доступны в [репозитории Xray-core на закреплённой ревизии](https://github.com/XTLS/Xray-core/tree/a4a3dff5b20c2faae567b742c172c7b95e75c083)
-и в [архиве соответствующих исходников](https://github.com/XTLS/Xray-core/archive/a4a3dff5b20c2faae567b742c172c7b95e75c083.tar.gz).
+Исходники доступны в [репозитории Xray-core на закреплённой ревизии](https://github.com/XTLS/Xray-core/tree/676eaf66f8f05d4d558ee7a74b4736623d3feeb9)
+и в [архиве соответствующих исходников](https://github.com/XTLS/Xray-core/archive/676eaf66f8f05d4d558ee7a74b4736623d3feeb9.tar.gz).
 Для строгого завершения VPN-сессии Dropo применяет узкий MPL-2.0 lifecycle patch:
 изолированные HTTP-пулы и отмена XHTTP-запросов вместо общего upstream cache.
 Полные соответствующие изменённые исходники `client.go.txt`, `dialer.go.txt`,

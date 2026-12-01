@@ -5,17 +5,21 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"dropocore/aicatalog"
+	"dropocore/blockedlist"
 	"dropocore/dnspolicy"
 	"dropocore/ownedprofile"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +35,26 @@ func (a *App) getActiveConfigPath() (string, error) {
 	return a.storage.WriteActiveConfigToFile()
 }
 
+func (a *App) writeStartConfig(expected uint64) (string, error) {
+	a.vpnIntentMu.Lock()
+	if !a.vpnStartIntentCurrent(expected) {
+		a.vpnIntentMu.Unlock()
+		return "", context.Canceled
+	}
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	a.endpointLookupCancel = cancel
+	a.vpnIntentMu.Unlock()
+	defer func() { cancel(); a.vpnIntentMu.Lock(); a.endpointLookupCancel = nil; a.vpnIntentMu.Unlock() }()
+	if a.storage == nil {
+		return "", fmt.Errorf("storage not initialized")
+	}
+	return a.storage.writeActiveConfig(ctx)
+}
+
 // GetStatus returns current VPN status
 func (a *App) GetStatus() map[string]interface{} {
 	// Wait for initialization if not completed
@@ -44,7 +68,7 @@ func (a *App) GetStatus() map[string]interface{} {
 	tempLogPath := a.tempLogPath
 	a.mu.Unlock()
 	reconnect := a.vpnReconnectSnapshot()
-	protectedRouterPID, protectedRouterError := a.protectedRouter.status()
+	protectedRouterReady, protectedRouterRedundant, protectedRouterError := a.protectedRouter.status()
 	connecting := starting || reconnect.Active
 	disconnecting := a.vpnStopping.Load()
 	vpnState := "stopped"
@@ -121,7 +145,9 @@ func (a *App) GetStatus() map[string]interface{} {
 		"reconnectReason":           reconnect.Reason,
 		"reconnectProtected":        false,
 		"vpnProtection":             currentVPNProtectionStatus(routingMode),
-		"protectedRoutingReady":     protectedRouterPID != 0,
+		"protectedRoutingReady":     protectedRouterReady,
+		"protectedRoutingRedundant": protectedRouterRedundant,
+		"protectedOfflineRequests":  a.protectedRouter.offlineRequests.Load(),
 		"protectedRoutingError":     protectedRouterError,
 		"hasError":                  hasError,
 		"error":                     fullVPNError,
@@ -181,6 +207,9 @@ func (a *App) Start() map[string]interface{} {
 				"generation": generation,
 			}
 		}
+	}
+	if a.endpointLookupCancel != nil {
+		a.endpointLookupCancel()
 	}
 	if a.sourcePrepareCancel != nil {
 		a.sourcePrepareCancel()
@@ -402,7 +431,10 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 	}
 
 	a.updateBusy(busyID, "Сохраняем рабочий конфиг...")
-	configPath, err := a.getActiveConfigPath()
+	configPath, err := a.writeStartConfig(expectedIntent)
+	if !a.vpnStartIntentCurrent(expectedIntent) {
+		return cancelledVPNStartResult()
+	}
 	if err != nil || configPath == "" {
 		a.hasError.Store(true)
 		UpdateTrayIcon("error")
@@ -463,8 +495,7 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 	}
 	if runtime.GOOS == "windows" && a.storage != nil {
 		settings := a.storage.GetAppSettings()
-		// Selected-services mode must not install a default TUN route. Hide-RU
-		// and all-traffic policies intentionally keep complete TUN coverage.
+		// Manual mode also keeps the selective PAC and native strategy relay.
 		if shouldUseSelectiveWindowsSession(settings) {
 			// With free-access packet strategies disabled, selected services use
 			// only PAC/fake-DNS VPN routing. Avoid capturing unrelated application
@@ -496,7 +527,7 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 	}
 
 	if selectiveWindowsSession {
-		a.writeLog("[NetworkMode] Windows selective startup: proxy-only sing-box + one narrow in-process WinDivert traffic engine")
+		a.writeLog("[NetworkMode] Windows manual startup: application routing + one scoped in-process WinDivert traffic engine")
 	} else {
 		a.writeLog("[NetworkMode] Windows Unified startup: sing-box TUN + one in-process WinDivert traffic engine")
 	}
@@ -529,6 +560,25 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 	// Start sing-box with config for current profile
 	a.updateBusy(busyID, "Запускаем sing-box...")
 	cmd := exec.Command(singboxPath, "run", "-c", configPath)
+
+	recovery, err := a.prepareRecovery(configPath)
+	if err != nil {
+		// Configuration replacement is atomic. An optional history I/O failure
+		// must not disable the protected catalogs or the VPN itself.
+		a.writeLog("Временные маршруты недоступны: " + err.Error())
+		if a.storage != nil {
+			_ = clearRecoverySnapshot(a.storage.GetResourcesPath())
+		}
+	}
+	if recovery != nil {
+		cmd.Env = append(os.Environ(), "DROPO_RECOVERY_SESSION="+recovery.token)
+		defer func() {
+			if !startupSucceeded {
+				_ = recovery.setEnabled(false)
+				recovery.close()
+			}
+		}()
+	}
 
 	// WireGuard is now handled by Native WireGuard Manager, not sing-box
 	// No need for ENABLE_DEPRECATED_WIREGUARD_OUTBOUND
@@ -572,7 +622,7 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 		close(exited)
 	}()
 	go a.logOutput(stdout, "sing-box/out")
-	go a.logOutput(stderr, "sing-box/log")
+	go a.logOutput(stderr, "sing-box/log", recovery)
 	a.updateBusy(busyID, "Проверяем готовность VPN-ядра...")
 	if err := waitForSingBoxReady(a.clashAPIAccessSnapshot(), exited, func() bool {
 		return a.vpnStartIntentCurrent(expectedIntent)
@@ -600,7 +650,11 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 				a.cancelStartedVPNAttempt(cmd, exited)
 				return map[string]interface{}{"success": false, "error": err.Error()}
 			}
-			if err := a.trafficEngine.ConfigureSelectiveSession(proxyAddress, selectiveCaptureCatalog, selectiveProtocolEvidence); err != nil {
+			pacAddress, err := configuredPACAddress(configPath, proxyAddress)
+			if err == nil {
+				err = a.trafficEngine.ConfigureSelectiveSession(proxyAddress, pacAddress, selectiveCaptureCatalog, selectiveProtocolEvidence)
+			}
+			if err != nil {
 				terminateProcessTree(cmd)
 				<-exited
 				a.mu.Lock()
@@ -636,9 +690,8 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 	a.updateBusy(busyID, "Применяем сетевые маршруты...")
 	if err := a.startComposedTransparentEngine(busyID); err != nil {
 		a.writeLog(fmt.Sprintf("[NetworkMode] native traffic engine failed to start: %v", err))
-		// A proxy-only selective session has no TUN fallback. Leaving sing-box
-		// alive here would report a connected state while selected services are
-		// not redirected at all. Fail the whole startup instead.
+		// Manual mode requires its PAC and native strategy relay as well as
+		// the application-aware TUN. Publish readiness only with both active.
 		if selectiveWindowsSession {
 			if a.trafficEngine != nil {
 				a.trafficEngine.Stop()
@@ -722,6 +775,11 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 	a.writeLog("VPN started successfully")
 	a.AddToLogBuffer("VPN запущен")
 	startupSucceeded = true
+	if recovery != nil {
+		recovery.ready.Store(true)
+		a.recovery.Store(recovery)
+		go recovery.monitor()
+	}
 	a.startVPNSourceMonitor()
 	deferDiscordMonitor := false
 	if runtime.GOOS == "windows" && a.storage != nil {
@@ -774,7 +832,7 @@ func (a *App) prepareRoutingConfigForStart(configPath, busyID string) error {
 		}
 	}
 	a.updateBusy(busyID, "Сравниваем бесплатные методы с VPN/VLESS подпиской...")
-	cacheApplied, cacheFresh := false, false
+	cacheApplied := false
 	if hasVPNCandidates, err := configHasVPNProbeCandidates(configPath); err != nil {
 		a.writeLog(fmt.Sprintf("[RouteProbe] failed to inspect VPN candidates before start: %v", err))
 	} else if !hasVPNCandidates {
@@ -786,7 +844,6 @@ func (a *App) prepareRoutingConfigForStart(configPath, busyID string) error {
 			a.writeLog(fmt.Sprintf("[RouteProbe] startup VPN comparison failed: %v", err))
 		} else {
 			cacheApplied = true
-			cacheFresh = true
 			if err := a.saveRouteProbeCache(report); err != nil {
 				a.writeLog(fmt.Sprintf("[RouteProbe] failed to save startup comparison cache: %v", err))
 			}
@@ -799,15 +856,11 @@ func (a *App) prepareRoutingConfigForStart(configPath, busyID string) error {
 	if startupRouteProbeCacheApplyEnabled && !cacheApplied {
 		a.updateBusy(busyID, "Применяем сохраненный подбор маршрутов...")
 		var cacheErr error
-		cacheApplied, cacheFresh, cacheErr = a.applyCachedRouteProbeToConfig(configPath, true, activeFreeAccessTags)
+		cacheApplied, _, cacheErr = a.applyCachedRouteProbeToConfig(configPath, activeFreeAccessTags)
 		if cacheErr != nil {
 			a.writeLog(fmt.Sprintf("[RouteProbe] failed to apply discovery cache: %v", cacheErr))
 		} else if cacheApplied {
-			if cacheFresh {
-				a.writeLog("[RouteProbe] fresh discovery cache applied before start")
-			} else {
-				a.writeLog("[RouteProbe] stale discovery cache applied before start")
-			}
+			a.writeLog("[RouteProbe] fresh discovery cache applied before start")
 		} else {
 			a.writeLog("[RouteProbe] no discovery cache available; starting with resilient outbound groups")
 		}
@@ -840,8 +893,28 @@ func (a *App) writeDeepWindowsProxyFallbackConfig(activeConfigPath string) (stri
 		return "", err
 	}
 
-	removedTun := scopeSelectiveTunToCatalog(config)
-	if removedTun == 0 {
+	// Process ownership is available at TUN ingress even for public addresses
+	// outside every catalog. Keep the existing bounded native strategy filter.
+	requiresOwner := requiresWindowsProcessRouting(config)
+	removedTun := 0
+	if requiresOwner {
+		enableWindowsCatalogIPv6(config)
+		inbounds, _ := config["inbounds"].([]any)
+		for _, raw := range inbounds {
+			in, _ := raw.(map[string]any)
+			if in["type"] == "tun" {
+				in["route_address"] = windowsCatchAllPrefixes(windowsActiveTunPrefixBits)
+				delete(in, "route_address_set")
+				in["strict_route"] = false
+				in["dns_mode"] = "disabled"
+			}
+		}
+	} else {
+		removedTun = scopeSelectiveTunToCatalog(config)
+	}
+	if requiresOwner {
+		a.writeLog("[NetworkMode] manual routing: process-aware IPv4/IPv6 TUN with scoped native strategies")
+	} else if removedTun == 0 {
 		a.writeLog("[NetworkMode] proxy-only fallback config had no TUN inbound to remove")
 	} else {
 		a.writeLog(fmt.Sprintf("[NetworkMode] proxy-only fallback config removed %d TUN inbound(s)", removedTun))
@@ -861,6 +934,13 @@ func (a *App) writeDeepWindowsProxyFallbackConfig(activeConfigPath string) (stri
 	}
 	if err := pinSelectiveVPNInbound(config); err != nil {
 		return "", err
+	}
+	if requiresOwner {
+		port, err := findAvailableTCPPort("127.0.0.1")
+		if err != nil {
+			return "", err
+		}
+		addSelectivePACInbound(config, port)
 	}
 
 	resourcesPath := a.basePath
@@ -888,11 +968,14 @@ func scopeSelectiveTunToCatalog(config map[string]interface{}) int {
 	route, _ := config["route"].(map[string]any)
 	sets, _ := route["rule_set"].([]any)
 	hasCatalog := false
+	captureSets := []string{"refilter-ips"}
 	for _, raw := range sets {
 		rs, _ := raw.(map[string]any)
+		if rs["tag"] == blockedlist.PersonalIPTag {
+			captureSets = append(captureSets, blockedlist.PersonalIPTag)
+		}
 		if rs["tag"] == "refilter-ips" && rs["type"] == "local" {
 			hasCatalog = true
-			break
 		}
 	}
 
@@ -906,7 +989,7 @@ func scopeSelectiveTunToCatalog(config map[string]interface{}) int {
 		inboundMap, ok := inbound.(map[string]interface{})
 		if ok && inboundMap["type"] == "tun" {
 			if hasCatalog {
-				inboundMap["route_address_set"] = []string{"refilter-ips"}
+				inboundMap["route_address_set"] = captureSets
 				// Keep even an empty future rule set from producing a default route.
 				inboundMap["route_address"] = []string{"172.19.0.2/32"}
 				inboundMap["dns_mode"] = "disabled"
@@ -921,6 +1004,15 @@ func scopeSelectiveTunToCatalog(config map[string]interface{}) int {
 	}
 	config["inbounds"] = filtered
 	return removed
+}
+
+func requiresWindowsProcessRouting(config map[string]any) bool {
+	route, _ := config["route"].(map[string]any)
+	rules, _ := route["rules"].([]any)
+	return slices.ContainsFunc(rules, func(raw any) bool {
+		r, _ := raw.(map[string]any)
+		return r["outbound"] != "direct" && (len(interfaceStringSlice(r["process_name"])) > 0 || len(interfaceStringSlice(r["process_path_regex"])) > 0)
+	})
 }
 
 func enableMixedInboundLocalProxy(config map[string]interface{}) bool {
@@ -973,7 +1065,7 @@ func pinSelectiveVPNInbound(config map[string]interface{}) error {
 	}
 	outbounds, _ := config["outbounds"].([]interface{})
 	terminal := NoRouteOutboundTag
-	if outboundTagExists(outbounds, "auto-select") {
+	if protectedLinkUsesVPN(outbounds, "auto-select", map[string]bool{}) {
 		terminal = "auto-select"
 	}
 	if terminal == NoRouteOutboundTag && !outboundTagExists(outbounds, terminal) {
@@ -1009,6 +1101,63 @@ func pinSelectiveVPNInbound(config map[string]interface{}) error {
 	}
 	route["rules"] = append(head, filtered...)
 	return nil
+}
+
+// The native relays use the pinned mixed listener. Browser requests enter on
+// a separate port so sing-box can match the original socket owner before the
+// PAC-selected VPN fallback, including a protected domain opened by a Direct app.
+const selectivePACInbound = "dropo-pac-vpn"
+
+func addSelectivePACInbound(config map[string]any, port int) {
+	inbounds := config["inbounds"].([]any)
+	config["inbounds"] = append(inbounds, map[string]any{"type": "http", "tag": selectivePACInbound, "listen": "127.0.0.1", "listen_port": port})
+	route := config["route"].(map[string]any)
+	rules := route["rules"].([]any)
+	tags := []string{selectivePACInbound}
+	var policy []any
+	for _, raw := range rules {
+		r, _ := raw.(map[string]any)
+		if r["inbound"] != nil {
+			continue
+		}
+		if r["process_name"] != nil || r["process_path_regex"] != nil || isProtectedApplicationRule(r) || slices.Contains(interfaceStringSlice(r["rule_set"]), customVPNRuleSet) || r["ip_is_private"] == true || slices.Equal(interfaceStringSlice(r["domain_suffix"]), LocalDomainSuffixes) {
+			copy := maps.Clone(r)
+			copy["inbound"] = tags
+			policy = append(policy, copy)
+		}
+	}
+	fallback := NoRouteOutboundTag
+	if protectedLinkUsesVPN(config["outbounds"].([]any), "auto-select", map[string]bool{}) {
+		fallback = "auto-select"
+	}
+	if fallback == "auto-select" {
+		dns, _ := config["dns"].(map[string]any)
+		servers, _ := dns["servers"].([]any)
+		for _, raw := range servers {
+			server, _ := raw.(map[string]any)
+			if server["tag"] == "dns-remote" {
+				policy = append(policy, map[string]any{"inbound": tags, "action": "resolve"})
+				break
+			}
+		}
+	}
+	policy = append(policy, map[string]any{"inbound": tags, "outbound": fallback})
+	route["rules"] = append(policy, rules...)
+}
+
+func configuredPACAddress(path, fallback string) (string, error) {
+	config, err := readJSONConfig(path)
+	if err != nil {
+		return "", err
+	}
+	inbounds, _ := config["inbounds"].([]any)
+	for _, raw := range inbounds {
+		r, _ := raw.(map[string]any)
+		if r["tag"] == selectivePACInbound {
+			return net.JoinHostPort("127.0.0.1", strconv.Itoa(mixedInboundPort(r["listen_port"]))), nil
+		}
+	}
+	return fallback, nil
 }
 
 func configuredSelectiveProxyAddress(path string) (string, error) {
@@ -1229,6 +1378,11 @@ func (a *App) handleSingBoxExit(cmd *exec.Cmd, done chan error, exited <-chan er
 	a.mu.Lock()
 	wasStoppedManually := a.stoppedManually
 	isCurrentProcess := a.cmd == cmd
+	if isCurrentProcess {
+		if r := a.recovery.Load(); r != nil {
+			r.suspend()
+		}
+	}
 	if !isCurrentProcess || wasStoppedManually {
 		a.mu.Unlock()
 		if isCurrentProcess && a.trafficStats != nil {
@@ -1401,6 +1555,9 @@ func (a *App) ensureActiveConfigForStart() error {
 			a.writeLog("Active config predates latency-sensitive game direct routing; rebuilding before start")
 			needsRebuild = true
 		}
+		if !needsRebuild && NormalizeRoutingMode(appSettings.RoutingMode) == RoutingModeAllTraffic {
+			migrateCatalogApplications(config)
+		}
 		if !needsRebuild && configNeedsAllTrafficTunnelMigration(config, appSettings.RoutingMode) {
 			a.writeLog("Active config predates full-tunnel selector/DNS isolation; rebuilding before start")
 			needsRebuild = true
@@ -1516,7 +1673,7 @@ func configNeedsAllTrafficTunnelMigration(config map[string]interface{}, mode Ro
 	route, _ := config["route"].(map[string]any)
 	experimental, _ := config["experimental"].(map[string]any)
 	cache, _ := experimental["cache_file"].(map[string]any)
-	return dns["final"] != "dns-direct" || route["final"] != "direct" || !configHasClaudeRoutes(config) || cache["path"] != catalogVPNCacheFile
+	return dns["final"] != "dns-direct" || route["final"] != "direct" || !configHasClaudeRoutes(config) || !hasCatalogApplicationRules(route) || cache["path"] != catalogVPNCacheFile
 }
 
 // configSupportsDiscordRealtimeRouting is the structural migration gate for
@@ -1842,7 +1999,7 @@ func (a *App) autoUpdateSubscriptionBeforeStart(busyID string) error {
 }
 
 // logOutput reads and logs process output
-func (a *App) logOutput(reader io.Reader, prefix string) {
+func (a *App) logOutput(reader io.Reader, prefix string, observers ...*routeRecovery) {
 	a.writeLog(fmt.Sprintf("[%s] Log reader started", prefix))
 
 	// Read the logging preference once up front instead of per line: sing-box at
@@ -1858,6 +2015,9 @@ func (a *App) logOutput(reader io.Reader, prefix string) {
 	scanner.Buffer(make([]byte, 0, 4096), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
+		if len(observers) > 0 && observers[0].event(line) {
+			continue
+		}
 
 		if loggingEnabled {
 			a.writeLog(fmt.Sprintf("[%s] %s", prefix, line))
@@ -1909,6 +2069,9 @@ func (a *App) Stop() map[string]interface{} {
 		return map[string]interface{}{"success": true, "running": false}
 	}
 	a.vpnIntentMu.Lock()
+	if a.endpointLookupCancel != nil {
+		a.endpointLookupCancel()
+	}
 	if a.sourcePrepareCancel != nil {
 		a.sourcePrepareCancel()
 	}
@@ -1964,6 +2127,16 @@ func (a *App) startVPNForReconnect() map[string]interface{} {
 // stopVPN performs one serialized stop. preserveIntent is true only for a
 // transactional reconnect and keeps RestoreVPNOnStartup unchanged.
 func (a *App) stopVPN(preserveIntent bool) map[string]interface{} {
+	if preserveIntent {
+		if r := a.recovery.Load(); r != nil {
+			r.suspend()
+		}
+	} else if r := a.recovery.Swap(nil); r != nil {
+		if err := r.setEnabled(false); err != nil {
+			a.writeLog(err.Error())
+		}
+		r.close()
+	}
 	busyID := a.beginBusyTagged("vpn-disconnect", "Отключаем VPN...")
 	defer a.endBusy(busyID)
 

@@ -338,10 +338,7 @@ func androidServicePolicy(service androidService, policies map[string]string) st
 			return policy
 		}
 	}
-	if service.Tag == "youtube" || service.Tag == "discord" {
-		return androidRoutePolicyVPN
-	}
-	return androidRoutePolicyDirect
+	return androidRoutePolicyVPN
 }
 
 func normalizeAndroidRoutePolicy(value string) string {
@@ -682,6 +679,9 @@ func runAndroidClientQuickCheckWithProbe(readOnly bool, probe func(context.Conte
 					checkCtx, checkClient = vpnCtx, vpnCheck.client
 				}
 				statusCode, errText := probe(checkCtx, checkClient, target)
+				if errText == "" && service.VPNOnly && aicatalog.ProbeForURL(target) == 0 && statusCode >= 400 {
+					errText = fmt.Sprintf("HTTP %d", statusCode)
+				}
 				delayMS := int(time.Since(probeStarted).Milliseconds())
 				result := androidClientQuickCheckResult(service, target, statusCode, errText, delayMS)
 				results[index] = result
@@ -773,6 +773,14 @@ func androidQuickCheckSessionValidLocked(startedAt string, sessionNumber int, wa
 }
 
 func androidServiceHealthTarget(tag string) string {
+	switch tag {
+	case "openai":
+		return aicatalog.OpenAIModelsURL
+	case "claude":
+		return aicatalog.ClaudeModelsURL
+	case "ai-other":
+		return aicatalog.GeminiDiscoveryURL
+	}
 	service, ok := androidServiceByTag(tag)
 	if !ok {
 		return "https://www.gstatic.com/generate_204"
@@ -800,11 +808,19 @@ func probeAndroidService(ctx context.Context, client *http.Client, target string
 		return 0, err.Error()
 	}
 	request.Header.Set("User-Agent", "dropo-android-check/1.0")
+	provider := aicatalog.ProbeForURL(target)
+	provider.Prepare(request)
 	response, err := client.Do(request)
 	if err != nil {
 		return 0, err.Error()
 	}
 	defer response.Body.Close()
+	if provider != 0 {
+		if err := provider.Verify(response); err != nil {
+			return response.StatusCode, err.Error()
+		}
+		return response.StatusCode, ""
+	}
 	_, _ = io.CopyN(io.Discard, response.Body, 4096)
 	if response.StatusCode >= 200 && response.StatusCode < 500 {
 		return response.StatusCode, ""

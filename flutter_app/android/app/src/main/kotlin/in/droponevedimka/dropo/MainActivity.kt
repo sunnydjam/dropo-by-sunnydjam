@@ -78,6 +78,7 @@ class MainActivity : FlutterActivity() {
     private var playReview: PlayReviewClient? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        (application as DropoApplication).onMainScreenOpened(this)
         super.onCreate(savedInstanceState)
         if (repairManagedProfileIfNeeded()) {
             return
@@ -182,6 +183,7 @@ class MainActivity : FlutterActivity() {
         coreExecutor.shutdownNow()
         subscriptionExecutor.shutdownNow()
         super.onDestroy()
+        (application as DropoApplication).onMainScreenClosed(this)
     }
 
     override fun onPause() {
@@ -527,6 +529,23 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Materialize the APK's search lists only when this catalog is opened.
+    private val blockedSearchFiles by lazy {
+        for (name in listOf("domains_all.lst", "ipsum.lst")) {
+            val file = android.util.AtomicFile(java.io.File(filesDir, name))
+            assets.open(name).use { input ->
+                val output = file.startWrite()
+                try {
+                    input.copyTo(output)
+                    file.finishWrite(output)
+                } catch (error: Throwable) {
+                    file.failWrite(output)
+                    throw error
+                }
+            }
+        }
+    }
+
     private fun handleCoreCallInBackground(call: MethodCall): String {
         return when (call.method) {
             "ensureStarted" -> ensureCoreStarted()
@@ -545,7 +564,11 @@ class MainActivity : FlutterActivity() {
                 val method = stringArg(call, "method")
                 val args = stringArg(call, "argsJson", "[]")
                 when (method) {
-                    "SetRoutingMode", "SetAndroidRoutePolicy", "SetFreeAccessServiceMethod", "SetCustomVPNService" ->
+                    "SearchBlockedCatalog" -> {
+                        blockedSearchFiles
+                        Dropoandroid.call(method, args)
+                    }
+                    "SetApplicationBinding", "SetPersonalAddress", "SetRoutingMode", "SetAndroidRoutePolicy", "SetFreeAccessServiceMethod", "SetCustomVPNService" ->
                         DropoVpnService.applyRoutingChange(method, args)
                     else -> Dropoandroid.call(method, args)
                 }
@@ -1121,7 +1144,8 @@ class MainActivity : FlutterActivity() {
             val launcher = getSystemService(LauncherApps::class.java)
                 ?: return DropoSpaceStartResult(false, "LauncherApps service недоступен")
             val activity = launchableActivities(packageName, user)
-                .firstOrNull { it.componentName.className == MainActivity::class.java.name }
+                .firstOrNull { it.componentName.className == MainActivity::class.java.name ||
+                    LauncherMark.entries.any { mark -> mark.activityName == it.componentName.className } }
                 ?: return DropoSpaceStartResult(false, "Приложение dropo не найдено в рабочем профиле")
             launcher.startMainActivity(activity.componentName, user, null, null)
             DropoSpaceStartResult(true)
