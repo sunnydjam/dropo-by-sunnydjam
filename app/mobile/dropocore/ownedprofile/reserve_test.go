@@ -2,6 +2,7 @@ package ownedprofile
 
 import (
 	"dropocore/dnspolicy"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -23,14 +24,14 @@ func TestManagedGroupsKeepPersonalSourcesAndOwnReserveOrder(t *testing.T) {
 	}
 	plan := Candidates(sources, time.Unix(1000, 0))
 	want := []string{"personal",
-		MoscowCandidateID(Boost, XHTTP), MoscowCandidateID(Boost, Reality), MoscowCandidateID(Boost, Hysteria), Boost + "-fi-tcp", Boost + MainSuffix, Boost + ExtraSuffix, Boost + ResidentialSuffix,
-		MoscowCandidateID(Free, XHTTP), MoscowCandidateID(Free, Reality), MoscowCandidateID(Free, Hysteria), Free + "-lv-quic", Free + MainSuffix, Free + ExtraSuffix, Free + ResidentialSuffix,
+		MoscowCandidateID(Boost, XHTTP), MoscowCandidateID(Boost, Reality), MoscowCandidateID(Boost, Hysteria), SecondaryCandidateID(Boost, XHTTP), SecondaryCandidateID(Boost, Reality), SecondaryCandidateID(Boost, Hysteria), Boost + "-fi-tcp", Boost + MainSuffix, Boost + ExtraSuffix, Boost + ResidentialSuffix,
+		MoscowCandidateID(Free, XHTTP), MoscowCandidateID(Free, Reality), MoscowCandidateID(Free, Hysteria), SecondaryCandidateID(Free, XHTTP), SecondaryCandidateID(Free, Reality), SecondaryCandidateID(Free, Hysteria), Free + "-lv-quic", Free + MainSuffix, Free + ExtraSuffix, Free + ResidentialSuffix,
 	}
 	if len(plan) != len(want) {
 		t.Fatalf("expected %d candidates, got %d", len(want), len(plan))
 	}
 	for i, candidate := range plan {
-		if candidate.ID != want[i] || (i >= 1 && i <= 7 && candidate.OwnerID != "turbo") || (i >= 8 && candidate.OwnerID != "free") {
+		if candidate.ID != want[i] || (i >= 1 && i <= 10 && candidate.OwnerID != "turbo") || (i >= 11 && candidate.OwnerID != "free") {
 			t.Fatalf("incorrect candidate ownership or order at index %d", i)
 		}
 	}
@@ -185,6 +186,62 @@ func TestRegionalRoutesAcceptCachedPrimaryAndKeepTierScope(t *testing.T) {
 	for _, bad := range []string{"personal", FreeReserve, Boost} {
 		if len(DirectReserves(bad, reserveTestPrimary, now)) != 0 {
 			t.Fatal("cross-tier or unowned credential accepted")
+		}
+	}
+}
+
+func TestBalancedIngressAndPinnedRegionalEndpoints(t *testing.T) {
+	second := 0
+	for i := 0; i < 4096; i++ {
+		raw := strings.Replace(reserveTestPrimary, "11111111-2222-3333-4444-555555555555", fmt.Sprintf("00000000-0000-4000-8000-%012x", i), 1)
+		if AssignedSecond(raw) {
+			second++
+		}
+		if AssignedSecond(raw) != AssignedSecond(raw+"#renewed") {
+			t.Fatal("unstable assignment")
+		}
+	}
+	if second < 1850 || second > 2250 {
+		t.Fatalf("second ingress assigned %d/4096", second)
+	}
+	for _, tier := range []string{Free, Boost} {
+		primary := reserveTestPrimary
+		if tier == Boost {
+			primary = strings.NewReplacer("%2Ffree", "%2Fboost", "expiry=0", "expiry=4102444800").Replace(primary)
+		}
+		regional := DirectReserves(tier, primary, time.Unix(1000, 0))
+		routes := MoscowReserves(tier, primary, time.Unix(1000, 0))
+		if len(routes) != 6 {
+			t.Fatalf("managed routes %d", len(routes))
+		}
+		for _, r := range routes {
+			if !OnAssignedIngress(r.ID, true) {
+				continue
+			}
+			u, _ := url.Parse(r.URI)
+			if u.Hostname() != SecondaryHostname || u.Query().Get("sni") != SecondaryHostname {
+				t.Fatal("incorrect ingress identity")
+			}
+			var matched bool
+			for _, d := range regional {
+				if d.Ingress != r.Ingress {
+					continue
+				}
+				v, _ := url.Parse(d.URI)
+				q := u.Query()
+				port := regionalEndpointFor(tier).port + 10
+				if r.Ingress == XHTTP {
+					port += 10
+				}
+				matched = u.Port() == fmt.Sprint(port) && u.User.String() == v.User.String() && q.Get("pbk") == v.Query().Get("pbk") && q.Get("sid") == v.Query().Get("sid") && q.Get("path") == v.Query().Get("path") && q.Get("host") == v.Query().Get("host")
+			}
+			if !matched {
+				t.Fatal("changed scoped credentials, endpoint or transport")
+			}
+		}
+		chosen := Candidates([]Source{{ID: "owner", Provider: tier, URI: primary, ManagedIngress: "moscow2-tcp"}}, time.Unix(1000, 0))
+		if len(chosen) != 10 || !chosen[0].Preferred || chosen[0].ID != SecondaryCandidateID(tier, Reality) {
+			t.Fatal("manual bootstrap did not select the exact healthy ingress")
 		}
 	}
 }

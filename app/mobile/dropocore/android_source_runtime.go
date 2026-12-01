@@ -11,6 +11,7 @@ import (
 // A prepared candidate always represents one independent source and exactly
 // its authoritative node. No credentials or remote endpoints cross this API.
 type androidSourceCandidate struct {
+	Assigned  bool   `json:"assigned,omitempty"`
 	Preferred bool   `json:"preferred,omitempty"`
 	ID        string `json:"id"`
 	Tag       string `json:"tag"`

@@ -205,7 +205,7 @@ func changeAndroidSources(method string, args []interface{}) string {
 		if provider := stringArg(args, 0, ""); ownedprofile.IsProvider(provider) {
 			return addOwnedAndroidSource(provider, stringArg(args, 2, ""), boolArg(args, 3, false))
 		}
-		return androidSourceError("Для Dropo Free нужен индивидуальный профиль Латвии.")
+		return androidSourceError("Для Dropo Free нужен индивидуальный профиль Франции.")
 	}
 	mu.Lock()
 	migrateAndroidSourcesLocked()

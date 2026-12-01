@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'navigation_helpers.dart';
 
 const _subscription = SubscriptionInfo(
@@ -17,8 +18,7 @@ const _subscription = SubscriptionInfo(
 const _provider = PublicVpnProviderInfo(
   id: 'test-public',
   name: 'Dropo Free',
-  description:
-      'Бесплатная подписка Dropo. Приоритет можно изменить; доступность и скорость не гарантируются.',
+  description: 'Бесплатная подписка Dropo. Приоритет можно изменить; доступность и скорость не гарантируются.',
   website: 'https://example.com/public',
 );
 
@@ -332,9 +332,8 @@ Future<void> _pumpEditor(
         ),
       ),
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
         child: captureKey == null
             ? child!
             : RepaintBoundary(key: captureKey, child: child!),
@@ -413,9 +412,10 @@ void main() {
       tester,
       find.byKey(const PageStorageKey('source-details-free-id')),
     );
-    expect(find.text('Hysteria 2 / QUIC'), findsNWidgets(2));
-    expect(find.text('Туннель МСК'), findsOneWidget);
-    expect(find.text('Напрямую · Латвия'), findsOneWidget);
+    expect(find.text('Hysteria 2 / QUIC'), findsNWidgets(3));
+    expect(find.text('Туннель МСК 1'), findsOneWidget);
+    expect(find.text('Туннель МСК 2'), findsOneWidget);
+    expect(find.text('Напрямую · Франция'), findsOneWidget);
     expect(find.text('Активен сейчас · Ожидает замера'), findsOneWidget);
     expect(find.textContaining('Финляндия'), findsNothing);
     await _tapVisible(
@@ -428,7 +428,7 @@ void main() {
       find.byKey(const ValueKey('source-reconnect-confirm')),
     );
     expect(bridge.ingressChoices, [
-      ['free-id', 'xhttp'],
+      ['free-id', 'moscow-xhttp'],
     ]);
     expect(
       tester
@@ -470,7 +470,7 @@ void main() {
       tester,
       find.byKey(const PageStorageKey('source-details-turbo-id')),
     );
-    final moscow = find.text('Туннель МСК');
+    final moscow = find.text('Туннель МСК 1');
     final direct = find.text('Напрямую · Финляндия');
     expect(
       tester.getTopLeft(moscow).dy,
@@ -1549,9 +1549,8 @@ void main() {
         final image = await boundary.toImage(pixelRatio: 1);
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         await Directory(directory).create(recursive: true);
-        await File(
-          '$directory/$name.png',
-        ).writeAsBytes(bytes!.buffer.asUint8List());
+        await File('$directory/$name.png')
+            .writeAsBytes(bytes!.buffer.asUint8List());
         image.dispose();
       });
     }

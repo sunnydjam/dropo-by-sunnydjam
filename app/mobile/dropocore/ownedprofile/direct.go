@@ -21,6 +21,10 @@ const latviaPublicKey = "J26jwaXFR_4DrAswgMXV0Z-ME_c6HJc543f06CridSM"
 const latviaShortID = "3613ced3f53e2f97"
 const finlandTLSName = "fi1.dropo.fun"
 const moscowPublicKey = "hOW3VMYbr95p3qB8j508XbSQT3LCCj2zG83MW_3D-hE"
+const SecondaryHostname = "cdn2.droponevedimka.ru"
+const SecondaryIPv4 = "195.133.56.56"
+const SecondaryIPv6 = "2a0d:8480:0:33a::1"
+
 const moscowShortID = "0ad55d50aab7547f"
 
 const (
@@ -57,7 +61,9 @@ func IsManagedReality(server string, port int, network, security, sni, key, shor
 	}
 	for _, tier := range []string{Free, Boost} {
 		e := regionalEndpointFor(tier)
-		if server == e.ip && port == e.port && sni == e.realityName && key == e.realityKey && shortID == e.shortID {
+		direct := server == e.ip && port == e.port && sni == e.realityName
+		second := IsSecondaryEndpoint(server) && port == e.port+10 && sni == SecondaryHostname
+		if (direct || second) && key == e.realityKey && shortID == e.shortID {
 			return true
 		}
 	}
@@ -75,7 +81,19 @@ type Source struct {
 }
 
 func ValidIngress(id, ingress string) bool {
-	return IsPrimary(id) && (ingress == "" || ingress == Hysteria || ingress == Reality || ingress == XHTTP)
+	if !IsPrimary(id) {
+		return false
+	}
+	if ingress == "" {
+		return true
+	}
+	method := strings.TrimPrefix(strings.TrimPrefix(ingress, "moscow2-"), "moscow-")
+	return (method == Hysteria || method == Reality || method == XHTTP) &&
+		(ingress == method || ingress == "moscow-"+method || ingress == "moscow2-"+method)
+}
+
+func PrefersRoute(provider, preference, candidate, method string) bool {
+	return preference != "" && (preference == method || CandidateIngress(provider, candidate) == preference)
 }
 
 func NormalizeIngress(id, ingress string) string {
@@ -120,6 +138,9 @@ func CandidateIngress(provider, candidate string) string {
 		return "residential-xhttp"
 	}
 	for _, method := range []string{Hysteria, Reality, XHTTP} {
+		if candidate == SecondaryCandidateID(provider, method) {
+			return "moscow2-" + method
+		}
 		if candidate == MoscowCandidateID(provider, method) {
 			return "moscow-" + method
 		}
@@ -170,10 +191,33 @@ func MoscowCandidateID(provider, method string) string {
 	return provider + "-moscow-" + method
 }
 
+func SecondaryCandidateID(provider, method string) string {
+	return provider + "-moscow2-" + method
+}
+
+func IsSecondaryEndpoint(server string) bool {
+	return server == SecondaryHostname || server == SecondaryIPv4 || server == SecondaryIPv6
+}
+
+// The server generates an independent, random credential for each installation.
+// Hash only that identity so renewals, status refreshes and retries keep the assignment.
+func AssignedSecond(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return false
+	}
+	sum := sha256.Sum256([]byte("dropo-ingress-assignment-v1:" + strings.ToLower(u.User.Username())))
+	return sum[0]&1 == 1
+}
+
+func OnAssignedIngress(candidate string, second bool) bool {
+	return IsMoscowCandidate(candidate) && strings.Contains(candidate, "-moscow2-") == second
+}
+
 func IsMoscowCandidate(id string) bool {
 	for _, provider := range []string{Free, Boost} {
 		for _, method := range []string{Hysteria, Reality, XHTTP} {
-			if id == MoscowCandidateID(provider, method) {
+			if id == MoscowCandidateID(provider, method) || id == SecondaryCandidateID(provider, method) {
 				return true
 			}
 		}
@@ -199,11 +243,37 @@ func MoscowReserves(id, raw string, now time.Time) []DirectReserve {
 		RawQuery: url.Values{"security": {"reality"}, "sni": {primaryHostname}, "type": {"tcp"}, "encryption": {"none"},
 			"fp": {"chrome"}, "pbk": {moscowPublicKey}, "sid": {moscowShortID}}.Encode()}
 	primary.Host, primary.Fragment = PrimaryIPv4+":443", "Москва · XHTTP"
-	return []DirectReserve{
+	first := []DirectReserve{
 		{ID: MoscowCandidateID(id, XHTTP), Name: primary.Fragment, URI: primary.String(), Ingress: XHTTP},
 		{ID: MoscowCandidateID(id, Reality), Name: tcp.Fragment, URI: tcp.String(), Ingress: Reality},
 		{ID: MoscowCandidateID(id, Hysteria), Name: quic.Fragment, URI: quic.String(), Ingress: Hysteria},
 	}
+	regional := DirectReserves(id, raw, now)
+	second := make([]DirectReserve, 0, len(regional))
+	for _, method := range []string{XHTTP, Reality, Hysteria} {
+		for _, route := range regional {
+			if route.Ingress != method {
+				continue
+			}
+			u, _ := url.Parse(route.URI)
+			publicPort := regionalEndpointFor(id).port + 10
+			if method == XHTTP {
+				publicPort += 10
+			}
+			u.Host = net.JoinHostPort(SecondaryHostname, strconv.Itoa(publicPort))
+			query := u.Query()
+			query.Set("sni", SecondaryHostname)
+			// For XHTTP the encrypted HTTP authority still names the regional handler.
+			u.RawQuery = query.Encode()
+			transport := route.Name[strings.LastIndex(route.Name, " · ")+len(" · "):]
+			u.Fragment = "Москва 2 · " + transport
+			second = append(second, DirectReserve{ID: SecondaryCandidateID(id, method), Name: u.Fragment, URI: u.String(), Ingress: method})
+		}
+	}
+	if AssignedSecond(raw) {
+		return append(second, first...)
+	}
+	return append(first, second...)
 }
 
 func DirectReserves(id, raw string, now time.Time) []DirectReserve {
@@ -250,7 +320,7 @@ func DirectReserves(id, raw string, now time.Time) []DirectReserve {
 func RegionName(id string) string {
 	switch id {
 	case Free:
-		return "Dropo Free · Латвия"
+		return "Dropo Free · Франция"
 	case Boost:
 		return "Dropo Boost · Финляндия"
 	default:

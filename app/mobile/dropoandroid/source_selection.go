@@ -33,6 +33,7 @@ type sourceCandidate struct {
 	Tag       string `json:"tag"`
 	NodeID    string `json:"nodeId"`
 	OwnerID   string `json:"ownerId,omitempty"`
+	Assigned  bool   `json:"assigned,omitempty"`
 	Preferred bool   `json:"preferred,omitempty"`
 }
 
@@ -449,6 +450,12 @@ func rankManagedSourceCandidates(candidates []sourceCandidate, observations []so
 		da, db := delays[a.ID], delays[b.ID]
 		if first, second := a.Preferred && da > 0, b.Preferred && db > 0; first != second {
 			if first {
+				return -1
+			}
+			return 1
+		}
+		if da > 0 && db > 0 && a.Assigned != b.Assigned {
+			if a.Assigned {
 				return -1
 			}
 			return 1

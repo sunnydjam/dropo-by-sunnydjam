@@ -188,5 +188,5 @@ func (a *App) AddManagedVPNSource(providerID, name, uri string, consent bool) ma
 	if ownedprofile.IsProvider(providerID) {
 		return a.addOwnedVPNSource(providerID, uri, consent)
 	}
-	return map[string]interface{}{"success": false, "error": "Для Dropo Free нужен индивидуальный профиль Латвии."}
+	return map[string]interface{}{"success": false, "error": "Для Dropo Free нужен индивидуальный профиль Франции."}
 }

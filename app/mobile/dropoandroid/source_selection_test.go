@@ -276,3 +276,19 @@ func TestManagedMethodsRankOnceThenTryTheNextInSequence(t *testing.T) {
 		t.Fatalf("failover rescored or skipped its next route: %v", tried)
 	}
 }
+
+func TestAssignedIngressOnlyWinsWhenHealthy(t *testing.T) {
+	a := sourceCandidate{ID: "first", OwnerID: "free", NodeID: "1", Assigned: true}
+	b := sourceCandidate{ID: "second", OwnerID: "free", NodeID: "2"}
+	pick := func(firstDelay, secondDelay int) string {
+		rows := []sourceObservation{{SourceID: a.ID, NodeID: a.NodeID, State: "ok", LatencyMS: firstDelay}, {SourceID: b.ID, NodeID: b.NodeID, State: "ok", LatencyMS: secondDelay}}
+		return chooseSourceCandidate(rankManagedSourceCandidates([]sourceCandidate{a, b}, rows, true), rows, false)
+	}
+	if pick(80, 10) != a.ID || pick(0, 10) != b.ID || pick(0, 0) != "" {
+		t.Fatal("availability or stable assignment lost")
+	}
+	b.Preferred = true
+	if pick(80, 90) != b.ID || pick(80, 0) != a.ID {
+		t.Fatal("manual preference bypassed health")
+	}
+}

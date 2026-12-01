@@ -35,7 +35,7 @@ func (a *App) GetVPNSources() map[string]interface{} {
 				ingress = "residential-xhttp"
 			}
 			if ownedprofile.IsMoscowCandidate(source.PublicCatalogID) {
-				ingress = "moscow-" + ingress
+				ingress = ownedprofile.CandidateIngress(owner.PublicCatalogID, source.PublicCatalogID)
 			}
 			if ingress != "" {
 				ingresses[ingress] = sample

@@ -63,6 +63,7 @@ func Move(sources []Source, id string, to int) ([]int, bool) {
 }
 
 type Candidate struct {
+	Assigned         bool
 	Preferred        bool
 	ID, OwnerID, URI string
 	Index            int // -1 for a runtime-only direct reserve.
@@ -88,10 +89,29 @@ func Candidates(sources []Source, now time.Time) []Candidate {
 		if home, ok := ResidentialReserve(primary.Provider, primary.URI, now); ok {
 			routes = append(routes, home)
 		}
+		second := AssignedSecond(primary.URI)
+		start := len(result)
 		for _, route := range routes {
 			if !occupied[route.ID] {
-				result = append(result, Candidate{ID: route.ID, OwnerID: primary.ID, URI: route.URI, Index: -1, Preferred: route.Ingress == preference})
+				result = append(result, Candidate{ID: route.ID, OwnerID: primary.ID, URI: route.URI, Index: -1, Assigned: OnAssignedIngress(route.ID, second), Preferred: PrefersRoute(primary.Provider, preference, route.ID, route.Ingress)})
 			}
+		}
+		// A saved Moscow route also controls the initial selector before probes finish.
+		if preference != "" {
+			moscow := result[start:]
+			end := 0
+			for end < len(moscow) && IsMoscowCandidate(moscow[end].ID) {
+				end++
+			}
+			slices.SortStableFunc(moscow[:end], func(a, b Candidate) int {
+				if a.Preferred == b.Preferred {
+					return 0
+				}
+				if a.Preferred {
+					return -1
+				}
+				return 1
+			})
 		}
 	}
 	return result

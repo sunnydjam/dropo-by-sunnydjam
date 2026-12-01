@@ -26,7 +26,7 @@ const QueryPath = "/dns-query"
 const FinlandHostname = "dropo.fun"
 const FinlandIPv4 = "77.42.65.119"
 const LatviaHostname = "lv1.dropo.fun"
-const LatviaIPv4 = "62.72.20.9"
+const LatviaIPv4 = "189.105.45.91"
 
 var errNameNotFound = errors.New("public DNS name does not exist")
 

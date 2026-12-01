@@ -301,7 +301,7 @@ func buildPreparedAndroidSourcePool(ctx context.Context) string {
 		out := proxyToSingBoxOutbound(node)
 		outbounds = append(outbounds, out)
 		proxyTags = append(proxyTags, node.Tag)
-		candidates = append(candidates, androidSourceCandidate{ID: candidate.ID, Tag: node.Tag, NodeID: androidNodeID(node), OwnerID: candidate.OwnerID, Preferred: candidate.Preferred})
+		candidates = append(candidates, androidSourceCandidate{ID: candidate.ID, Tag: node.Tag, NodeID: androidNodeID(node), OwnerID: candidate.OwnerID, Assigned: candidate.Assigned, Preferred: candidate.Preferred})
 	}
 	if len(candidates) == 0 {
 		return androidSourceError("Включённые источники не содержат выбранных серверов. Обновите подписки или выберите сервер.")
@@ -470,7 +470,11 @@ func proxyToSingBoxOutbound(proxy proxyConfig) map[string]interface{} {
 	if net.ParseIP(proxy.Server) == nil {
 		// Resolving the VPN endpoint through that same VPN would recurse before
 		// it can connect. Keep endpoint bootstrap separate from application DNS.
-		out["domain_resolver"] = map[string]interface{}{"server": "dns-bootstrap", "strategy": "ipv4_only"}
+		strategy := "ipv4_only"
+		if proxy.Server == ownedprofile.SecondaryHostname {
+			strategy = "prefer_ipv4"
+		}
+		out["domain_resolver"] = map[string]interface{}{"server": "dns-bootstrap", "strategy": strategy}
 	}
 	switch proxy.Type {
 	case "vless":

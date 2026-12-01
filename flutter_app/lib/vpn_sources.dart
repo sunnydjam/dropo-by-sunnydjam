@@ -1206,9 +1206,13 @@ class _ManagedSourceRoutes extends StatelessWidget {
     String method,
     String label, {
     required bool moscow,
+    bool second = false,
   }) {
-    final route = moscow ? 'moscow-$method' : method;
-    final selected = moscow && source.managedIngress == method;
+    final route = moscow ? '${second ? 'moscow2' : 'moscow'}-$method' : method;
+    final selected =
+        moscow &&
+        (source.managedIngress == route ||
+            (!second && source.managedIngress == method));
     final current = active && source.activeIngress == route;
     final snapshot = source.ingressResponses[route];
     final observation = snapshot?.observationAt(DateTime.now());
@@ -1243,7 +1247,7 @@ class _ManagedSourceRoutes extends StatelessWidget {
     return ListTile(
       key: ValueKey(
         moscow
-            ? 'source-ingress-${source.id}-$method'
+            ? 'source-ingress-${source.id}-${second ? 'ru2-' : ''}$method'
             : 'source-direct-${source.id}-$method',
       ),
       dense: true,
@@ -1274,7 +1278,7 @@ class _ManagedSourceRoutes extends StatelessWidget {
       selected: selected,
       onTap: !moscow || selected || onPreference == null
           ? null
-          : () => onPreference!(method),
+          : () => onPreference!(route),
     );
   }
 
@@ -1283,7 +1287,7 @@ class _ManagedSourceRoutes extends StatelessWidget {
     final automatic = source.managedIngress.isEmpty;
     final country = turbo
         ? _tr(context, 'Финляндия', 'Finland')
-        : _tr(context, 'Латвия', 'Latvia');
+        : _tr(context, 'Франция', 'France');
     const heading = TextStyle(fontWeight: FontWeight.w700);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1309,9 +1313,13 @@ class _ManagedSourceRoutes extends StatelessWidget {
               : () => onPreference!(''),
         ),
         const SizedBox(height: 6),
-        Text(_tr(context, 'Туннель МСК', 'Moscow tunnel'), style: heading),
+        Text(_tr(context, 'Туннель МСК 1', 'Moscow tunnel 1'), style: heading),
         for (final (method, label) in methods)
           _route(context, method, label, moscow: true),
+        const Divider(height: 18),
+        Text(_tr(context, 'Туннель МСК 2', 'Moscow tunnel 2'), style: heading),
+        for (final (method, label) in methods)
+          _route(context, method, label, moscow: true, second: true),
         const Divider(height: 18),
         Text(
           _tr(context, 'Напрямую · $country', 'Direct · $country'),

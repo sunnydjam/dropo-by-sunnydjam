@@ -16,6 +16,10 @@ func ApplyXHTTPBudget(server string, port int, security, sni, host string, setti
 	regional := false
 	for tier, pool := range map[string]string{Free: "free", Boost: "boost"} {
 		endpoint := regionalEndpointFor(tier)
+		if IsSecondaryEndpoint(server) && port == endpoint.port+20 && sni == SecondaryHostname && host == endpoint.tlsName && path == "/managed/v1/"+pool {
+			regional = true
+			break
+		}
 		if (port == 2446 && server == endpoint.ip || port == 443 && residential.Reserved(server)) && sni == endpoint.tlsName && host == endpoint.tlsName && path == "/managed/v1/"+pool {
 			regional = true
 			break

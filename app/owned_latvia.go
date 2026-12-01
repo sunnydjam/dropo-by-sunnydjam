@@ -32,7 +32,7 @@ func windowsOwnedFamily(id string) string {
 		return strings.TrimSuffix(id, ownedprofile.ResidentialSuffix)
 	}
 	if ownedprofile.IsMoscowCandidate(id) {
-		owner, _, _ := strings.Cut(id, "-moscow-")
+		owner, _, _ := strings.Cut(id, "-moscow")
 		return owner
 	}
 	if isExtraIngress(id) {
@@ -59,8 +59,7 @@ func windowsRouteIngress(provider string) string {
 		return ownedprofile.XHTTP
 	}
 	if ownedprofile.IsMoscowCandidate(provider) {
-		_, method, _ := strings.Cut(provider, "-moscow-")
-		return method
+		return provider[strings.LastIndexByte(provider, '-')+1:]
 	}
 	if isMainIngress(provider) {
 		return ownedprofile.XHTTP
@@ -86,7 +85,7 @@ func windowsRegionalURI(source VPNSource) (string, error) {
 		routes = ownedprofile.MoscowReserves(windowsOwnedFamily(source.PublicCatalogID), source.URI, time.Now())
 	}
 	for _, route := range routes {
-		if route.Ingress == ingress {
+		if route.Ingress == ingress && (!ownedprofile.IsMoscowCandidate(source.PublicCatalogID) || route.ID == source.PublicCatalogID) {
 			return route.URI, nil
 		}
 	}
@@ -198,6 +197,31 @@ func migrateRegionalWindowsSources(p *ProfileData) {
 
 // Each row owns its independently probed routes. A personal subscription keeps
 // only its selected server, and a saved legacy relay never becomes a route.
+func addMissingMoscowSources(p *ProfileData) {
+	present := make(map[string]bool, len(p.VPNSources))
+	for _, source := range p.VPNSources {
+		present[source.PublicCatalogID] = true
+	}
+	for _, owner := range p.VPNSources {
+		if !ownedprofile.IsPrimary(owner.PublicCatalogID) || !present[ownedprofile.MoscowCandidateID(owner.PublicCatalogID, ownedprofile.XHTTP)] {
+			continue
+		}
+		if present[ownedprofile.SecondaryCandidateID(owner.PublicCatalogID, ownedprofile.XHTTP)] &&
+			present[ownedprofile.SecondaryCandidateID(owner.PublicCatalogID, ownedprofile.Reality)] &&
+			present[ownedprofile.SecondaryCandidateID(owner.PublicCatalogID, ownedprofile.Hysteria)] {
+			continue
+		}
+		for _, route := range ownedprofile.MoscowReserves(owner.PublicCatalogID, owner.URI, time.Now()) {
+			if present[route.ID] {
+				continue
+			}
+			p.VPNSources = append(p.VPNSources, VPNSource{ID: nextVPNSourceID(p.VPNSources), Name: route.Name, PublicCatalogID: route.ID, URI: owner.URI, Kind: VPNSourceDirect, Disabled: owner.Disabled})
+			present[route.ID] = true
+			p.SingboxConfig, p.XrayConfig, p.XrayConfigReady = nil, nil, false
+		}
+	}
+}
+
 func windowsSourceGroups(sources []VPNSource) [][]VPNSource {
 	byOwner := make(map[string][]VPNSource, 2)
 	for _, source := range sources {
@@ -241,11 +265,21 @@ func windowsRuntimeSourceGroups(sources []VPNSource) [][]VPNSource {
 				return 1
 			}
 			if preference != "" {
-				preferredLeft, preferredRight := windowsRouteIngress(left.PublicCatalogID) == preference, windowsRouteIngress(right.PublicCatalogID) == preference
+				preferredLeft, preferredRight := ownedprofile.PrefersRoute(owner.PublicCatalogID, preference, left.PublicCatalogID, windowsRouteIngress(left.PublicCatalogID)), ownedprofile.PrefersRoute(owner.PublicCatalogID, preference, right.PublicCatalogID, windowsRouteIngress(right.PublicCatalogID))
 				if preferredLeft && !preferredRight {
 					return -1
 				}
 				if preferredRight && !preferredLeft {
+					return 1
+				}
+			}
+			if moscowLeft && moscowRight {
+				second := ownedprofile.AssignedSecond(owner.URI)
+				leftAssigned := ownedprofile.OnAssignedIngress(left.PublicCatalogID, second)
+				if leftAssigned != ownedprofile.OnAssignedIngress(right.PublicCatalogID, second) {
+					if leftAssigned {
+						return -1
+					}
 					return 1
 				}
 			}

@@ -133,8 +133,8 @@ func (a *App) selectInitialVPNSource(ctx context.Context, generation uint64) {
 	}
 }
 
-func (a *App) managedSourceTags() (map[string]bool, map[string]bool, map[string]bool) {
-	moscow, preferred := map[string]bool{}, map[string]bool{}
+func (a *App) managedSourceTags() (map[string]bool, map[string]int, map[string]bool) {
+	moscow, preferred := map[string]bool{}, map[string]int{}
 	home := map[string]bool{}
 	if a.storage == nil {
 		return moscow, preferred, home
@@ -146,6 +146,7 @@ func (a *App) managedSourceTags() (map[string]bool, map[string]bool, map[string]
 	for _, group := range windowsSourceGroups(profile.VPNSources) {
 		owner := group[0]
 		method := ownedprofile.NormalizeIngress(owner.PublicCatalogID, owner.ManagedIngress)
+		second := ownedprofile.AssignedSecond(owner.URI)
 		for _, route := range group {
 			tag := "vpn-source-" + route.ID
 			if ownedprofile.IsResidential(route.PublicCatalogID) {
@@ -153,9 +154,12 @@ func (a *App) managedSourceTags() (map[string]bool, map[string]bool, map[string]
 			}
 			if ownedprofile.IsMoscowCandidate(route.PublicCatalogID) && !owner.Disabled && !route.Disabled && !ownedSourceExpired(route) {
 				moscow[tag] = true
+				if ownedprofile.OnAssignedIngress(route.PublicCatalogID, second) {
+					preferred[tag]++
+				}
 			}
-			if method != "" && method == windowsRouteIngress(route.PublicCatalogID) {
-				preferred[tag] = true
+			if ownedprofile.PrefersRoute(owner.PublicCatalogID, method, route.PublicCatalogID, windowsRouteIngress(route.PublicCatalogID)) {
+				preferred[tag] += 2
 			}
 		}
 	}
@@ -181,7 +185,7 @@ func partitionManagedGroups(groups [][]string, moscow map[string]bool, omit stri
 	return
 }
 
-func (a *App) measureManagedStage(ctx context.Context, generation uint64, groups [][]string, tags []string, preferred map[string]bool) ([]string, map[string]int) {
+func (a *App) measureManagedStage(ctx context.Context, generation uint64, groups [][]string, tags []string, preferred map[string]int) ([]string, map[string]int) {
 	probeCtx, cancel := context.WithTimeout(ctx, vpnSourceSelectionBudget)
 	defer cancel()
 	delays := make(map[string]int, len(tags))
@@ -197,11 +201,14 @@ func (a *App) measureManagedStage(ctx context.Context, generation uint64, groups
 		sorted := rankVPNSourceLatencies(group, delays)
 		if len(preferred) != 0 {
 			slices.SortStableFunc(sorted, func(a, b string) int {
-				first, second := preferred[a] && delays[a] > 0, preferred[b] && delays[b] > 0
+				if delays[a] <= 0 || delays[b] <= 0 {
+					return 0
+				}
+				first, second := preferred[a], preferred[b]
 				if first == second {
 					return 0
 				}
-				if first {
+				if first > second {
 					return -1
 				}
 				return 1
@@ -260,7 +267,7 @@ func (a *App) selectManagedSourcesInitially(ctx context.Context, generation uint
 	a.commitDirectOrResidential(ctx, generation, append(first, next...), next, delays, emergency, homeTags, preferred)
 }
 
-func (a *App) commitDirectOrResidential(ctx context.Context, generation uint64, order, direct []string, delays map[string]int, home [][]string, homeTags []string, preferred map[string]bool) {
+func (a *App) commitDirectOrResidential(ctx context.Context, generation uint64, order, direct []string, delays map[string]int, home [][]string, homeTags []string, preferred map[string]int) {
 	if a.commitManagedStage(ctx, generation, append(slices.Clone(order), homeTags...), direct, delays, true) || !a.vpnSourceMonitorCurrent(ctx, generation) {
 		return
 	}
