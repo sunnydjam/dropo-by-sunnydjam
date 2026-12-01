@@ -657,9 +657,17 @@ func (a *App) switchConfirmedSource(ctx context.Context, generation uint64, tag 
 		a.vpnSourceMonitorMu.Unlock()
 		return false
 	}
+	previous := a.vpnSourceActive
 	a.vpnSourceActive = tag
 	a.vpnSourceLastSwitch = time.Now()
 	a.vpnSourceMonitorMu.Unlock()
+	if previous != "" && previous != tag {
+		message := a.sourceDisplay(previous) + " → " + a.sourceDisplay(tag)
+		a.writeLog("[VPNSources] Переключено подключение: " + message)
+		if a.storage != nil && a.storage.GetAppSettings().Notifications && !showSystemNotice("Dropo · переключение подключения", message) {
+			a.writeLog("[VPNSources] Системное уведомление недоступно")
+		}
+	}
 	if b, ok := a.vpnSourceProbeBinding(tag); ok {
 		a.storage.rememberSource(b.ProfileID, sourcehistory.Entry{Network: vpnSourceNetworkKey(), Source: tag, Node: b.NodeID})
 	}
@@ -731,4 +739,22 @@ func (a *App) SelectVPNSource(id string) map[string]interface{} {
 	}
 	a.activateVPNSource(tag, true)
 	return map[string]interface{}{"success": true, "source": id}
+}
+
+func (a *App) sourceDisplay(tag string) string {
+	if a.storage != nil {
+		if p, e := a.storage.GetActiveProfile(); e == nil && p != nil {
+			for _, group := range windowsSourceGroups(p.VPNSources) {
+				for _, s := range group {
+					if "vpn-source-"+s.ID == tag {
+						if s.PublicCatalogID != "" {
+							return fmt.Sprintf("%s [%s]", s.Name, s.PublicCatalogID)
+						}
+						return fmt.Sprintf("%s [%s]", s.Name, tag)
+					}
+				}
+			}
+		}
+	}
+	return tag
 }

@@ -119,6 +119,17 @@ jobs:
           $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
           $templatePath = (Resolve-Path ".github/release-notes-template.md").Path
           $notes = [IO.File]::ReadAllText($templatePath, $strictUtf8)
+          $version = [regex]::Escape($tag.TrimStart('v'))
+          $changelog = [IO.File]::ReadAllText((Resolve-Path "release-source/CHANGELOG.md").Path, $strictUtf8)
+          $section = [regex]::Match($changelog, "(?ms)^## (?:v)?$version(?=[ \r\n]|$)[^\n]*\n(?<notes>.*?)(?=^## |\z)")
+          $changes = $section.Groups['notes'].Value.Trim()
+          if (!$changes) {
+            $releaseSha = git -C release-source rev-parse HEAD
+            $previousTag = git describe --tags --abbrev=0 --match 'v[0-9]*' "$releaseSha^" 2>$null
+            $range = if ($previousTag) { "$previousTag..$releaseSha" } else { $releaseSha }
+            $changes = (git log --no-merges --max-count=15 --format="- %s" $range) -join "`n"
+          }
+          $notes = $notes.Replace("{{CHANGELOG}}", $changes)
           $notes = $notes.Replace("{{TAG}}", $tag)
           $notes = $notes.Replace("{{REPOSITORY}}", $repo)
           $installerHashFile = @(Get-ChildItem release-assets -Recurse -File -Filter "dropo-Windows-Setup-x64.exe.sha256")

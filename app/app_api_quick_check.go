@@ -234,25 +234,7 @@ func (a *App) runClientQuickCheck(deep, readOnly bool, serviceCatalog []clientQu
 	}
 	results := make([]clientQuickCheckResult, len(services))
 	directClient := newQuickCheckHTTPClient(nil, settings.CustomVPNServices...)
-	var proxyClient *http.Client
-	if proxyURL != "" {
-		if proxyParsed, err := url.Parse(proxyURL); err == nil {
-			proxyClient = newQuickCheckHTTPClient(http.ProxyURL(proxyParsed))
-			transport := proxyClient.Transport.(*http.Transport)
-			dial := transport.DialContext
-			transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-				conn, err := dial(ctx, network, address)
-				if err != nil {
-					return nil, err
-				}
-				if a.quickCheckVPNCommand() != vpnCommand || !loopbackPeerBelongsTo(conn, vpnCommand.Process.Pid) {
-					conn.Close()
-					return nil, errors.New("VPN probe socket does not belong to the connected session")
-				}
-				return conn, nil
-			}
-		}
-	}
+	proxyClient := a.sessionProbeClient(proxyURL, vpnCommand)
 	zapretProxyAddress := ""
 	zapretUsesTUNPath := false
 	tunZapretDirect := map[string]bool{}
@@ -823,4 +805,30 @@ func (a *App) emitClientQuickCheck(event string, payload interface{}) {
 		return
 	}
 	a.emitEvent(event, payload)
+}
+
+func (a *App) sessionProbeClient(proxyURL string, vpnCommand *exec.Cmd) *http.Client {
+	if vpnCommand == nil || vpnCommand.Process == nil {
+		return nil
+	}
+	var proxyClient *http.Client
+	if proxyURL != "" {
+		if proxyParsed, err := url.Parse(proxyURL); err == nil {
+			proxyClient = newQuickCheckHTTPClient(http.ProxyURL(proxyParsed))
+			transport := proxyClient.Transport.(*http.Transport)
+			dial := transport.DialContext
+			transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				conn, err := dial(ctx, network, address)
+				if err != nil {
+					return nil, err
+				}
+				if a.quickCheckVPNCommand() != vpnCommand || !loopbackPeerBelongsTo(conn, vpnCommand.Process.Pid) {
+					conn.Close()
+					return nil, errors.New("VPN probe socket does not belong to the connected session")
+				}
+				return conn, nil
+			}
+		}
+	}
+	return proxyClient
 }

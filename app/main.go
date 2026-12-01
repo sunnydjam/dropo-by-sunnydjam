@@ -40,6 +40,9 @@ func main() {
 	}
 
 	appInstance = NewApp()
+	if err := appInstance.migrateTemporarySessionLogs(); err != nil {
+		log.Printf("could not migrate all legacy session logs: %v", err)
+	}
 	if err := appInstance.openLogFile(); err != nil {
 		log.Printf("failed to open session log: %v", err)
 	}

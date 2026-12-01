@@ -144,6 +144,7 @@ func (a *App) prepareRecovery(path string) (*routeRecovery, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.trace = a.writeLog
 	if err = writeJSONConfig(path, config); err != nil {
 		r.close()
 		return nil, err

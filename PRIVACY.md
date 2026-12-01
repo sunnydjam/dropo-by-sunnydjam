@@ -45,6 +45,12 @@ Dropo does not include advertising SDKs or automatic crash reporting. Optional
 structured connection diagnostics are described below and are disabled by default.
 It does not redirect traffic to monetize advertising requests.
 
+## Windows and Android diagnostic files
+
+Windows retains up to 50 MiB of recent session logs locally. The file export saves a separate TXT in Downloads for the user to review. Explicit exports remain there until the user removes them. The network diagnostic measures DNS, TCP, TLS, service responses and download/upload throughput. Speed samples exchange up to 1 MiB per direction with speed.cloudflare.com on each tested path. Results describe connectivity at the time of the test.
+
+Android can also save a diagnostic ZIP in Downloads (or its app-specific Downloads on older Android devices). On both platforms the optional ZIP includes the OS build or Android API level, processor architecture and count, app version, test times, service results and a limited timeline of classified network errors. Choosing **Send to developers** publishes the diagnostic archive in the public Telegram discussion of the release through the Dropo backend. The detailed local TXT is available separately. Members can download or forward a published report.
+
 ## Guest profiles and optional connection diagnostics
 
 The app generates a random installation secret and stores it with session tokens

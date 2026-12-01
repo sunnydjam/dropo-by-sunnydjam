@@ -4,6 +4,7 @@ import (
 	"context"
 	"dropocore/ownedprofile"
 	"dropocore/sourcehistory"
+	"fmt"
 	"slices"
 	"sort"
 	"time"
@@ -83,6 +84,7 @@ func (a *App) selectInitialVPNSource(ctx context.Context, generation uint64) {
 		delay int
 	}
 	delays := map[string]int{}
+	a.writeLog(fmt.Sprintf("[VPNSources] Сравниваем HTTPS-задержку %d источников. Первый ответивший запускается сразу, следующие располагаются по задержке.", len(groups)))
 	winner := ""
 	sourcehistory.Race(probeCtx, groups, vpnSourceProbeWorkers, func(pctx context.Context, group []string) response {
 		for _, tag := range group {
@@ -101,6 +103,7 @@ func (a *App) selectInitialVPNSource(ctx context.Context, generation uint64) {
 		delays[result.tag] = result.delay
 		if winner == "" && a.switchConfirmedSource(ctx, generation, result.tag, true) {
 			winner = result.tag
+			a.writeLog(fmt.Sprintf("[VPNSources] Выбран %s, задержка %d мс", a.sourceDisplay(winner), result.delay))
 			a.setVPNSourceAvailabilityForMonitor(generation, true, "")
 		}
 	})
@@ -182,8 +185,13 @@ func (a *App) measureManagedStage(ctx context.Context, generation uint64, groups
 	probeCtx, cancel := context.WithTimeout(ctx, vpnSourceSelectionBudget)
 	defer cancel()
 	delays := make(map[string]int, len(tags))
+	if len(tags) > 0 {
+		a.writeLog(fmt.Sprintf("[Free/Turbo] Проверяем %d вариантов подключения. В текущей группе сравниваем HTTPS-задержку и выбираем наименьшую с учётом предпочтительного входа и порядка источников.", len(tags)))
+	}
 	sourcehistory.Race(probeCtx, tags, managedVPNSourceProbeWorkers, func(probeCtx context.Context, tag string) int {
-		return a.initialVPNSourceDelay(probeCtx, generation, tag)
+		delay := a.initialVPNSourceDelay(probeCtx, generation, tag)
+		a.writeLog(fmt.Sprintf("[Free/Turbo] %s: задержка %d мс (0 — нет ответа)", a.sourceDisplay(tag), delay))
+		return delay
 	}, func(tag string, delay int) { delays[tag] = delay })
 	rank := func(group []string) []string {
 		sorted := rankVPNSourceLatencies(group, delays)
@@ -221,6 +229,7 @@ func (a *App) commitManagedStage(ctx context.Context, generation uint64, order, 
 	a.vpnSourceMonitorMu.Unlock()
 	for _, tag := range candidates {
 		if delays[tag] > 0 && a.switchConfirmedSource(ctx, generation, tag, true) {
+			a.writeLog(fmt.Sprintf("[Free/Turbo] Выбран %s, задержка %d мс", a.sourceDisplay(tag), delays[tag]))
 			a.setVPNSourceAvailabilityForMonitor(generation, true, "")
 			return true
 		}

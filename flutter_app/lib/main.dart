@@ -7267,6 +7267,31 @@ class _DropoHomePageState extends State<DropoHomePage>
           routesAreLive: online && liveRoutesConfirmed,
           logs: logs,
           onOpenFolder: () => widget.bridge.openLogsFolder(),
+          sendArchive: (archive) async {
+            final token = _guestIdentity.token;
+            if (token == null || token.isEmpty) {
+              throw const AccountApiException(
+                'Для отправки нужен профиль Dropo. Архив сохранён на компьютере.',
+              );
+            }
+            final api = _AccountApi(
+              _accountEndpoint,
+              responseTimeout: const Duration(seconds: 55),
+            );
+            try {
+              final receipt = await api.request(
+                'POST',
+                Platform.isAndroid ? '/v1/support/android' : '/v1/support/windows',
+                token: token,
+                body: {'archive': archive},
+              );
+              if (receipt['success'] != true) {
+                throw const AccountApiException('Доставка архива не подтверждена.');
+              }
+            } finally {
+              api.close();
+            }
+          },
           onPreviewSupportReport: () => showSafeSupportReportPreview(
             context,
             status: status,
@@ -8377,9 +8402,11 @@ class _LogsDialog extends StatefulWidget {
     required this.logs,
     required this.onOpenFolder,
     this.onPreviewSupportReport,
+    this.sendArchive,
     this.embedded = false,
   });
 
+  final Future<void> Function(String)? sendArchive;
   final CoreBridge bridge;
   final bool connected;
   final String routingMode;
@@ -8396,6 +8423,56 @@ class _LogsDialog extends StatefulWidget {
 
 class _LogsDialogState extends State<_LogsDialog> {
   final scrollController = ScrollController();
+  bool working = false;
+  String? archive;
+  String feedback = '';
+
+  Future<void> runFiles(String action) async {
+    if (working) return;
+    setState(() {
+      working = true;
+      feedback = action == 'report'
+          ? 'Проверяем сервисы и измеряем скорость…'
+          : '';
+    });
+    try {
+      if (action == 'send') {
+        await widget.sendArchive!(archive!);
+        if (mounted) {
+          setState(() {
+            archive = null;
+            feedback = 'Архив отправлен в обсуждение релиза.';
+          });
+        }
+      } else {
+        final report = action == 'report';
+        final result = await widget.bridge.callMap(
+          report
+              ? (Platform.isAndroid ? 'PrepareAndroidSupport' : 'PrepareWindowsSupport')
+              : 'ExportLogFile',
+          timeout: const Duration(minutes: 4),
+        );
+        if (result['success'] != true) {
+          throw StateError(
+            result['error']?.toString() ?? 'Не удалось сохранить файл.',
+          );
+        }
+        if (mounted) {
+          setState(() {
+            if (report) archive = result['archive'] as String?;
+            feedback = [
+              if (report) result['summary'],
+              result['path'],
+            ].join('\n');
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) setState(() => feedback = e.toString());
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -8410,6 +8487,7 @@ class _LogsDialogState extends State<_LogsDialog> {
     final onPreviewSupportReport = widget.onPreviewSupportReport;
     final embedded = widget.embedded;
     final isMobile = _isMobileShell;
+    final windows = Platform.isWindows && !_isMobileShell;
     final viewportHeight = MediaQuery.sizeOf(context).height;
     final logHeight = isMobile
         ? math.max(300.0, math.min(560.0, viewportHeight * 0.58))
@@ -8443,34 +8521,65 @@ class _LogsDialogState extends State<_LogsDialog> {
           ],
         ),
         const SizedBox(height: 8),
-        _HomeAdaptiveAction(
-          content: Text(
-            isMobile
-                ? 'Android core, VpnService и sing-box.'
-                : 'Текст можно выделять мышью и копировать.',
-            style: const TextStyle(color: Color(0xFF9BB0AB), fontSize: 12),
+        if (!windows)
+          _HomeAdaptiveAction(
+            content: Text(
+              isMobile
+                  ? 'Android core, VpnService и sing-box.'
+                  : 'Текст можно выделять мышью и копировать.',
+              style: const TextStyle(color: Color(0xFF9BB0AB), fontSize: 12),
+            ),
+            action: _ActionButton(
+              label: 'Копировать всё',
+              icon: Icons.copy,
+              compact: true,
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (context.mounted) {
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    const SnackBar(content: Text('Логи скопированы')),
+                  );
+                }
+              },
+            ),
           ),
-          action: _ActionButton(
-            label: 'Копировать всё',
-            icon: Icons.copy,
-            compact: true,
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: text));
-              if (context.mounted) {
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  const SnackBar(content: Text('Логи скопированы')),
-                );
-              }
-            },
-          ),
-        ),
         const SizedBox(height: 8),
-        const Text(
-          'Технический журнал может содержать адреса и другие личные данные. '
-          'Просмотрите его перед копированием; для поддержки лучше использовать отчёт ниже.',
-          style: TextStyle(color: _atlasMuted, fontSize: 12, height: 1.4),
-        ),
-        if (onPreviewSupportReport != null) ...[
+        if (windows || Platform.isAndroid) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (windows) _ActionButton(
+                label: 'Получить файл логов',
+                icon: Icons.description_outlined,
+                onPressed: working ? null : () => runFiles('logs'),
+              ),
+              _ActionButton(
+                label: 'Проверить сеть и собрать ZIP',
+                icon: Icons.network_check,
+                onPressed: working ? null : () => runFiles('report'),
+              ),
+              if (archive != null && widget.sendArchive != null)
+                _ActionButton(
+                  label: 'Отправить разработчикам',
+                  icon: Icons.send_outlined,
+                  onPressed: working ? null : () => runFiles('send'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            Platform.isAndroid ? 'ZIP содержит версию Android, результаты проверок приложением, замеры скорости и счётчики сетевых ошибок. Отправка опубликует его в обсуждении релиза @droponevedimka555.' : 'TXT содержит подробный локальный журнал. ZIP содержит версию Windows, архитектуру, число процессоров, результаты сетевых проверок и счётчики ошибок. При отправке ZIP будет опубликован в комментариях группы @droponevedimka555.',
+          ),
+          if (feedback.isNotEmpty) SelectableText(feedback),
+        ],
+        if (!windows)
+          const Text(
+            'Технический журнал может содержать адреса и другие личные данные. '
+            'Просмотрите его перед копированием; для поддержки лучше использовать отчёт ниже.',
+            style: TextStyle(color: _atlasMuted, fontSize: 12, height: 1.4),
+          ),
+        if (!windows && onPreviewSupportReport != null) ...[
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerRight,

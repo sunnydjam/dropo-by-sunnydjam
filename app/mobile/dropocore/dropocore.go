@@ -372,6 +372,9 @@ func Call(method, argsJSON string) string {
 	if method == "RunClientQuickCheck" {
 		return runAndroidClientQuickCheck()
 	}
+	if method == "PrepareAndroidSupport" {
+		return prepareAndroidSupport(stringArg(args, 0, "dev"), intArg(args, 1, 0))
+	}
 	if method == "RunClientQuickCheckReadOnly" {
 		return runAndroidClientQuickCheckMode(true)
 	}

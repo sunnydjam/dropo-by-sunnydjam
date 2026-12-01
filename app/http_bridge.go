@@ -66,6 +66,8 @@ var bridgeCallableMethods = map[string]struct{}{
 	"OpenConfigFolder":                {},
 	"OpenExternalLink":                {},
 	"OpenFingerprintFolder":           {},
+	"ExportLogFile":                   {},
+	"PrepareWindowsSupport":           {},
 	"OpenLogs":                        {},
 	"OpenTelegramProxySettings":       {},
 	"ParseWireGuardConfigAPI":         {},
@@ -281,6 +283,10 @@ func callAppMethod(app *App, req bridgeCallRequest) (interface{}, error) {
 		args = append(args, value)
 	}
 
+	switch req.Method {
+	case "SaveAppConfig", "SetRoutingMode", "SetManagedIngress", "SetVPNSourceNode", "SetVPNSourceNodeByID", "SetFreeAccessServiceMethod", "SetRouteRecovery", "EditRecoveredRoute", "PrepareWindowsSupport", "ExportLogFile":
+		app.writeLog("[UI] " + req.Method)
+	}
 	values := method.Call(args)
 	if len(values) == 0 {
 		return map[string]interface{}{"success": true}, nil

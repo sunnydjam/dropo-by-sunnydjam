@@ -564,6 +564,37 @@ class MainActivity : FlutterActivity() {
                 val method = stringArg(call, "method")
                 val args = stringArg(call, "argsJson", "[]")
                 when (method) {
+                    "PrepareAndroidSupport" -> {
+                        val metadata = org.json.JSONArray().put(packageVersionName().substringBefore("-")).put(Build.VERSION.SDK_INT)
+                        val report = JSONObject(Dropoandroid.call(method, metadata.toString()))
+                        if (report.optBoolean("success")) {
+                            val archive = Base64.decode(report.getString("archive"), Base64.DEFAULT)
+                            val name = "Dropo-report-" + java.util.UUID.randomUUID().toString() + ".zip"
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val values = android.content.ContentValues().apply {
+                                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+                                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                                }
+                                val uri = checkNotNull(contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+                                try {
+                                    checkNotNull(contentResolver.openOutputStream(uri)).use { it.write(archive) }
+                                    values.clear()
+                                    values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                                    check(contentResolver.update(uri, values, null, null) == 1)
+                                    report.put("path", "Загрузки/" + name)
+                                } catch (e: Exception) {
+                                    contentResolver.delete(uri, null, null)
+                                    throw e
+                                }
+                            } else {
+                                val file = java.io.File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: filesDir, name)
+                                file.writeBytes(archive)
+                                report.put("path", file.absolutePath)
+                            }
+                        }
+                        report.toString()
+                    }
                     "SearchBlockedCatalog" -> {
                         blockedSearchFiles
                         Dropoandroid.call(method, args)

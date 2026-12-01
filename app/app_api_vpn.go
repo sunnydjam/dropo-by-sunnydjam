@@ -312,7 +312,7 @@ func (a *App) cancelStartedVPNAttempt(cmd *exec.Cmd, exited <-chan error) {
 		a.isRunning = false
 	}
 	a.mu.Unlock()
-	a.closeLogFile()
+	a.finishVPNLog()
 }
 
 // startVPN performs one serialized start attempt. Callers must hold
@@ -458,10 +458,8 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 		a.writeLog(fmt.Sprintf("Warning: could not open log file: %v", err))
 	}
 
-	// Get log level from settings and update config file. Default to info: trace
-	// multiplies sing-box log I/O and logOutput work for no benefit unless the
-	// user is actively diagnosing. See review.md §2.3.
-	logLevel := string(LogLevelInfo)
+	// Explicit profile settings take precedence over the platform default.
+	logLevel := string(defaultDesktopLogLevel())
 	if a.storage != nil {
 		settings := a.storage.GetAppSettings()
 		if settings.LogLevel != "" {
@@ -1437,7 +1435,7 @@ func (a *App) handleSingBoxExit(cmd *exec.Cmd, done chan error, exited <-chan er
 	a.stopXrayBridge()
 	a.cleanupDropoRuntimeResidue("process exit")
 	if shouldReconnect {
-		a.closeLogFile()
+		a.finishVPNLog()
 		return
 	}
 
@@ -1452,7 +1450,7 @@ func (a *App) handleSingBoxExit(cmd *exec.Cmd, done chan error, exited <-chan er
 		a.AddToLogBuffer("VPN завершил работу")
 		UpdateTrayIcon("disconnected")
 	}
-	a.closeLogFile()
+	a.finishVPNLog()
 	a.mu.Unlock()
 	if a.ctx != nil {
 		a.emitVPNLifecycleState(map[bool]string{true: "failed", false: "stopped"}[err != nil], a.reconnectGeneration.Load(), 0, "")
@@ -2175,7 +2173,7 @@ func (a *App) stopVPN(preserveIntent bool) map[string]interface{} {
 			a.trafficStats.Save()
 		}
 		a.writeLog("VPN stopped successfully")
-		a.closeLogFile()
+		a.finishVPNLog()
 		UpdateTrayIcon("disconnected")
 		state := "stopped"
 		message := "VPN остановлен"
@@ -2249,7 +2247,7 @@ func (a *App) stopVPN(preserveIntent bool) map[string]interface{} {
 	a.hasError.Store(false)
 	a.mu.Unlock()
 	UpdateTrayIcon("disconnected")
-	a.closeLogFile()
+	a.finishVPNLog()
 	state := "stopped"
 	message := "VPN остановлен"
 	if preserveIntent {

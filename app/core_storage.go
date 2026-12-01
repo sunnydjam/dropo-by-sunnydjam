@@ -272,7 +272,7 @@ func (s *Storage) createDefaultSettings() *SettingsFile {
 			Notifications:       true,
 			CheckUpdates:        true,
 			EnableLogging:       true,
-			LogLevel:            LogLevelInfo, // info by default; users can raise to trace for diagnosis (review.md §2.3)
+			LogLevel:            defaultDesktopLogLevel(),
 			Theme:               ThemeSystem,
 			Language:            LangRussian,
 			RoutingMode:         DefaultRoutingMode, // blocked_only by default
@@ -299,7 +299,7 @@ func (s *Storage) normalizeAppSettings() {
 	applyCurrentDefaults := s.data.Version < 6
 
 	if !validLogLevel(app.LogLevel) {
-		app.LogLevel = LogLevelInfo
+		app.LogLevel = defaultDesktopLogLevel()
 	}
 	if !validTheme(app.Theme) {
 		app.Theme = ThemeSystem
@@ -316,7 +316,7 @@ func (s *Storage) normalizeAppSettings() {
 	if applyCurrentDefaults {
 		app.Notifications = true
 		app.EnableLogging = true
-		app.LogLevel = LogLevelInfo
+		app.LogLevel = defaultDesktopLogLevel()
 		app.AutoUpdateSub = true
 		app.FreeAccessEnabled = true
 		app.FreeAccessReverse = false

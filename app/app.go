@@ -47,6 +47,9 @@ type App struct {
 	tempLogPath            string
 	logFile                *os.File
 	logFileMu              sync.Mutex
+	logBytes               int64
+	logRetryAt             time.Time
+	supportBusy            atomic.Bool
 	storage                *Storage                 // Unified storage for all settings
 	configBuilder          *ConfigBuilderForStorage // Config builder for storage
 	settingsPolicyMu       sync.Mutex               // Serializes transactional service-policy changes and reconnects.

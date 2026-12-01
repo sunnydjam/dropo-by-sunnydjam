@@ -74,8 +74,12 @@ func TestDefaultStorageSettingsMatchCurrentNetworkPolicy(t *testing.T) {
 	if !settings.AutoUpdateSub {
 		t.Fatal("subscription auto-update should be enabled by default")
 	}
-	if !settings.EnableLogging || settings.LogLevel != LogLevelInfo {
-		t.Fatalf("logging defaults = enabled:%t level:%q, want enabled info", settings.EnableLogging, settings.LogLevel)
+	wantLogLevel := LogLevelInfo
+	if runtime.GOOS == "windows" {
+		wantLogLevel = LogLevelDebug
+	}
+	if !settings.EnableLogging || settings.LogLevel != wantLogLevel {
+		t.Fatalf("logging defaults = enabled:%t level:%q, want enabled %s", settings.EnableLogging, settings.LogLevel, wantLogLevel)
 	}
 	profile, err := storage.GetActiveProfile()
 	if err != nil {

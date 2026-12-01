@@ -61,6 +61,7 @@ type routeRecovery struct {
 	cooldown    map[string]time.Time
 	attempts    []time.Time
 	slots       chan struct{}
+	trace       func(string)
 	report      func(string)
 	published   []string
 	initialized bool
@@ -311,6 +312,9 @@ func (r *routeRecovery) signalLocked(event, host string, force bool) bool {
 	ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
 	job := &recoveryJob{cancel}
 	r.jobs[host] = job
+	if r.trace != nil {
+		r.trace("[Recovery] " + host + " · получено " + event + ", сравниваем Direct и VPN")
+	}
 	network := r.network
 	go func() {
 		defer func() { <-r.slots; cancel() }()
@@ -329,6 +333,16 @@ func (r *routeRecovery) signalLocked(event, host string, force bool) bool {
 			if !now.Before(t) {
 				delete(r.cooldown, h)
 			}
+		}
+		if r.trace != nil {
+			decision := "неопределённый результат, повтор через 10 мин"
+			if result == directRecovery {
+				decision = "прямой TLS доступен"
+			}
+			if result == vpnRecovery {
+				decision = "сравнение подтвердило доступ через VPN"
+			}
+			r.trace("[Recovery] " + host + " · " + decision)
 		}
 		if result == inconclusiveRecovery {
 			r.cooldown[host] = r.now().Add(10 * time.Minute)
@@ -354,6 +368,11 @@ func (r *routeRecovery) signalLocked(event, host string, force bool) bool {
 		r.prune()
 		if err := r.publish(); err != nil {
 			r.report(err.Error())
+			if r.trace != nil {
+				r.trace("[Recovery] " + host + " · ошибка записи набора маршрутов")
+			}
+		} else if r.trace != nil && result == vpnRecovery {
+			r.trace("[Recovery] " + host + " · домен включён в набор VPN-маршрутов")
 		}
 		if err := r.save(); err != nil {
 			r.report(err.Error())

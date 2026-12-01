@@ -40,13 +40,13 @@ func TestSaveAppConfigAppliesThemeLiveButProtectsActiveLogging(t *testing.T) {
 	app.isRunning = true
 	app.mu.Unlock()
 
-	result := app.SaveAppConfig(true, true, true, true, true, "dark", "ru", "info", 24)
+	result := app.SaveAppConfig(true, true, true, true, true, "dark", "ru", string(app.storage.GetAppSettings().LogLevel), 24)
 	requireAPISuccess(t, result)
 	if app.storage.GetAppSettings().Theme != ThemeDark {
 		t.Fatal("theme was not saved while VPN was active")
 	}
 
-	result = app.SaveAppConfig(true, true, true, true, true, "dark", "ru", "debug", 24)
+	result = app.SaveAppConfig(true, true, true, true, true, "dark", "ru", "trace", 24)
 	if success, _ := result["success"].(bool); success {
 		t.Fatal("logging level changed while VPN was active")
 	}
@@ -65,7 +65,7 @@ func TestStorageNormalizesUnsupportedVisibleSettings(t *testing.T) {
 	storage.normalizeAppSettings()
 
 	settings := storage.data.App
-	if settings.Theme != ThemeSystem || settings.Language != LangRussian || settings.LogLevel != LogLevelInfo ||
+	if settings.Theme != ThemeSystem || settings.Language != LangRussian || settings.LogLevel != defaultDesktopLogLevel() ||
 		settings.RoutingMode != DefaultRoutingMode || settings.SubUpdateInterval != 24 {
 		t.Fatalf("normalized settings = %+v", settings)
 	}

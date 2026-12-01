@@ -92,6 +92,21 @@ class _HomeBridge extends MockCoreBridge {
   }
 }
 
+class _SupportFilesBridge extends _HomeBridge {
+  @override
+  Future<Map<String, dynamic>> callMap(
+    String method, {
+    List<Object?> args = const [],
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    if (method == 'ExportLogFile') return {'success': true, 'path': 'actions.txt'};
+    if (method == 'PrepareWindowsSupport') {
+      return {'success': true, 'path': 'report.zip', 'summary': 'Проверено', 'archive': 'UEs='};
+    }
+    return super.callMap(method, args: args, timeout: timeout);
+  }
+}
+
 class _ConflictingVpnBridge extends _HomeBridge {
   @override
   Future<VpnConflictInfo> externalVpnConflicts() async =>
@@ -906,10 +921,34 @@ void main() {
       expect(find.byKey(const ValueKey('planet-connected')), findsOneWidget);
       expect(find.byType(Tooltip), findsNothing);
       await _tap(tester, 'nav-logs');
-      expect(find.text('Копировать всё'), findsOneWidget);
+      expect(
+        find.text(
+          Platform.isWindows ? 'Получить файл логов' : 'Копировать всё',
+        ),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Windows exports logs and offers to send only a prepared report', (tester) async {
+    await _pumpHome(tester, _SupportFilesBridge());
+    await _tap(tester, 'nav-logs');
+    final send = find.text('Отправить разработчикам');
+    expect(send, findsNothing);
+    final export = find.text('Получить файл логов');
+    await tester.ensureVisible(export);
+    await tester.tap(export);
+    await tester.pumpAndSettle();
+    expect(find.text('actions.txt'), findsOneWidget);
+    expect(send, findsNothing);
+    final report = find.text('Проверить сеть и собрать ZIP');
+    await tester.ensureVisible(report);
+    await tester.tap(report);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('report.zip'), findsOneWidget);
+    expect(send, findsOneWidget);
+  }, skip: !Platform.isWindows);
 
   testWidgets(
     'diagnostics separates active routes from explicit route health',
