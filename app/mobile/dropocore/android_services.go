@@ -387,9 +387,9 @@ func androidEffectiveRoutePolicies(policies map[string]string, hasVPN bool) map[
 
 func androidEffectiveRoutePoliciesForMode(policies map[string]string, hasVPN bool, routingMode string) map[string]string {
 	if normalizeAndroidRoutingMode(routingMode) == "all_traffic" {
-		// The catalog preset has its own domain and IP rules and only pins
-		// protected identities. Individual service preferences do not apply.
-		return nil
+		// Telegram clients connect directly to data-center IPs without a
+		// hostname. Pin their package identities before catalog fallbacks.
+		return map[string]string{"telegram": androidRoutePolicyVPN}
 	}
 	return androidEffectiveRoutePolicies(policies, hasVPN)
 }

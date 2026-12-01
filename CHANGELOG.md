@@ -2,6 +2,10 @@
 
 Significant changes in the `Dropo by sunnydjam` fork are documented here.
 
+## 4.0.40 — Telegram на Android
+
+- В режиме «Автоматический» Telegram и Telegram X идут через VPN по идентификатору приложения, включая соединения с дата-центрами по IP. В режиме «Ручное» действует выбранный маршрут.
+
 ## 4.0.39 — Диагностика Windows и Dropo Free на Android
 
 - Проверка связи с Copilot использует `/_ping`. Для Canva ответ HTTP 403 отображается как ответ сервиса с отказом в доступе.

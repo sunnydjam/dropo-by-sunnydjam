@@ -44,11 +44,21 @@ func TestAndroidLiveRoutingKeepsPreparedPoolAndActiveCandidate(t *testing.T) {
 		}
 		apply("SetRoutingMode", `["blocked_only"]`)
 		apply("SetFreeAccessServiceMethod", `["meta","direct"]`)
+		apply("SetFreeAccessServiceMethod", `["telegram","direct"]`)
 		assertAndroidLiveMetaRoute(t, activeConfig, "direct", "dns-direct")
 		apply("SetRoutingMode", `["all_traffic"]`)
 		assertAndroidLiveMetaRoute(t, activeConfig, "", "")
+		telegram := "org.telegram.messenger.web"
+		automatic := decodeAndroidDNSFixture(t, activeConfig, nil)
+		if !androidContainsPackageRoute(automatic, telegram, "proxy") || androidContainsPackageRoute(automatic, telegram, "direct") {
+			t.Fatal("automatic mode must route Telegram through the active VPN")
+		}
 		apply("SetRoutingMode", `["blocked_only"]`)
 		assertAndroidLiveMetaRoute(t, activeConfig, "direct", "dns-direct")
+		manual := decodeAndroidDNSFixture(t, activeConfig, nil)
+		if !androidContainsPackageRoute(manual, telegram, "direct") || androidContainsPackageRoute(manual, telegram, "proxy") {
+			t.Fatal("manual mode must restore Telegram's saved route")
+		}
 		gotID, gotTag := ActiveAndroidSource()
 		if gotID != candidate.ID || gotTag != candidate.Tag || !reflect.DeepEqual(current.preparedSources, candidates) ||
 			!current.Connected || current.StartedAt != startedAt || current.TotalSessions != totalSessions {
