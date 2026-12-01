@@ -620,7 +620,7 @@ func upsertOwnedVPNPair(profile *ProfileData, provider, raw string) error {
 
 func TestLegacyMoscowRouteMigrationIsIdempotent(t *testing.T) {
 	p := ProfileData{}
-	if err := upsertOwnedVPNPair(&p, ownedprofile.Free, ownedReserveFixture); err != nil {
+	if err := upsertWindowsOwnedSources(&p, ownedprofile.Free, ownedReserveFixture); err != nil {
 		t.Fatal(err)
 	}
 	old := make([]VPNSource, 0, 7)
