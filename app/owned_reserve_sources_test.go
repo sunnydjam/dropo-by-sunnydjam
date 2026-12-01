@@ -390,6 +390,14 @@ func TestWindowsManagedIngressIsOneSourceWithPersistentManualChoice(t *testing.T
 	if app.SetManagedIngress(owner.ID, "finland")["success"] == true {
 		t.Fatal("Free accepted a Finnish ingress")
 	}
+	for _, pref := range []string{"moscow2-tcp", "moscow-xhttp", "moscow2-hysteria2"} {
+		requireAPISuccess(t, app.SetManagedIngress(owner.ID, pref))
+		selected, _ := storage.GetActiveProfile()
+		first := windowsRuntimeSourceGroups(selected.VPNSources)[0][0]
+		if ownedprofile.CandidateIngress(ownedprofile.Free, first.PublicCatalogID) != pref {
+			t.Fatal("explicit Moscow site and protocol did not become the first route")
+		}
+	}
 	requireAPISuccess(t, app.SetManagedIngress(owner.ID, ownedprofile.XHTTP))
 	if got := app.configuredVPNSourceTags(); len(got) != 10 || got[0] != moscowTag {
 		t.Fatalf("manual XHTTP selection lost priority or fallbacks: %v", got)

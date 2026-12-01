@@ -181,7 +181,7 @@ func (a *App) SetManagedIngress(id, ingress string) map[string]interface{} {
 			source := &profile.VPNSources[index]
 			if ownedprofile.ValidIngress(source.PublicCatalogID, ingress) && !source.Disabled && !ownedSourceExpired(*source) {
 				if ingress != "" && !slices.ContainsFunc(profile.VPNSources, func(route VPNSource) bool {
-					return sameWindowsOwnedFamily(route.PublicCatalogID, source.PublicCatalogID) && windowsRouteIngress(route.PublicCatalogID) == ingress && !route.Disabled && !ownedSourceExpired(route)
+					return sameWindowsOwnedFamily(route.PublicCatalogID, source.PublicCatalogID) && ownedprofile.PrefersRoute(source.PublicCatalogID, ingress, route.PublicCatalogID, windowsRouteIngress(route.PublicCatalogID)) && !route.Disabled && !ownedSourceExpired(route)
 				}) {
 					return fmt.Errorf("Этот вход сейчас недоступен.")
 				}
