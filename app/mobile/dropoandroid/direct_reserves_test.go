@@ -31,14 +31,19 @@ func TestPlayManagedDirectReservesPassPinnedEngineConfig(t *testing.T) {
 		Config     string
 		Candidates []struct{ ID string }
 	}
-	if json.Unmarshal([]byte(BuildSingBoxConfig()), &runtime) != nil || !runtime.Success || len(runtime.Candidates) != 14 {
-		t.Fatal("expected six Moscow, six regional, and two residential routes")
+	if json.Unmarshal([]byte(BuildSingBoxConfig()), &runtime) != nil || !runtime.Success || len(runtime.Candidates) != 20 {
+		t.Fatal("expected twelve Moscow, six regional, and two residential routes")
 	}
 	regional := map[string]string{ownedprofile.Free + "-lv-quic": ownedprofile.Free, ownedprofile.Boost + "-fi-tcp": ownedprofile.Boost}
-	for i := 0; i < len(runtime.Candidates); i += 7 {
-		directID := runtime.Candidates[i+3].ID
+	for i := 0; i < len(runtime.Candidates); i += 10 {
+		for j, route := range runtime.Candidates[i:i+6] {
+			if !ownedprofile.OnAssignedIngress(route.ID, j >= 3) {
+				t.Fatal("missing managed protocol on the assigned or standby Moscow ingress")
+			}
+		}
+		directID := runtime.Candidates[i+6].ID
 		tier, ok := regional[directID]
-		if !ok || runtime.Candidates[i+4].ID != tier+ownedprofile.MainSuffix || runtime.Candidates[i+5].ID != tier+ownedprofile.ExtraSuffix || runtime.Candidates[i+6].ID != tier+ownedprofile.ResidentialSuffix {
+		if !ok || runtime.Candidates[i+7].ID != tier+ownedprofile.MainSuffix || runtime.Candidates[i+8].ID != tier+ownedprofile.ExtraSuffix || runtime.Candidates[i+9].ID != tier+ownedprofile.ResidentialSuffix {
 			t.Fatal("tier lost its regional or primary route")
 		}
 		for offset, method := range []string{ownedprofile.XHTTP, ownedprofile.Reality, ownedprofile.Hysteria} {
