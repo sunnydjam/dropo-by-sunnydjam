@@ -57,6 +57,7 @@ func prepareAndroidSupport(version string, sdk int) string {
 	for _, host := range []string{"www.python.org", "web.telegram.org", "redirector.googlevideo.com"} {
 		checks = append(checks, supportprobe.SystemChecks(host)...)
 	}
+	checks = append(checks, supportprobe.DirectDNSChecks(nil)...)
 	system := &http.Client{}
 	checks = append(checks, supportprobe.PageCheck(context.Background(), system, "system-https"))
 	down, ds := supportprobe.TransferSample(context.Background(), system, false)

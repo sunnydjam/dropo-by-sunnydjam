@@ -221,8 +221,9 @@ func exchangeTLS(ctx context.Context, dial DialContext, address string, config *
 }
 
 func exchangeHTTPS(ctx context.Context, dial DialContext, address string, tlsConfig *tls.Config, e Endpoint, wire []byte) ([]byte, error) {
-	transport := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 4 * time.Second, ResponseHeaderTimeout: 4 * time.Second, MaxConnsPerHost: 2, DisableKeepAlives: true, DialContext: func(c context.Context, n, _ string) (net.Conn, error) {
-		return dial(c, "tcp", address)
+	transport := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 4 * time.Second, ResponseHeaderTimeout: 4 * time.Second, MaxConnsPerHost: 2, DisableKeepAlives: true, DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+		// This transport is created for just one exchange. Bind the TCP dial to its actual deadline.
+		return dial(ctx, "tcp", address)
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -234,6 +235,9 @@ func exchangeHTTPS(ctx context.Context, dial DialContext, address string, tlsCon
 	request.Header.Set("Accept", "application/dns-message")
 	response, err := client.Do(request)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errors.New("DNS transport failed")
 	}
 	defer response.Body.Close()

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"dropocore/dnspolicy"
 	"errors"
 	"io"
 	"net"
@@ -122,4 +123,12 @@ func TransferSample(parent context.Context, client *http.Client, upload bool) (f
 		return 0, "incomplete"
 	}
 	return float64(size*8) / time.Since(started).Seconds() / 1e6, "ok"
+}
+
+func DirectDNSChecks(dial dnspolicy.DialContext) []Check {
+	var checks []Check
+	for _, sample := range dnspolicy.DiagnosticSamples(context.Background(), dial) {
+		checks = append(checks, Check{Service: "example.com", Route: sample.Route, DurationMS: sample.Duration.Milliseconds(), Result: observation(sample.Err)})
+	}
+	return checks
 }

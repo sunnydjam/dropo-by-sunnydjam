@@ -186,6 +186,7 @@ func (a *App) PrepareWindowsSupport() map[string]any {
 	for _, host := range []string{"www.python.org", "web.telegram.org", "redirector.googlevideo.com"} {
 		checks = append(checks, supportprobe.SystemChecks(host)...)
 	}
+	checks = append(checks, supportprobe.DirectDNSChecks(recoveryPhysicalDial)...)
 	system := &http.Client{}
 	down, downStatus := supportprobe.TransferSample(context.Background(), system, false)
 	up, upStatus := supportprobe.TransferSample(context.Background(), system, true)
