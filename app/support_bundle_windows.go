@@ -181,7 +181,10 @@ func (a *App) PrepareWindowsSupport() map[string]any {
 		if r.ProxyChecked {
 			status, delay = r.ProxyStatus, r.ProxyTimeMS
 		}
-		checks = append(checks, supportprobe.Check{r.Name, r.ExpectedRoute, r.StatusText, delay, status, r.RouteVerified})
+		checks = append(checks, supportprobe.Check{
+			Service: r.Name, Route: r.ExpectedRoute, Result: r.StatusText,
+			DurationMS: delay, HTTP: status, Verified: r.RouteVerified,
+		})
 	}
 	for _, host := range []string{"www.python.org", "web.telegram.org", "redirector.googlevideo.com"} {
 		checks = append(checks, supportprobe.SystemChecks(host)...)
