@@ -346,7 +346,6 @@ $WinDivertArchiveURL = [string]$VersionInfo.windivert.url
 $XrayVersion = $VersionInfo.xray.version
 $XrayArchiveSHA256 = ([string]$VersionInfo.xray.archiveSha256).ToLowerInvariant()
 $XrayExeSHA256 = ([string]$VersionInfo.xray.executableSha256).ToLowerInvariant()
-$UTLSVersion = "1.8.4"
 $sourceRevisionOutput = @(& git -C $ScriptRoot rev-parse HEAD 2>$null)
 if ($LASTEXITCODE -ne 0 -or $sourceRevisionOutput.Count -ne 1) {
     throw 'Cannot determine the source commit. Git rev-parse must succeed before building release artifacts.'
@@ -943,9 +942,18 @@ function Build-Application {
         [ordered]@{ name = "Xray-core"; SPDXID = "SPDXRef-Package-xray"; versionInfo = $XrayVersion; downloadLocation = "NOASSERTION"; filesAnalyzed = $false; licenseConcluded = "MPL-2.0"; licenseDeclared = "MPL-2.0" },
         [ordered]@{ name = "WireGuard for Windows"; SPDXID = "SPDXRef-Package-wireguard"; versionInfo = $WireGuardVersion; downloadLocation = "NOASSERTION"; filesAnalyzed = $false; licenseConcluded = "NOASSERTION"; licenseDeclared = "NOASSERTION" },
         [ordered]@{ name = "WinDivert"; SPDXID = "SPDXRef-Package-windivert"; versionInfo = $WinDivertVersion; downloadLocation = "NOASSERTION"; filesAnalyzed = $false; licenseConcluded = "LGPL-3.0-only OR GPL-2.0-only"; licenseDeclared = "LGPL-3.0-only OR GPL-2.0-only" },
-        [ordered]@{ name = "Flowseal zapret-discord-youtube payloads"; SPDXID = "SPDXRef-Package-flowseal-payloads"; versionInfo = "1.10.2"; downloadLocation = "https://github.com/Flowseal/zapret-discord-youtube/releases/tag/1.10.2"; filesAnalyzed = $false; licenseConcluded = "MIT"; licenseDeclared = "MIT" },
-        [ordered]@{ name = "metacubex uTLS"; SPDXID = "SPDXRef-Package-metacubex-utls"; versionInfo = $UTLSVersion; downloadLocation = "https://github.com/metacubex/utls"; filesAnalyzed = $false; licenseConcluded = "BSD-3-Clause"; licenseDeclared = "BSD-3-Clause" }
+        [ordered]@{ name = "Flowseal zapret-discord-youtube payloads"; SPDXID = "SPDXRef-Package-flowseal-payloads"; versionInfo = "1.10.2"; downloadLocation = "https://github.com/Flowseal/zapret-discord-youtube/releases/tag/1.10.2"; filesAnalyzed = $false; licenseConcluded = "MIT"; licenseDeclared = "MIT" }
     )
+    $utlsDependencies = @()
+    foreach ($component in @(@{ id = "dropo"; path = $coreExe }, @{ id = "sing-box"; path = $singBoxDest })) {
+        $modules = @(& go version -m $component.path)
+        if ($LASTEXITCODE -ne 0) { throw "Cannot inspect Go modules in $($component.path)" }
+        $entry = @($modules | Select-String '^\s*dep\s+github\.com/metacubex/utls\s+(v\S+)')
+        if ($entry.Count -ne 1) { throw "Expected one metacubex/utls module in $($component.path)" }
+        $moduleVersion = $entry[0].Matches[0].Groups[1].Value
+        $spdxPackages += [ordered]@{ name = "metacubex uTLS ($($component.id))"; SPDXID = "SPDXRef-Package-utls-$($component.id)"; versionInfo = $moduleVersion; downloadLocation = "https://github.com/metacubex/utls"; filesAnalyzed = $false; licenseConcluded = "BSD-3-Clause"; licenseDeclared = "BSD-3-Clause" }
+        $utlsDependencies += [ordered]@{ uri = "pkg:golang/github.com/metacubex/utls@$moduleVersion" }
+    }
     if (-not [string]::IsNullOrWhiteSpace($WfpGuardBinaryPath)) {
         # The guard is a separate Dropo-signed binary supplied to this build.
         # Its version/license are not inferred from the parent app's metadata.
@@ -1016,9 +1024,8 @@ function Build-Application {
                     [ordered]@{ uri = "pkg:generic/xray-core@$XrayVersion" },
                     [ordered]@{ uri = "pkg:generic/wireguard-windows@$WireGuardVersion" },
                     [ordered]@{ uri = "pkg:generic/windivert@$WinDivertVersion" },
-                    [ordered]@{ uri = "pkg:github/Flowseal/zapret-discord-youtube@1.10.2" },
-                    [ordered]@{ uri = "pkg:golang/github.com/metacubex/utls@$UTLSVersion" }
-                )
+                    [ordered]@{ uri = "pkg:github/Flowseal/zapret-discord-youtube@1.10.2" }
+                ) + $utlsDependencies
             }
             runDetails = [ordered]@{ builder = [ordered]@{ id = "dropo-local-windows-builder" }; metadata = [ordered]@{ invocationId = $BuildHash; startedOn = $BuildTimestampISO } }
         }
