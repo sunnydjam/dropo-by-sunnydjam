@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"dropocore/regionmap"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -24,9 +25,9 @@ const BootstrapIPv4 = "109.120.152.117"
 const legacyBootstrapIPv4 = "193.233.88.97"
 const QueryPath = "/dns-query"
 const FinlandHostname = "dropo.fun"
-const FinlandIPv4 = "77.42.65.119"
+const FinlandIPv4 = regionmap.Finland
 const LatviaHostname = "lv1.dropo.fun"
-const LatviaIPv4 = "189.105.45.91"
+const LatviaIPv4 = regionmap.France
 
 var errNameNotFound = errors.New("public DNS name does not exist")
 
@@ -43,10 +44,11 @@ type Policy struct {
 }
 
 func Default() Policy {
+	regions := regionmap.Current()
 	return Policy{Version: 1, PrivacyMode: "encrypted", Resolvers: []Endpoint{
 		{Hostname: Hostname, IPv4: []string{BootstrapIPv4}, Port: 443, Path: QueryPath},
-		{Hostname: FinlandHostname, IPv4: []string{FinlandIPv4}, Port: 443, Path: QueryPath},
-		{Hostname: LatviaHostname, IPv4: []string{LatviaIPv4}, Port: 853},
+		{Hostname: FinlandHostname, IPv4: []string{regions.Finland}, Port: 443, Path: QueryPath},
+		{Hostname: LatviaHostname, IPv4: []string{regions.France}, Port: 853},
 	}}
 }
 func (p Policy) Validate() error {
@@ -60,11 +62,11 @@ func (p Policy) Validate() error {
 				return errors.New("untrusted primary DNS transport")
 			}
 		case FinlandHostname:
-			if e.Port != 443 || e.Path != QueryPath || len(e.IPv4) != 1 || e.IPv4[0] != FinlandIPv4 {
+			if e.Port != 443 || e.Path != QueryPath || len(e.IPv4) != 1 || (e.IPv4[0] != FinlandIPv4 && e.IPv4[0] != regionmap.Current().Finland) {
 				return errors.New("untrusted Finnish DNS endpoint")
 			}
 		case LatviaHostname:
-			if e.Port != 853 || e.Path != "" || len(e.IPv4) != 1 || e.IPv4[0] != LatviaIPv4 {
+			if e.Port != 853 || e.Path != "" || len(e.IPv4) != 1 || (e.IPv4[0] != LatviaIPv4 && e.IPv4[0] != regionmap.Current().France) {
 				return errors.New("untrusted Latvian DNS endpoint")
 			}
 		default:

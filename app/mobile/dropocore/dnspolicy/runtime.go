@@ -2,6 +2,7 @@ package dnspolicy
 
 import (
 	"bytes"
+	"dropocore/regionmap"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -22,7 +23,7 @@ func sameServer(a, b map[string]any) bool {
 
 func finlandDoH(tag string, throughVPN bool) map[string]any {
 	server := Server(tag, throughVPN)
-	server["server"] = FinlandIPv4
+	server["server"] = regionmap.Current().Finland
 	server["tls"] = map[string]any{"enabled": true, "server_name": FinlandHostname}
 	return server
 }
@@ -115,7 +116,7 @@ func ConfigureRuntimeFailover(config map[string]interface{}) {
 		}
 		reserves := []map[string]interface{}{
 			finlandDoH(tag+"-fi", false),
-			{"type": "tls", "tag": tag + "-lv", "server": LatviaIPv4, "server_port": 853, "tls": map[string]interface{}{"enabled": true, "server_name": LatviaHostname}},
+			{"type": "tls", "tag": tag + "-lv", "server": regionmap.Current().France, "server_port": 853, "tls": map[string]interface{}{"enabled": true, "server_name": LatviaHostname}},
 		}
 		clash := false
 		for _, reserve := range reserves {

@@ -34,7 +34,7 @@ void main() {
     server.listen((request) async {
       expect(request.uri.path, '/public/v1/catalog');
       expect(request.method, 'GET');
-      expect(request.headers.value('X-Dropo-Regional-DNS'), 'fr1');
+      expect(request.headers.value('X-Dropo-Regional-DNS'), 'fr1-fi2');
       expect(request.headers.value(HttpHeaders.authorizationHeader), isNull);
       request.response.headers.contentType = ContentType.json;
       request.response.write('{"keyId":"fixture","payload":"signed"}');

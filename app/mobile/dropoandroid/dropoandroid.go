@@ -3,6 +3,7 @@ package dropoandroid
 import (
 	"context"
 	core "dropocore"
+	"dropocore/regionmap"
 	"encoding/json"
 	"errors"
 	"net"
@@ -19,9 +20,14 @@ const (
 	InterfaceTypeOther    = libbox.InterfaceTypeOther
 )
 
+var stopRegionUpdates func()
+
 func EnsureStarted(basePath, appVersion string) string {
 	androidRuntimeLifecycleMu.Lock()
 	defer androidRuntimeLifecycleMu.Unlock()
+	if stopRegionUpdates == nil && basePath != "" {
+		stopRegionUpdates = regionmap.Start(context.Background(), basePath)
+	}
 	result := core.EnsureStarted(basePath, appVersion)
 	var status struct {
 		Success bool `json:"success"`
@@ -35,6 +41,10 @@ func EnsureStarted(basePath, appVersion string) string {
 func Shutdown() string {
 	androidRuntimeLifecycleMu.Lock()
 	defer androidRuntimeLifecycleMu.Unlock()
+	if stopRegionUpdates != nil {
+		stopRegionUpdates()
+		stopRegionUpdates = nil
+	}
 	core.CancelPendingSourceWork()
 	shutdownXHTTPInstances()
 	return core.Shutdown()

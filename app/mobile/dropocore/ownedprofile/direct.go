@@ -3,6 +3,7 @@ package ownedprofile
 import (
 	"crypto/sha256"
 	"dropocore/dnspolicy"
+	"dropocore/regionmap"
 	"dropocore/residential"
 	"encoding/base64"
 	"encoding/hex"
@@ -45,9 +46,9 @@ type regionalEndpoint struct {
 
 func regionalEndpointFor(provider string) regionalEndpoint {
 	if provider == Free {
-		return regionalEndpoint{dnspolicy.LatviaIPv4, dnspolicy.LatviaHostname, latviaRealityName, latviaPublicKey, latviaShortID, 2443}
+		return regionalEndpoint{regionmap.Current().France, dnspolicy.LatviaHostname, latviaRealityName, latviaPublicKey, latviaShortID, 2443}
 	}
-	return regionalEndpoint{dnspolicy.FinlandIPv4, finlandTLSName, dnspolicy.FinlandHostname, finlandPublicKey, finlandShortID, 2444}
+	return regionalEndpoint{regionmap.Current().Finland, finlandTLSName, dnspolicy.FinlandHostname, finlandPublicKey, finlandShortID, 2444}
 }
 
 // IsManagedReality recognizes the exact regional socket and public identity.

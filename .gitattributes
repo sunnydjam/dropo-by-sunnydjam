@@ -11,3 +11,4 @@
 /tools/runtime-source/domain-cache_test.go.txt text eol=lf
 /tools/runtime-source/recovery-overlay.ps1 text eol=lf
 /dependencies/filters/*.lst text eol=lf
+/tools/regional-addresses/*.py text eol=lf

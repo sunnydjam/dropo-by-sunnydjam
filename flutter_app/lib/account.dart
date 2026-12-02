@@ -395,7 +395,7 @@ class _AccountApi implements AccountTransport {
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (publicCatalog) {
-        request.headers.set('X-Dropo-Regional-DNS', 'fr1');
+        request.headers.set('X-Dropo-Regional-DNS', 'fr1-fi2');
       }
       if (token != null && token.isNotEmpty) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
