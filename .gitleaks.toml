@@ -14,6 +14,13 @@ paths = ['''^app/mobile/dropocore/ownedprofile/reserve_test\.go$''']
 regexTarget = "secret"
 regexes = ['''^cec3ca12-ad4b-4714-a401-a31c79362f07$''', '''^iUhknX5NjVWE2kSZjzYHqxHCSZnivpjJfBZCuCKrbUM$''']
 
+# The dedicated regional address verification key is intentionally public.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^app/mobile/dropocore/regionmap/regionmap\.go$''']
+regexTarget = "secret"
+regexes = ['''^srJMDymJyUawo\+vhKwGiLt5Wk0P\+JFjx77weX6teY8Y=?$''']
+
 [[rules]]
 id = "private-key"
 [[rules.allowlists]]
