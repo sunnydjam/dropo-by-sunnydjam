@@ -2,6 +2,7 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
+  private var coreChannel: AppleCoreChannel?
   private var accountSessionChannel: FlutterMethodChannel?
 
   override func awakeFromNib() {
@@ -17,6 +18,7 @@ class MainFlutterWindow: NSWindow {
     )
     channel.setMethodCallHandler(AccountSessionChannel.handle)
     accountSessionChannel = channel
+    coreChannel = AppleCoreChannel(messenger: flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
   }

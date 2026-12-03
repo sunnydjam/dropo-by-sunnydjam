@@ -3,6 +3,7 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var coreChannel: AppleCoreChannel?
   private var accountSessionChannel: FlutterMethodChannel?
 
   override func application(
@@ -20,5 +21,6 @@ import UIKit
     )
     channel.setMethodCallHandler(AccountSessionChannel.handle)
     accountSessionChannel = channel
+    coreChannel = AppleCoreChannel(messenger: engineBridge.applicationRegistrar.messenger())
   }
 }

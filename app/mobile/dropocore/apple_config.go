@@ -7,6 +7,14 @@ import (
 	"strings"
 )
 
+// SetAppleCatalogDirectory points catalog search and the shared route compiler
+// at the read-only catalogs shipped in the app instead of the state directory.
+func SetAppleCatalogDirectory(directory string) {
+	if filepath.IsAbs(directory) {
+		androidRuleDirectory.Store(directory)
+	}
+}
+
 // BuildAppleSingBoxConfig reuses the mobile source selection and routing policy.
 // catalogDirectory is the directory containing the two bundled rule sets as
 // seen by the packet-tunnel provider, which runs in a separate process.
@@ -23,12 +31,21 @@ func BuildAppleSingBoxConfig(catalogDirectory string) string {
 		return result
 	}
 	content, _ := response["config"].(string)
-	config, err := appleTunnelConfig(content, catalogDirectory)
+	config, err := AppleTunnelConfig(content, catalogDirectory)
 	if err != nil {
 		return androidSourceError("Не удалось подготовить конфигурацию Apple VPN.")
 	}
 	response["config"] = config
 	return encode(response)
+}
+
+// AppleTunnelConfig also runs in the VPN extension, whose bundle has its own
+// resource path. Applying this projection twice preserves the routing policy.
+func AppleTunnelConfig(content, catalogDirectory string) (string, error) {
+	if !filepath.IsAbs(catalogDirectory) {
+		return "", errors.New("missing Apple VPN catalog directory")
+	}
+	return appleTunnelConfig(content, catalogDirectory)
 }
 
 func appleTunnelConfig(content, catalogDirectory string) (string, error) {

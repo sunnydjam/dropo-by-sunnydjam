@@ -22,7 +22,8 @@ try {
     try {
         & go mod edit "-replace=github.com/xtls/xray-core=$xraySource"
         if ($LASTEXITCODE -ne 0) { throw 'Unable to configure the Apple XHTTP source.' }
-        & gomobile bind '-target=ios/arm64,iossimulator/arm64,macos/arm64' '-iosversion=15.0' `
+        & gomobile bind '-target=ios/arm64,iossimulator/arm64,macos/arm64,macos/amd64' `
+            '-iosversion=15.0' '-macosversion=13.0' `
             '-tags=with_quic,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0' `
             '-ldflags=-checklinkname=0' "-o=$output" .
         if ($LASTEXITCODE -ne 0) { throw 'Unable to build the Apple core XCFramework.' }

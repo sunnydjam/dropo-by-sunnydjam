@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	goruntime "runtime"
 	"sync"
 	"time"
 
@@ -426,6 +427,8 @@ func normalizeXHTTPConfig(content string, platform PlatformInterface, start bool
 		}
 	}()
 	var roots []string
+	appleTunnel := (goruntime.GOOS == "darwin" || goruntime.GOOS == "ios") &&
+		platform != nil && platform.UnderNetworkExtension()
 	count := 0
 	for i, raw := range outbounds {
 		var placeholder struct {
@@ -441,13 +444,15 @@ func normalizeXHTTPConfig(content string, platform PlatformInterface, start bool
 			return "", nil, errXHTTPConfig
 		}
 		if start {
-			if platform == nil || !platform.UsePlatformAutoDetectInterfaceControl() {
-				return "", nil, errors.New("Android XHTTP socket protection is unavailable")
+			if platform == nil || !appleTunnel && !platform.UsePlatformAutoDetectInterfaceControl() {
+				return "", nil, errors.New("XHTTP socket protection is unavailable")
 			}
 			if roots == nil {
 				roots = collectStrings(platform.SystemCertificates())
 			}
-			if len(roots) == 0 {
+			// On Apple, Go verifies TLS against the OS trust store. Android
+			// still requires the platform to explicitly supply its roots.
+			if len(roots) == 0 && !appleTunnel {
 				return "", nil, errors.New("Android XHTTP certificate store is unavailable")
 			}
 		}
@@ -468,8 +473,10 @@ func normalizeXHTTPConfig(content string, platform PlatformInterface, start bool
 				return "", nil, errXHTTPConfig
 			}
 			if directory != nil {
-				if err := directory.UsePlatformRoots(roots); err != nil {
-					return "", nil, errXHTTPConfig
+				if len(roots) > 0 {
+					if err := directory.UsePlatformRoots(roots); err != nil {
+						return "", nil, errXHTTPConfig
+					}
 				}
 				directory.CacheAt(core.ResidentialCacheDirectory())
 			}

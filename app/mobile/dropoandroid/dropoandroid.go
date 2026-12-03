@@ -69,6 +69,10 @@ func CancelPendingSourceWork() {
 }
 
 func Setup(options *SetupOptions) error {
+	return setupRuntime(options, false)
+}
+
+func setupRuntime(options *SetupOptions, limitExtensionMemory bool) error {
 	return libbox.Setup(&libbox.SetupOptions{
 		BasePath:                options.BasePath,
 		WorkingPath:             options.WorkingPath,
@@ -78,6 +82,7 @@ func Setup(options *SetupOptions) error {
 		CommandServerSecret:     options.CommandServerSecret,
 		LogMaxLines:             int(options.LogMaxLines),
 		Debug:                   options.Debug,
+		OomKillerEnabled:        limitExtensionMemory,
 	})
 }
 

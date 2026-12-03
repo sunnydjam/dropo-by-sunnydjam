@@ -9,8 +9,12 @@ fi
 output_dir="$(mkdir -p -- "$1" && cd -- "$1" && pwd -P)"
 repo_root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 source_commit="$(git -C "$repo_root" rev-parse --verify HEAD)"
+frameworks="$repo_root/flutter_app/apple/Frameworks"
+mkdir -p -- "$frameworks"
+pwsh -NoProfile -File "$repo_root/tools/build-apple-core.ps1" \
+  -OutputPath "$frameworks/DropoAppleCore.xcframework"
 
-# This handoff builds the preview UI. It does not include a VPN provider.
+# The preview runs the Flutter UI with a simulated connection.
 preview_args=(
   --release
   --no-pub

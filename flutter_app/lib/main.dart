@@ -6,7 +6,8 @@ import 'dart:ui' show AppExitResponse;
 import 'dart:ui' as ui;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show compute, kDebugMode;
+import 'package:flutter/foundation.dart'
+    show compute, defaultTargetPlatform, kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -176,6 +177,12 @@ bool? debugAndroidPlatformOverride;
 
 bool get _isAndroidPlatform =>
     debugAndroidPlatformOverride ?? Platform.isAndroid;
+
+bool get _isApplePlatform => Platform.isIOS || Platform.isMacOS;
+
+bool get _isAppleShell =>
+    defaultTargetPlatform == TargetPlatform.iOS ||
+    defaultTargetPlatform == TargetPlatform.macOS;
 
 @visibleForTesting
 bool? debugPlayDistributionOverride;
@@ -357,6 +364,9 @@ CoreBridge createCoreBridge({bool afterUpdate = false}) {
   final mode = _bridgeMode.toLowerCase();
   if (mode == 'mock') {
     return MockCoreBridge();
+  }
+  if (mode != 'http' && _isApplePlatform) {
+    return AppleCoreBridge();
   }
   if (mode != 'http' && Platform.isAndroid) {
     return ChannelCoreBridge();
@@ -1965,6 +1975,26 @@ class ChannelCoreBridge implements CoreBridge {
   };
 }
 
+class AppleCoreBridge extends ChannelCoreBridge {
+  @override
+  bool get prefersPushEvents => false;
+
+  @override
+  Stream<BridgeEvent> watchEvents() => const Stream.empty();
+
+  @override
+  Future<void> ensureStarted() async {
+    final result = await _invokeMap('ensureStarted');
+    if (result['success'] != true) {
+      throw StateError(result['error']?.toString() ?? 'Ядро не запустилось.');
+    }
+  }
+
+  @override
+  Future<UpdateInfo> checkUpdates() async =>
+      UpdateInfo.fromJson(const {'success': true, 'hasUpdate': false});
+}
+
 class MockCoreBridge implements CoreBridge {
   MockCoreBridge({String initialRoutingMode = 'all_traffic'})
     : _config = AppConfig.defaults.copyWith(
@@ -3210,7 +3240,9 @@ List<String> _homeRoutePolicyOptions(
 }) => [
   'vpn',
   if (!service.vpnOnly) ...[
-    if (!_isMobileShell && (service.zapretSupported || showUnavailable))
+    if (!_isMobileShell &&
+        !_isAppleShell &&
+        (service.zapretSupported || showUnavailable))
       'zapret',
     'direct',
     'auto',
@@ -3225,7 +3257,9 @@ String _normalizedHomeRoutePolicy(RouteService service) {
     case 'vpn':
       return 'vpn';
     case 'zapret':
-      return !_isMobileShell && service.zapretSupported ? 'zapret' : 'direct';
+      return !_isMobileShell && !_isAppleShell && service.zapretSupported
+          ? 'zapret'
+          : 'direct';
     case 'direct':
       return 'direct';
   }
@@ -4389,7 +4423,13 @@ class _DropoHomePageState extends State<DropoHomePage>
             _guestIdentity.incidentsAvailable && !_guestIdentity.suppressed,
       ),
       openTransport: () => _AccountApi(_accountEndpoint),
-      platform: _isAndroidPlatform ? 'android' : 'windows',
+      platform: _isAndroidPlatform
+          ? 'android'
+          : Platform.isIOS
+          ? 'ios'
+          : Platform.isMacOS
+          ? 'macos'
+          : 'windows',
     );
     unawaited(_incidents.initialize());
     unawaited(_restoreSharedAccountIdentity());
@@ -5619,7 +5659,10 @@ class _DropoHomePageState extends State<DropoHomePage>
       };
     }
     _invalidateCoreSnapshots();
-    if (!_isAndroidPlatform || !status.connected) return operation();
+    if ((!_isAndroidPlatform && widget.bridge is! AppleCoreBridge) ||
+        !status.connected) {
+      return operation();
+    }
     final generation = ++sourceChangeGeneration;
     setState(() => uiBusy = true);
     try {
@@ -6711,7 +6754,8 @@ class _DropoHomePageState extends State<DropoHomePage>
       statusMessage = mode == 'all_traffic'
           ? 'Переключаем заблокированные и ИИ-сервисы на VPN'
           : 'Включаем выборочные маршруты';
-      connectionHint = status.connected && !_isAndroidPlatform
+      connectionHint =
+          status.connected && !_isAndroidPlatform && !_isApplePlatform
           ? 'VPN будет автоматически переподключён.'
           : '';
       connectionHintDanger = false;
