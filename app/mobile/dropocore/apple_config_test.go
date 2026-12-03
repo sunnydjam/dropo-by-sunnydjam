@@ -1,0 +1,90 @@
+package dropocore
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestBuildAppleSingBoxConfig(t *testing.T) {
+	mu.Lock()
+	previous := current
+	current = defaultState()
+	current.BasePath = t.TempDir()
+	current.Subscription = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls#test"
+	mu.Unlock()
+	t.Cleanup(func() {
+		mu.Lock()
+		current = previous
+		mu.Unlock()
+	})
+
+	catalogDirectory := t.TempDir()
+	var result struct {
+		Success bool
+		Config  string
+		Error   string
+	}
+	if err := json.Unmarshal([]byte(BuildAppleSingBoxConfig(catalogDirectory)), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.Success {
+		t.Fatalf("configuration failed: %s", result.Error)
+	}
+	var config struct {
+		Inbounds []map[string]any
+		Route    struct {
+			Rules    []map[string]any
+			RuleSets []map[string]any `json:"rule_set"`
+			Final    string
+		}
+	}
+	if err := json.Unmarshal([]byte(result.Config), &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Inbounds) != 1 || config.Inbounds[0]["stack"] != "system" {
+		t.Fatalf("incorrect Apple tunnel inbound: %v", config.Inbounds)
+	}
+	if config.Route.Final != "direct" || len(config.Route.Rules) < 3 ||
+		config.Route.Rules[2]["ip_is_private"] != true || config.Route.Rules[2]["outbound"] != "direct" {
+		t.Fatal("Apple configuration must preserve the direct local-network priority and default")
+	}
+	if strings.Contains(result.Config, `"package_name"`) || !strings.Contains(result.Config, `"openai.com"`) {
+		t.Fatal("Apple configuration must retain protected domains and omit Android identities")
+	}
+	for _, name := range []string{"refilter_domains.srs", "refilter_ips.srs"} {
+		found := false
+		for _, set := range config.Route.RuleSets {
+			found = found || set["path"] == filepath.Join(catalogDirectory, name)
+		}
+		if !found {
+			t.Errorf("missing provider-side path for %s", name)
+		}
+	}
+	if !strings.Contains(BuildSingBoxConfig(), `package_name`) {
+		t.Fatal("Apple projection must not alter the Android configuration cached by the shared builder")
+	}
+}
+
+func TestAppleTunnelConfigDiscardsWholePackageDependentRule(t *testing.T) {
+	const original = `{
+		"inbounds": [{"type":"tun", "stack":"gvisor"}],
+		"route": {"rules": [
+			{"type":"logical", "mode":"and", "rules":[
+				{"package_name_regex":["example"], "invert":true},
+				{"ip_cidr":["198.51.100.0/24"]}
+			], "action":"route", "outbound":"proxy"},
+			{"domain_suffix":["example.test"], "action":"route", "outbound":"proxy"}
+		]},
+		"dns": {"rules": [{"package_name":["example"], "action":"route", "server":"dns-remote"}]}
+	}`
+	result, err := appleTunnelConfig(original, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(result, `"ip_cidr"`) || strings.Contains(result, `"package_name`) ||
+		!strings.Contains(result, `"domain_suffix"`) {
+		t.Fatalf("unsafe projection of an Android-package rule: %s", result)
+	}
+}
