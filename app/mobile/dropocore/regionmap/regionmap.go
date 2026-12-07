@@ -24,6 +24,9 @@ import (
 const France = "189.105.45.91"
 const Finland = "2.29.39.114"
 const verifyKey = "srJMDymJyUawo+vhKwGiLt5Wk0P+JFjx77weX6teY8Y="
+const France6 = "2a02:4780:83:8230::1"
+const Finland6 = "2a01:4f9:c015:2c59::1"
+const family6 = "dropo-regions-ipv6-v1"
 const maxBytes = 2048
 const feedPath = "/.well-known/dropo-regions-v1.json"
 
@@ -35,6 +38,7 @@ type Addresses struct {
 }
 
 type directory struct {
+	ipv6    bool
 	current atomic.Pointer[Addresses]
 	mu      sync.Mutex
 	key     ed25519.PublicKey
@@ -42,6 +46,29 @@ type directory struct {
 }
 
 var live directory
+var live6 = directory{ipv6: true}
+
+func CurrentIPv6() Addresses {
+	if p := live6.current.Load(); p != nil {
+		return *p
+	}
+	return Addresses{France: France6, Finland: Finland6}
+}
+
+var denied6 = []netip.Prefix{netip.MustParsePrefix("2001::/23"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("3fff::/20")}
+
+func publicIPv6(s string) bool {
+	ip, err := netip.ParseAddr(s)
+	if err != nil || ip.String() != s || ip.Zone() != "" || !netip.MustParsePrefix("2000::/3").Contains(ip) {
+		return false
+	}
+	for _, excluded := range denied6 {
+		if excluded.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
 
 func Current() Addresses {
 	if p := live.current.Load(); p != nil {
@@ -78,7 +105,11 @@ func (d *directory) accept(raw []byte, persist bool) error {
 	var envelope struct{ Payload, Signature []byte }
 	var a Addresses
 	bad := errors.New("invalid regional address update")
-	if len(raw) > maxBytes || !strict(raw, &envelope) || !ed25519.Verify(d.key, envelope.Payload, envelope.Signature) || !strict(envelope.Payload, &a) || a.Purpose != "dropo-regions-v1" || a.Revision < 1 || a.France == a.Finland || !public(a.France) || !public(a.Finland) {
+	validate, purpose := public, "dropo-regions-v1"
+	if d.ipv6 {
+		validate, purpose = publicIPv6, family6
+	}
+	if len(raw) > maxBytes || !strict(raw, &envelope) || !ed25519.Verify(d.key, envelope.Payload, envelope.Signature) || !strict(envelope.Payload, &a) || a.Purpose != purpose || a.Revision < 1 || a.France == a.Finland || !validate(a.France) || !validate(a.Finland) {
 		return bad
 	}
 	d.mu.Lock()
@@ -141,13 +172,18 @@ func Start(parent context.Context, dir string) func() {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return func() {}
 	}
-	live.key = key
-	live.path = filepath.Join(dir, "regional-addresses-v1.json")
-	if f, err := os.Open(live.path); err == nil {
-		raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-		f.Close()
-		if err == nil {
-			_ = live.accept(raw, false)
+	for _, live := range []*directory{&live, &live6} {
+		live.key = key
+		live.path = filepath.Join(dir, "regional-addresses-v1.json")
+		if live.ipv6 {
+			live.path = filepath.Join(dir, "regional-addresses-ipv6-v1.json")
+		}
+		if f, err := os.Open(live.path); err == nil {
+			raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+			f.Close()
+			if err == nil {
+				_ = live.accept(raw, false)
+			}
 		}
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -161,7 +197,8 @@ func Start(parent context.Context, dir string) func() {
 		for ctx.Err() == nil {
 			var wg sync.WaitGroup
 			for _, origin := range []string{"https://app.droponevedimka.ru", "https://dropo.fun"} {
-				wg.Add(1)
+				wg.Add(2)
+				go func() { defer wg.Done(); live6.fetch(ctx, client, origin+"/.well-known/"+family6+".json") }()
 				go func() { defer wg.Done(); live.fetch(ctx, client, origin+feedPath) }()
 			}
 			wg.Wait()

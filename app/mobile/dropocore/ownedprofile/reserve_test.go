@@ -24,14 +24,14 @@ func TestManagedGroupsKeepPersonalSourcesAndOwnReserveOrder(t *testing.T) {
 	}
 	plan := Candidates(sources, time.Unix(1000, 0))
 	want := []string{"personal",
-		MoscowCandidateID(Boost, XHTTP), MoscowCandidateID(Boost, Reality), MoscowCandidateID(Boost, Hysteria), SecondaryCandidateID(Boost, XHTTP), SecondaryCandidateID(Boost, Reality), SecondaryCandidateID(Boost, Hysteria), Boost + "-fi-tcp", Boost + MainSuffix, Boost + ExtraSuffix, Boost + ResidentialSuffix,
-		MoscowCandidateID(Free, XHTTP), MoscowCandidateID(Free, Reality), MoscowCandidateID(Free, Hysteria), SecondaryCandidateID(Free, XHTTP), SecondaryCandidateID(Free, Reality), SecondaryCandidateID(Free, Hysteria), Free + "-lv-quic", Free + MainSuffix, Free + ExtraSuffix, Free + ResidentialSuffix,
+		MoscowCandidateID(Boost, XHTTP), MoscowCandidateID(Boost, Reality), MoscowCandidateID(Boost, Hysteria), SecondaryCandidateID(Boost, XHTTP), SecondaryCandidateID(Boost, Reality), SecondaryCandidateID(Boost, Hysteria), Boost + "-fi-tcp" + IPv6Suffix, Boost + MainSuffix + IPv6Suffix, Boost + ExtraSuffix + IPv6Suffix, Boost + "-fi-tcp", Boost + MainSuffix, Boost + ExtraSuffix, Boost + ResidentialSuffix,
+		MoscowCandidateID(Free, XHTTP), MoscowCandidateID(Free, Reality), MoscowCandidateID(Free, Hysteria), SecondaryCandidateID(Free, XHTTP), SecondaryCandidateID(Free, Reality), SecondaryCandidateID(Free, Hysteria), Free + "-lv-quic" + IPv6Suffix, Free + MainSuffix + IPv6Suffix, Free + ExtraSuffix + IPv6Suffix, Free + "-lv-quic", Free + MainSuffix, Free + ExtraSuffix, Free + ResidentialSuffix,
 	}
 	if len(plan) != len(want) {
 		t.Fatalf("expected %d candidates, got %d", len(want), len(plan))
 	}
 	for i, candidate := range plan {
-		if candidate.ID != want[i] || (i >= 1 && i <= 10 && candidate.OwnerID != "turbo") || (i >= 11 && candidate.OwnerID != "free") {
+		if candidate.ID != want[i] || (i >= 1 && i <= 13 && candidate.OwnerID != "turbo") || (i >= 14 && candidate.OwnerID != "free") {
 			t.Fatalf("incorrect candidate ownership or order at index %d", i)
 		}
 	}
@@ -52,9 +52,9 @@ func TestDirectReserveCompatibilityWithController(t *testing.T) {
 	const lvVLESS = "5528f6e8-5768-4736-9c6c-608475e5a2dc"
 	const fiHysteria = "4YNB5dgsEZB77M9N_uLLJ6DWpXkYQl7PlIZjYns62rc"
 	paid := strings.NewReplacer("%2Ffree", "%2Fboost", "expiry=0", "expiry=4102444800").Replace(reserveTestPrimary)
-	for _, tier := range []struct{ id, raw, ip, port, legacyKey string }{
-		{Boost, paid, dnspolicy.FinlandIPv4, "2444", fiKey},
-		{Free, reserveTestPrimary, dnspolicy.LatviaIPv4, "2443", lvKey},
+	for _, tier := range []struct{ id, raw, host, port, legacyKey string }{
+		{Boost, paid, FinlandIngressHostname, "2444", fiKey},
+		{Free, reserveTestPrimary, dnspolicy.LatviaHostname, "2443", lvKey},
 	} {
 		routes := DirectReserves(tier.id, tier.raw, time.Now())
 		if len(routes) != 3 {
@@ -67,7 +67,7 @@ func TestDirectReserveCompatibilityWithController(t *testing.T) {
 			if route.Ingress == XHTTP {
 				port = "2446"
 			}
-			if err != nil || key.Hostname() != tier.ip || key.Port() != port {
+			if err != nil || key.Hostname() != tier.host || key.Port() != port {
 				t.Fatalf("%s %s: wrong regional endpoint", tier.id, route.Ingress)
 			}
 			seen[route.Ingress] = key.User.Username()
@@ -102,7 +102,7 @@ func TestOwnedReservePreservesIdentityPoolAndExpiry(t *testing.T) {
 		if err != nil || original.User.String() != derived.User.String() || original.Query().Get("dropo_expiry") != derived.Query().Get("dropo_expiry") || Family(id) != primary {
 			t.Fatal("reserve changed revocable identity or lifetime")
 		}
-		if derived.Host != ReserveIPv4+":443" || derived.Query().Get("sni") != ReserveHostname || derived.Query().Get("host") != ReserveHostname {
+		if derived.Host != ReserveHostname+":443" || derived.Query().Get("sni") != ReserveHostname || derived.Query().Get("host") != ReserveHostname {
 			t.Fatal("reserve endpoint was not pinned")
 		}
 		if primary == Boost && (until != 2000 || !Expired(id, key, time.Unix(2001, 0))) {
@@ -177,7 +177,7 @@ func TestOwnedReserveTransportBudgetUsesOnlyExactEndpoint(t *testing.T) {
 
 func TestRegionalRoutesAcceptCachedPrimaryAndKeepTierScope(t *testing.T) {
 	now := time.Unix(1000, 0)
-	for _, host := range []string{"193.233.88.97", "cdn.droponevedimka.ru", PrimaryIPv4} {
+	for _, host := range []string{legacyPrimaryIPv4, PrimaryHostname, PrimaryIPv4} {
 		raw := strings.Replace(reserveTestPrimary, "@193.233.88.97", "@"+host, 1)
 		if len(DirectReserves(Free, raw, now)) != 3 {
 			t.Fatal("legacy Free credential did not migrate")
@@ -240,7 +240,7 @@ func TestBalancedIngressAndPinnedRegionalEndpoints(t *testing.T) {
 			}
 		}
 		chosen := Candidates([]Source{{ID: "owner", Provider: tier, URI: primary, ManagedIngress: "moscow2-tcp"}}, time.Unix(1000, 0))
-		if len(chosen) != 10 || !chosen[0].Preferred || chosen[0].ID != SecondaryCandidateID(tier, Reality) {
+		if len(chosen) != 13 || !chosen[0].Preferred || chosen[0].ID != SecondaryCandidateID(tier, Reality) {
 			t.Fatal("manual bootstrap did not select the exact healthy ingress")
 		}
 	}

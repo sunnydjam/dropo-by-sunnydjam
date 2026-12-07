@@ -20,6 +20,9 @@ func isMainIngress(id string) bool {
 	return id == ownedprofile.Free+ownedprofile.MainSuffix || id == ownedprofile.Boost+ownedprofile.MainSuffix
 }
 func isExtraIngress(id string) bool {
+	if ownedprofile.RegionalIPv6ID(id) {
+		return true
+	}
 	return id == ownedprofile.Free+ownedprofile.ExtraSuffix || id == ownedprofile.Boost+ownedprofile.ExtraSuffix
 }
 
@@ -28,6 +31,9 @@ func isRegionalProvider(id string) bool {
 }
 
 func windowsOwnedFamily(id string) string {
+	if ownedprofile.RegionalIPv6ID(id) {
+		id = strings.TrimSuffix(id, ownedprofile.IPv6Suffix)
+	}
 	if ownedprofile.IsResidential(id) {
 		return strings.TrimSuffix(id, ownedprofile.ResidentialSuffix)
 	}
@@ -55,6 +61,9 @@ func sameWindowsOwnedFamily(a, b string) bool {
 }
 
 func windowsRouteIngress(provider string) string {
+	if ownedprofile.RegionalIPv6ID(provider) {
+		return ownedprofile.CandidateIngress(windowsOwnedFamily(provider), provider)
+	}
 	if ownedprofile.IsResidential(provider) {
 		return ownedprofile.XHTTP
 	}
@@ -81,11 +90,14 @@ func windowsRegionalURI(source VPNSource) (string, error) {
 	}
 	ingress := windowsRouteIngress(source.PublicCatalogID)
 	routes := ownedprofile.DirectReserves(windowsOwnedFamily(source.PublicCatalogID), source.URI, time.Now())
+	if ownedprofile.RegionalIPv6ID(source.PublicCatalogID) {
+		routes = ownedprofile.DualStackReserves(windowsOwnedFamily(source.PublicCatalogID), source.URI, time.Now())
+	}
 	if ownedprofile.IsMoscowCandidate(source.PublicCatalogID) {
 		routes = ownedprofile.MoscowReserves(windowsOwnedFamily(source.PublicCatalogID), source.URI, time.Now())
 	}
 	for _, route := range routes {
-		if route.Ingress == ingress && (!ownedprofile.IsMoscowCandidate(source.PublicCatalogID) || route.ID == source.PublicCatalogID) {
+		if route.Ingress == ingress && (!(ownedprofile.IsMoscowCandidate(source.PublicCatalogID) || ownedprofile.RegionalIPv6ID(source.PublicCatalogID)) || route.ID == source.PublicCatalogID) {
 			return route.URI, nil
 		}
 	}
@@ -103,7 +115,9 @@ func upsertWindowsOwnedSources(p *ProfileData, owner, raw string) error {
 	disabled := slices.ContainsFunc(p.VPNSources, func(source VPNSource) bool {
 		return source.PublicCatalogID == owner && source.Disabled
 	})
-	extra := append(routes[1:], ownedprofile.MoscowReserves(owner, raw, time.Now())...)
+	dual := ownedprofile.DualStackReserves(owner, raw, time.Now())
+	extra := append(routes[1:], dual[:len(routes)]...)
+	extra = append(extra, ownedprofile.MoscowReserves(owner, raw, time.Now())...)
 	if home, ok := ownedprofile.ResidentialReserve(owner, raw, time.Now()); ok {
 		extra = append(extra, home)
 	}
@@ -199,19 +213,33 @@ func migrateRegionalWindowsSources(p *ProfileData) {
 // only its selected server, and a saved legacy relay never becomes a route.
 func addMissingMoscowSources(p *ProfileData) {
 	present := make(map[string]bool, len(p.VPNSources))
+	v6Count := map[string]int{}
 	for _, source := range p.VPNSources {
-		present[source.PublicCatalogID] = true
+		id := source.PublicCatalogID
+		if !present[id] && ownedprofile.RegionalIPv6ID(id) {
+			v6Count[windowsOwnedFamily(id)]++
+		}
+		present[id] = true
 	}
 	for _, owner := range p.VPNSources {
 		if !ownedprofile.IsPrimary(owner.PublicCatalogID) || !present[ownedprofile.MoscowCandidateID(owner.PublicCatalogID, ownedprofile.XHTTP)] {
 			continue
 		}
-		if present[ownedprofile.SecondaryCandidateID(owner.PublicCatalogID, ownedprofile.XHTTP)] &&
-			present[ownedprofile.SecondaryCandidateID(owner.PublicCatalogID, ownedprofile.Reality)] &&
-			present[ownedprofile.SecondaryCandidateID(owner.PublicCatalogID, ownedprofile.Hysteria)] {
+		complete := v6Count[owner.PublicCatalogID] == 3
+		for _, method := range []string{ownedprofile.XHTTP, ownedprofile.Reality, ownedprofile.Hysteria} {
+			complete = complete && present[ownedprofile.MoscowCandidateID(owner.PublicCatalogID, method)] &&
+				present[ownedprofile.SecondaryCandidateID(owner.PublicCatalogID, method)]
+		}
+		if complete {
 			continue
 		}
-		for _, route := range ownedprofile.MoscowReserves(owner.PublicCatalogID, owner.URI, time.Now()) {
+		routes := ownedprofile.MoscowReserves(owner.PublicCatalogID, owner.URI, time.Now())
+		for _, v := range ownedprofile.DualStackReserves(owner.PublicCatalogID, owner.URI, time.Now()) {
+			if ownedprofile.RegionalIPv6ID(v.ID) {
+				routes = append(routes, v)
+			}
+		}
+		for _, route := range routes {
 			if present[route.ID] {
 				continue
 			}
@@ -270,6 +298,15 @@ func windowsRuntimeSourceGroups(sources []VPNSource) [][]VPNSource {
 					return -1
 				}
 				if preferredRight && !preferredLeft {
+					return 1
+				}
+			}
+			if !moscowLeft && !moscowRight {
+				left6, right6 := ownedprofile.RegionalIPv6ID(left.PublicCatalogID), ownedprofile.RegionalIPv6ID(right.PublicCatalogID)
+				if left6 != right6 {
+					if left6 {
+						return -1
+					}
 					return 1
 				}
 			}

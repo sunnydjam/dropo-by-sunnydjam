@@ -6,7 +6,8 @@ import 'dart:ui' show AppExitResponse;
 import 'dart:ui' as ui;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show compute, kDebugMode;
+import 'package:flutter/foundation.dart'
+    show compute, defaultTargetPlatform, kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -177,6 +178,12 @@ bool? debugAndroidPlatformOverride;
 bool get _isAndroidPlatform =>
     debugAndroidPlatformOverride ?? Platform.isAndroid;
 
+bool get _isApplePlatform => Platform.isIOS || Platform.isMacOS;
+
+bool get _isAppleShell =>
+    defaultTargetPlatform == TargetPlatform.iOS ||
+    defaultTargetPlatform == TargetPlatform.macOS;
+
 @visibleForTesting
 bool? debugPlayDistributionOverride;
 
@@ -294,7 +301,8 @@ class _DropoAppState extends State<DropoApp> {
       _hasAnimationFocus(WidgetsBinding.instance.lifecycleState),
     );
     _appLifecycle = AppLifecycleListener(
-      onStateChange: (state) => _animationFocus.value = _hasAnimationFocus(state),
+      onStateChange: (state) =>
+          _animationFocus.value = _hasAnimationFocus(state),
     );
     if (Platform.isAndroid) {
       unawaited(_restoreAndroidLanguage());
@@ -357,6 +365,9 @@ CoreBridge createCoreBridge({bool afterUpdate = false}) {
   final mode = _bridgeMode.toLowerCase();
   if (mode == 'mock') {
     return MockCoreBridge();
+  }
+  if (mode != 'http' && _isApplePlatform) {
+    return AppleCoreBridge();
   }
   if (mode != 'http' && Platform.isAndroid) {
     return ChannelCoreBridge();
@@ -876,9 +887,7 @@ class HttpCoreBridge implements CoreBridge {
   Future<Map<String, dynamic>> setConnected(bool value) async {
     return _postMap(
       value ? '/api/connect' : '/api/disconnect',
-      timeout: value
-          ? const Duration(seconds: 90)
-          : const Duration(seconds: 45),
+      timeout: value ? const Duration(minutes: 5) : const Duration(seconds: 45),
     );
   }
 
@@ -1631,9 +1640,7 @@ class ChannelCoreBridge implements CoreBridge {
     return _invokeMap(
       'setConnected',
       arguments: {'connected': value},
-      timeout: value
-          ? const Duration(seconds: 90)
-          : const Duration(seconds: 45),
+      timeout: value ? const Duration(minutes: 5) : const Duration(seconds: 45),
     );
   }
 
@@ -1963,6 +1970,26 @@ class ChannelCoreBridge implements CoreBridge {
     'installed': 'android-vpn-service',
     'sizeMB': 0,
   };
+}
+
+class AppleCoreBridge extends ChannelCoreBridge {
+  @override
+  bool get prefersPushEvents => false;
+
+  @override
+  Stream<BridgeEvent> watchEvents() => const Stream.empty();
+
+  @override
+  Future<void> ensureStarted() async {
+    final result = await _invokeMap('ensureStarted');
+    if (result['success'] != true) {
+      throw StateError(result['error']?.toString() ?? 'Ядро не запустилось.');
+    }
+  }
+
+  @override
+  Future<UpdateInfo> checkUpdates() async =>
+      UpdateInfo.fromJson(const {'success': true, 'hasUpdate': false});
 }
 
 class MockCoreBridge implements CoreBridge {
@@ -2680,6 +2707,8 @@ class CoreStatus {
     this.vpnResponse = const VpnResponseSnapshot(),
     this.vpnUptimeMs,
     this.sourceVerification = '',
+    this.routeSwitchId = 0,
+    this.routeSwitchLabel = '',
     this.lastConnectionFailure = '',
     required this.connected,
     required this.running,
@@ -2701,6 +2730,8 @@ class CoreStatus {
   final bool connected;
 
   final String sourceVerification;
+  final int routeSwitchId;
+  final String routeSwitchLabel;
   final String lastConnectionFailure;
 
   /// Elapsed native VPN session time, not a Unix timestamp.
@@ -2762,6 +2793,8 @@ class CoreStatus {
       version: VersionInfo.fromJson(_asMap(json['version'])),
       lastConnectionFailure: json['lastConnectionFailure']?.toString() ?? '',
       sourceVerification: json['sourceVerification']?.toString() ?? '',
+      routeSwitchId: _asInt(json['routeSwitchId']),
+      routeSwitchLabel: json['routeSwitchLabel']?.toString() ?? '',
       vpnResponse: VpnResponseSnapshot.fromJson(_asMap(json['vpnResponse'])),
     );
   }
@@ -2770,6 +2803,9 @@ class CoreStatus {
     VpnResponseSnapshot? vpnResponse,
     int? vpnUptimeMs,
     bool clearVpnUptime = false,
+    String? verification,
+    int? switchId,
+    String? switchLabel,
     bool? connected,
     bool? running,
     bool? connecting,
@@ -2798,7 +2834,13 @@ class CoreStatus {
       networkDescription: networkDescription,
       dependencies: dependencies,
       version: version,
-      sourceVerification: sourceVerification,
+      sourceVerification:
+          verification ??
+          ((connected == false && vpnState != 'reconnecting')
+              ? ''
+              : sourceVerification),
+      routeSwitchId: switchId ?? routeSwitchId,
+      routeSwitchLabel: switchLabel ?? routeSwitchLabel,
       lastConnectionFailure: lastConnectionFailure,
       vpnResponse: vpnResponse ?? this.vpnResponse,
     );
@@ -2912,6 +2954,18 @@ class SubscriptionInfo {
   }
 }
 
+class VpnQueueEntry {
+  VpnQueueEntry.fromJson(Map<String, dynamic> data)
+    : id = data['id']?.toString() ?? '',
+      ingress = data['ingress']?.toString() ?? '',
+      ipv6 = data['ipv6'] == true,
+      active = data['active'] == true,
+      response = VpnResponseSnapshot.fromJson(_asMap(data['response']));
+  final String id, ingress;
+  final bool ipv6, active;
+  final VpnResponseSnapshot response;
+}
+
 class VpnSourceInfo {
   const VpnSourceInfo({
     required this.id,
@@ -2932,10 +2986,12 @@ class VpnSourceInfo {
     this.favoriteNodeIds = const [],
     this.response = const VpnResponseSnapshot(),
     this.ingressResponses = const {},
+    this.routeQueue = const [],
   });
 
   final VpnResponseSnapshot response;
   final Map<String, VpnResponseSnapshot> ingressResponses;
+  final List<VpnQueueEntry> routeQueue;
   final String id;
   final String name;
   final String kind;
@@ -2973,6 +3029,10 @@ class VpnSourceInfo {
       usingCache: json['using_cache'] == true,
       active: json['active'] == true,
       response: VpnResponseSnapshot.fromJson(_asMap(json['response'])),
+      routeQueue: [
+        for (final entry in (json['route_queue'] as List? ?? const []))
+          VpnQueueEntry.fromJson(_asMap(entry)),
+      ],
       ingressResponses: _asMap(json['ingress_responses']).map(
         (route, value) =>
             MapEntry(route, VpnResponseSnapshot.fromJson(_asMap(value))),
@@ -3210,7 +3270,9 @@ List<String> _homeRoutePolicyOptions(
 }) => [
   'vpn',
   if (!service.vpnOnly) ...[
-    if (!_isMobileShell && (service.zapretSupported || showUnavailable))
+    if (!_isMobileShell &&
+        !_isAppleShell &&
+        (service.zapretSupported || showUnavailable))
       'zapret',
     'direct',
     'auto',
@@ -3225,7 +3287,9 @@ String _normalizedHomeRoutePolicy(RouteService service) {
     case 'vpn':
       return 'vpn';
     case 'zapret':
-      return !_isMobileShell && service.zapretSupported ? 'zapret' : 'direct';
+      return !_isMobileShell && !_isAppleShell && service.zapretSupported
+          ? 'zapret'
+          : 'direct';
     case 'direct':
       return 'direct';
   }
@@ -4073,6 +4137,66 @@ class _DropoHomePageState extends State<DropoHomePage>
   bool routeProbeFailed = false;
   int routeProbeExpectedCount = 0;
   bool windowVisible = true;
+  bool _hadWorkingRoute = false;
+  int _lastSwitchId = 0;
+  String _routeNotice = '';
+  Timer? _routeNoticeTimer;
+  Timer? _recoveringTimer;
+  bool _showRecovering = false;
+  bool get _recoveringRoute =>
+      _hadWorkingRoute &&
+      !status.disconnecting &&
+      status.vpnState != 'failed' &&
+      status.sourceVerification != 'failed' &&
+      (status.vpnState == 'reconnecting' ||
+          !online ||
+          status.sourceVerification == 'recovering' ||
+          status.sourceVerification == 'offline' ||
+          status.connected && status.sourceVerification == 'pending');
+
+  void _observeRouteStatus(CoreStatus next) {
+    if (next.connected &&
+        (next.sourceVerification == 'ok' || next.sourceVerification.isEmpty)) {
+      _hadWorkingRoute = true;
+    }
+    if (!next.connected && !next.connecting ||
+        next.disconnecting ||
+        next.vpnState == 'failed') {
+      _hadWorkingRoute = false;
+    }
+    if (next.routeSwitchId != 0 && next.routeSwitchId != _lastSwitchId) {
+      _lastSwitchId = next.routeSwitchId;
+      if (!booting &&
+          windowVisible &&
+          appConfig.notifications &&
+          next.connected &&
+          next.routeSwitchLabel.isNotEmpty) {
+        _routeNotice = next.routeSwitchLabel;
+        _routeNoticeTimer?.cancel();
+        _routeNoticeTimer = Timer(const Duration(seconds: 6), () {
+          if (mounted) setState(() => _routeNotice = '');
+        });
+      }
+    }
+    if (!next.connected && !next.connecting) {
+      _routeNotice = '';
+      _routeNoticeTimer?.cancel();
+    }
+    _syncRecoveryNotice();
+  }
+
+  void _syncRecoveryNotice() {
+    if (!_recoveringRoute) {
+      _recoveringTimer?.cancel();
+      _recoveringTimer = null;
+      _showRecovering = false;
+      return;
+    }
+    _recoveringTimer ??= Timer(const Duration(seconds: 3), () {
+      if (mounted && _recoveringRoute) setState(() => _showRecovering = true);
+    });
+  }
+
   String strategyTransitionNotice = '';
   bool accountTurboRequested = false;
   bool depsFailureDialogShowing = false;
@@ -4389,7 +4513,13 @@ class _DropoHomePageState extends State<DropoHomePage>
             _guestIdentity.incidentsAvailable && !_guestIdentity.suppressed,
       ),
       openTransport: () => _AccountApi(_accountEndpoint),
-      platform: _isAndroidPlatform ? 'android' : 'windows',
+      platform: _isAndroidPlatform
+          ? 'android'
+          : Platform.isIOS
+          ? 'ios'
+          : Platform.isMacOS
+          ? 'macos'
+          : 'windows',
     );
     unawaited(_incidents.initialize());
     unawaited(_restoreSharedAccountIdentity());
@@ -4417,6 +4547,8 @@ class _DropoHomePageState extends State<DropoHomePage>
 
   @override
   void dispose() {
+    _routeNoticeTimer?.cancel();
+    _recoveringTimer?.cancel();
     _turboExpiryTimer?.cancel();
     startupUpdateCheck?.cancel();
     periodicUpdateCheck?.cancel();
@@ -4620,6 +4752,7 @@ class _DropoHomePageState extends State<DropoHomePage>
         if (!loadedStatus.connected) liveRoutesConfirmed = false;
         _observeAndroidSession(loadedStatus);
         status = loadedStatus;
+        _observeRouteStatus(loadedStatus);
         _incidents.observeConnection(loadedStatus, appConfig.routingMode);
         if (externalVpnConflictBlocked &&
             !loadedStatus.connected &&
@@ -4680,6 +4813,7 @@ class _DropoHomePageState extends State<DropoHomePage>
           return;
         }
         online = false;
+        _syncRecoveryNotice();
         statusMessage = 'Нет связи с dropo-core';
         connectionHint = message;
         connectionHintDanger = true;
@@ -4978,6 +5112,9 @@ class _DropoHomePageState extends State<DropoHomePage>
           connectionHint = 'После проверки целостности dropo перезапустится.';
         }
         break;
+      case 'vpn-route-state':
+        unawaited(_refresh());
+        break;
       case 'android-service-status':
       case 'vpn-status-changed':
         _applyServiceStatePayload(event.payload);
@@ -5190,6 +5327,7 @@ class _DropoHomePageState extends State<DropoHomePage>
           : null,
     );
     _observeAndroidSession(status);
+    _observeRouteStatus(status);
     unawaited(_applyLiveEntitlement());
 
     if (connecting) {
@@ -5619,7 +5757,10 @@ class _DropoHomePageState extends State<DropoHomePage>
       };
     }
     _invalidateCoreSnapshots();
-    if (!_isAndroidPlatform || !status.connected) return operation();
+    if ((!_isAndroidPlatform && widget.bridge is! AppleCoreBridge) ||
+        !status.connected) {
+      return operation();
+    }
     final generation = ++sourceChangeGeneration;
     setState(() => uiBusy = true);
     try {
@@ -6711,7 +6852,8 @@ class _DropoHomePageState extends State<DropoHomePage>
       statusMessage = mode == 'all_traffic'
           ? 'Переключаем заблокированные и ИИ-сервисы на VPN'
           : 'Включаем выборочные маршруты';
-      connectionHint = status.connected && !_isAndroidPlatform
+      connectionHint =
+          status.connected && !_isAndroidPlatform && !_isApplePlatform
           ? 'VPN будет автоматически переподключён.'
           : '';
       connectionHintDanger = false;
@@ -6849,11 +6991,21 @@ class _DropoHomePageState extends State<DropoHomePage>
                         ),
                       )
                     : const SizedBox.shrink(),
-                connected: !booting && online && status.connected,
+                connected:
+                    !booting &&
+                    (_recoveringRoute ||
+                        online &&
+                            status.connected &&
+                            status.sourceVerification != 'failed' &&
+                            status.sourceVerification != 'pending'),
                 connectedAt: _androidConnectedAt,
                 connecting:
                     !booting &&
-                    (starting || status.connecting || preparingFullVpnSource),
+                    !_recoveringRoute &&
+                    (starting ||
+                        status.connecting ||
+                        preparingFullVpnSource ||
+                        status.sourceVerification == 'pending'),
                 disconnecting:
                     !booting &&
                     (_androidCancelPending ||
@@ -6882,7 +7034,10 @@ class _DropoHomePageState extends State<DropoHomePage>
                 routingMode: appConfig.routingMode,
                 source: source?.name ?? '',
                 message: showHint ? normalizedHint : '',
-                error: !booting && hintDanger,
+                error:
+                    !booting &&
+                    !_recoveringRoute &&
+                    (hintDanger || status.sourceVerification == 'failed'),
                 onConnectionRequested: (target) =>
                     unawaited(_toggleConnection(requestedTarget: target)),
                 onCancel: () => unawaited(_cancelAndroidConnection()),
@@ -6897,6 +7052,7 @@ class _DropoHomePageState extends State<DropoHomePage>
                   children: [
                     Expanded(
                       child: _HomeConnectionPanel(
+                        recovering: _recoveringRoute,
                         atlas: true,
                         animatedScene: true,
                         connectionAttempt: connectionAttempt,
@@ -6963,6 +7119,7 @@ class _DropoHomePageState extends State<DropoHomePage>
             )
           : null,
       connection: _HomeConnectionPanel(
+        recovering: _recoveringRoute,
         atlas: true,
         animatedScene: !_isMobileShell,
         connectionAttempt: connectionAttempt,
@@ -7281,12 +7438,16 @@ class _DropoHomePageState extends State<DropoHomePage>
             try {
               final receipt = await api.request(
                 'POST',
-                Platform.isAndroid ? '/v1/support/android' : '/v1/support/windows',
+                Platform.isAndroid
+                    ? '/v1/support/android'
+                    : '/v1/support/windows',
                 token: token,
                 body: {'archive': archive},
               );
               if (receipt['success'] != true) {
-                throw const AccountApiException('Доставка архива не подтверждена.');
+                throw const AccountApiException(
+                  'Доставка архива не подтверждена.',
+                );
               }
             } finally {
               api.close();
@@ -7396,6 +7557,43 @@ class _DropoHomePageState extends State<DropoHomePage>
               message: strategyBannerMessage,
               transitionNotice: true,
             ),
+      routeNotice:
+          windowVisible &&
+              !quitting &&
+              updateStage == null &&
+              (_showRecovering || _routeNotice.isNotEmpty)
+          ? Material(
+              key: ValueKey(
+                _showRecovering ? 'route-recovery' : 'route-switch',
+              ),
+              color: _atlasSurface,
+              elevation: 6,
+              borderRadius: BorderRadius.circular(12),
+              child: Semantics(
+                liveRegion: true,
+                child: ListTile(
+                  leading: const Icon(Icons.alt_route, color: _atlasMint),
+                  title: Text(
+                    _showRecovering
+                        ? (!online
+                              ? 'Проверяем связь с ядром…'
+                              : status.sourceVerification == 'offline'
+                              ? 'Ждём сеть…'
+                              : 'Восстанавливаем соединение…')
+                        : 'Маршрут VPN переключён',
+                  ),
+                  subtitle: _showRecovering ? null : Text(_routeNotice),
+                  trailing: _showRecovering
+                      ? null
+                      : IconButton(
+                          tooltip: 'Закрыть',
+                          icon: const Icon(Icons.close),
+                          onPressed: () => setState(() => _routeNotice = ''),
+                        ),
+                ),
+              ),
+            )
+          : null,
       overlay: updateStage != null
           ? _UpdateProgressOverlay(
               android: _isAndroidPlatform,
@@ -8448,7 +8646,9 @@ class _LogsDialogState extends State<_LogsDialog> {
         final report = action == 'report';
         final result = await widget.bridge.callMap(
           report
-              ? (Platform.isAndroid ? 'PrepareAndroidSupport' : 'PrepareWindowsSupport')
+              ? (Platform.isAndroid
+                    ? 'PrepareAndroidSupport'
+                    : 'PrepareWindowsSupport')
               : 'ExportLogFile',
           timeout: const Duration(minutes: 4),
         );
@@ -8549,11 +8749,12 @@ class _LogsDialogState extends State<_LogsDialog> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              if (windows) _ActionButton(
-                label: 'Получить файл логов',
-                icon: Icons.description_outlined,
-                onPressed: working ? null : () => runFiles('logs'),
-              ),
+              if (windows)
+                _ActionButton(
+                  label: 'Получить файл логов',
+                  icon: Icons.description_outlined,
+                  onPressed: working ? null : () => runFiles('logs'),
+                ),
               _ActionButton(
                 label: 'Проверить сеть и собрать ZIP',
                 icon: Icons.network_check,
@@ -8569,7 +8770,9 @@ class _LogsDialogState extends State<_LogsDialog> {
           ),
           const SizedBox(height: 8),
           Text(
-            Platform.isAndroid ? 'ZIP содержит версию Android, результаты проверок приложением, замеры скорости и счётчики сетевых ошибок. Отправка опубликует его в обсуждении релиза @droponevedimka555.' : 'TXT содержит подробный локальный журнал. ZIP содержит версию Windows, архитектуру, число процессоров, результаты сетевых проверок и счётчики ошибок. При отправке ZIP будет опубликован в комментариях группы @droponevedimka555.',
+            Platform.isAndroid
+                ? 'ZIP содержит версию Android, результаты проверок приложением, замеры скорости и счётчики сетевых ошибок. Отправка опубликует его в обсуждении релиза @droponevedimka555.'
+                : 'TXT содержит подробный локальный журнал. ZIP содержит версию Windows, архитектуру, число процессоров, результаты сетевых проверок и счётчики ошибок. При отправке ZIP будет опубликован в комментариях группы @droponevedimka555.',
           ),
           if (feedback.isNotEmpty) SelectableText(feedback),
         ],

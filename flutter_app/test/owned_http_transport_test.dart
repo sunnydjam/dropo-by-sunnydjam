@@ -7,13 +7,17 @@ import 'package:dropo/owned_http_transport.dart';
 import 'package:dropo/pinned_tls.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+Future<List<InternetAddress>> fixtureDns(String host) async => [
+  InternetAddress(
+    host == "ms-api.ordaflow.net" ? "91.229.239.99" : "193.233.88.97",
+  ),
+];
+
 void main() {
-  final cert = File(
-    'test/fixtures/tls/owned-transport-test-cert.pem',
-  ).readAsBytesSync();
-  final key = File(
-    'test/fixtures/tls/bootstrap-test-key.pem',
-  ).readAsBytesSync();
+  final cert = File('test/fixtures/tls/owned-transport-test-cert.pem')
+      .readAsBytesSync();
+  final key = File('test/fixtures/tls/bootstrap-test-key.pem')
+      .readAsBytesSync();
   SecurityContext trust() =>
       SecurityContext(withTrustedRoots: false)
         ..setTrustedCertificatesBytes(cert);
@@ -26,10 +30,11 @@ void main() {
       Uri.parse('https://api.droponevedimka.ru/v1/me'),
       OwnedHttpResource.account,
     );
-    expect(api.map((r) => r.address?.address), [
-      '109.120.152.117',
-      '91.229.239.99',
+    expect(api.map((r) => r.uri.host), [
+      'api.droponevedimka.ru',
+      'ms-api.ordaflow.net',
     ]);
+    expect(api.every((r) => r.owned), isTrue);
     expect(
       api.last.uri.toString(),
       'https://ms-api.ordaflow.net/dropo-api/v1/me',
@@ -62,7 +67,7 @@ void main() {
         OwnedHttpResource.account,
       );
       expect(other, hasLength(1));
-      expect(other.single.address, isNull);
+      expect(other.single.owned, isFalse);
     }
     for (final url in [
       'http://app.droponevedimka.ru/managed/v1/subscription/t',
@@ -132,6 +137,49 @@ void main() {
     );
   });
 
+  test('fresh connections follow changed DNS for the same TLS host', () async {
+    final server = await HttpServer.bindSecure(
+      InternetAddress.loopbackIPv4,
+      0,
+      serving(),
+    );
+    server.listen((request) async {
+      request.response.write('{}');
+      await request.response.close();
+    });
+    var address = '192.0.2.1';
+    final calls = <String>[];
+    final router = OwnedHttpTransport(
+      resource: OwnedHttpResource.account,
+      lookup: (host) async {
+        expect(host, 'api.droponevedimka.ru');
+        return [InternetAddress(address)];
+      },
+      dial: (uri, ip) {
+        calls.add(ip.address);
+        return createPinnedTlsConnection(
+          uri.replace(port: server.port),
+          InternetAddress.loopbackIPv4,
+          context: trust(),
+        );
+      },
+    );
+    addTearDown(() async {
+      router.close();
+      await server.close(force: true);
+    });
+    final uri = Uri.parse('https://api.droponevedimka.ru/v1/me');
+    for (final next in ['192.0.2.1', '192.0.2.2']) {
+      address = next;
+      final request = await router.open('GET', uri);
+      final response = await request.request.close();
+      expect(response.statusCode, 200);
+      await response.drain<void>();
+      request.close();
+    }
+    expect(calls, ['192.0.2.1', '192.0.2.2']);
+  });
+
   test(
     'connect failure chooses pinned reserve before sending POST exactly once',
     () async {
@@ -142,10 +190,11 @@ void main() {
       );
       final calls = <String>[], requests = <String>[];
       final router = OwnedHttpTransport(
+        lookup: fixtureDns,
         resource: OwnedHttpResource.account,
         dial: (uri, address) {
           calls.add('${uri.host}@${address.address}');
-          if (address.address == '109.120.152.117') {
+          if (address.address == '193.233.88.97') {
             throw const SocketException('unreachable');
           }
           expect(uri.host, 'ms-api.ordaflow.net');
@@ -195,7 +244,7 @@ void main() {
         'GET /dropo-api/v1/me',
       ]);
       expect(calls, [
-        'api.droponevedimka.ru@109.120.152.117',
+        'api.droponevedimka.ru@193.233.88.97',
         'ms-api.ordaflow.net@91.229.239.99',
         'ms-api.ordaflow.net@91.229.239.99',
       ]);
@@ -214,6 +263,7 @@ void main() {
         final calls = <String>[];
         var received = 0;
         final router = OwnedHttpTransport(
+          lookup: fixtureDns,
           resource: OwnedHttpResource.account,
           dial: (uri, address) {
             calls.add(uri.host);
@@ -274,6 +324,7 @@ void main() {
         await r.response.close();
       });
       final router = OwnedHttpTransport(
+        lookup: fixtureDns,
         resource: OwnedHttpResource.account,
         dial: (uri, address) {
           calls.add(uri.host);
@@ -313,11 +364,12 @@ void main() {
       await r.response.close();
     });
     final router = OwnedHttpTransport(
+      lookup: fixtureDns,
       resource: OwnedHttpResource.account,
       clock: () => now,
       dial: (uri, address) {
         calls.add(uri.host);
-        if (primaryFailed && address.address == '109.120.152.117') {
+        if (primaryFailed && address.address == '193.233.88.97') {
           throw const SocketException('unreachable');
         }
         return createPinnedTlsConnection(
@@ -362,6 +414,7 @@ void main() {
       final pending = Completer<ConnectionTask<Socket>>();
       var calls = 0;
       final router = OwnedHttpTransport(
+        lookup: fixtureDns,
         resource: OwnedHttpResource.account,
         connectTimeout: const Duration(milliseconds: 200),
         dial: (uri, address) {

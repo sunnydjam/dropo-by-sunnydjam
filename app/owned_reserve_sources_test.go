@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"dropocore/dnspolicy"
 	"dropocore/ownedprofile"
 	"dropocore/residential"
 	"encoding/json"
@@ -142,7 +141,7 @@ func TestOwnedPairWindowsLifecycleAndIndependentSelector(t *testing.T) {
 		t.Fatalf("managed pair add failed: %v", result)
 	}
 	profile, _ := storage.GetActiveProfile()
-	if len(profile.VPNSources) != 10 {
+	if len(profile.VPNSources) != 13 {
 		t.Fatal("missing independent managed ingress")
 	}
 	raw, err := json.Marshal(profile.XrayConfig)
@@ -161,7 +160,7 @@ func TestOwnedPairWindowsLifecycleAndIndependentSelector(t *testing.T) {
 		out := raw.(map[string]interface{})
 		if out["tag"] == "auto-select" {
 			found = true
-			if reflect.ValueOf(out["outbounds"]).Len() != 10 {
+			if reflect.ValueOf(out["outbounds"]).Len() != 13 {
 				t.Fatal("reserve missing from selector")
 			}
 		}
@@ -399,7 +398,7 @@ func TestWindowsManagedIngressIsOneSourceWithPersistentManualChoice(t *testing.T
 		}
 	}
 	requireAPISuccess(t, app.SetManagedIngress(owner.ID, ownedprofile.XHTTP))
-	if got := app.configuredVPNSourceTags(); len(got) != 10 || got[0] != moscowTag {
+	if got := app.configuredVPNSourceTags(); len(got) != 13 || got[0] != moscowTag {
 		t.Fatalf("manual XHTTP selection lost priority or fallbacks: %v", got)
 	}
 
@@ -411,11 +410,11 @@ func TestWindowsManagedIngressIsOneSourceWithPersistentManualChoice(t *testing.T
 		t.Fatal("manual ingress was lost after opening the saved profile")
 	}
 	requireAPISuccess(t, app.RestoreManagedVPNSource(ownedprofile.Free, ownedReserveFixture, owner.ID, ""))
-	if got := app.configuredVPNSourceTags(); len(got) != 10 || got[0] != moscowTag {
+	if got := app.configuredVPNSourceTags(); len(got) != 13 || got[0] != moscowTag {
 		t.Fatalf("vault restore lost the preferred transport: %v", got)
 	}
 	requireAPISuccess(t, app.SetManagedIngress(owner.ID, ""))
-	if got := app.configuredVPNSourceTags(); len(got) != 10 || got[0] != moscowTag || got[6] != "vpn-source-"+owner.ID {
+	if got := app.configuredVPNSourceTags(); len(got) != 13 || got[0] != moscowTag || got[9] != "vpn-source-"+owner.ID {
 		t.Fatalf("automatic Free order is wrong: %v", got)
 	}
 }
@@ -480,13 +479,13 @@ func TestWindowsOwnedReservesRemainInRuntimeSelectorWithCachedServiceProbe(t *te
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(profile.VPNSources) != 10 || profile.VPNSources[1].PublicCatalogID != tier.id+ownedprofile.MainSuffix {
+				if len(profile.VPNSources) != 13 || profile.VPNSources[1].PublicCatalogID != tier.id+ownedprofile.MainSuffix {
 					t.Fatal("expected regional and restored main ingress")
 				}
 				routes := windowsRuntimeSourceGroups(profile.VPNSources)[0]
 				want := make([]string, 0, len(routes))
 				for index, route := range routes {
-					if ownedprofile.IsMoscowCandidate(route.PublicCatalogID) != (index < 6) || ownedprofile.IsResidential(route.PublicCatalogID) != (index == 9) {
+					if ownedprofile.IsMoscowCandidate(route.PublicCatalogID) != (index < 6) || ownedprofile.IsResidential(route.PublicCatalogID) != (index == 12) {
 						t.Fatal("Moscow routes must precede direct routes")
 					}
 					want = append(want, "vpn-source-"+route.ID)
@@ -530,7 +529,7 @@ func TestWindowsOwnedReservesRemainInRuntimeSelectorWithCachedServiceProbe(t *te
 						t.Fatal(err)
 					}
 					hosts := collectXrayEndpointHosts(bridge)
-					if !slices.Contains(hosts, dnspolicy.FinlandIPv4) || !slices.Contains(hosts, ownedprofile.PrimaryIPv4) || slices.Contains(hosts, ownedprofile.ReserveIPv4) || hasLegacyFinlandCarrier(bridge) {
+					if !slices.Contains(hosts, ownedprofile.FinlandIngressHostname) || !slices.Contains(hosts, ownedprofile.PrimaryHostname) || slices.Contains(hosts, ownedprofile.ReserveIPv4) || hasLegacyFinlandCarrier(bridge) {
 						t.Fatal("missing Moscow or direct Finnish endpoint, or found retired relay")
 					}
 				}
@@ -633,7 +632,7 @@ func TestLegacyMoscowRouteMigrationIsIdempotent(t *testing.T) {
 	}
 	old := make([]VPNSource, 0, 7)
 	for _, route := range p.VPNSources {
-		if !ownedprofile.OnAssignedIngress(route.PublicCatalogID, true) {
+		if !ownedprofile.OnAssignedIngress(route.PublicCatalogID, true) && !ownedprofile.RegionalIPv6ID(route.PublicCatalogID) {
 			route.Disabled = true
 			old = append(old, route)
 		}
@@ -643,11 +642,11 @@ func TestLegacyMoscowRouteMigrationIsIdempotent(t *testing.T) {
 		t.Fatal("invalid 4.0.41 fixture")
 	}
 	addMissingMoscowSources(&p)
-	if len(p.VPNSources) != 10 || !reflect.DeepEqual(old, p.VPNSources[:7]) {
+	if len(p.VPNSources) != 13 || !reflect.DeepEqual(old, p.VPNSources[:7]) {
 		t.Fatal("legacy sources changed during migration")
 	}
 	for _, added := range p.VPNSources[7:] {
-		if !added.Disabled || !ownedprofile.OnAssignedIngress(added.PublicCatalogID, true) {
+		if !added.Disabled || !(ownedprofile.OnAssignedIngress(added.PublicCatalogID, true) || ownedprofile.RegionalIPv6ID(added.PublicCatalogID)) {
 			t.Fatal("incorrect migrated route")
 		}
 	}
@@ -655,5 +654,24 @@ func TestLegacyMoscowRouteMigrationIsIdempotent(t *testing.T) {
 	addMissingMoscowSources(&p)
 	if !reflect.DeepEqual(p.VPNSources, before) {
 		t.Fatal("repeat migration changed the vault")
+	}
+}
+
+func TestMoscowRouteMigrationRepairsPartialIPv6Group(t *testing.T) {
+	p := ProfileData{}
+	if err := upsertWindowsOwnedSources(&p, ownedprofile.Free, ownedReserveFixture); err != nil {
+		t.Fatal(err)
+	}
+	missing := ownedprofile.Free + ownedprofile.ExtraSuffix + ownedprofile.IPv6Suffix
+	for i, source := range p.VPNSources {
+		if source.PublicCatalogID == missing {
+			p.VPNSources = append(p.VPNSources[:i], p.VPNSources[i+1:]...)
+			break
+		}
+	}
+	before := len(p.VPNSources)
+	addMissingMoscowSources(&p)
+	if len(p.VPNSources) != before+1 || p.VPNSources[before].PublicCatalogID != missing {
+		t.Fatal("partial IPv6 route set was not repaired")
 	}
 }

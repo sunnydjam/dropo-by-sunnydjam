@@ -34,7 +34,7 @@ const maxAndroidVPNSources = 16
 // The existing HTTPS relays have dedicated persistent slots. Direct FI/LV
 // sources are generated in memory and do not evict existing subscriptions.
 const maxAndroidSourceCandidates = maxAndroidVPNSources + 2
-const maxAndroidRuntimeSourceCandidates = maxAndroidSourceCandidates + 12
+const maxAndroidRuntimeSourceCandidates = maxAndroidVPNSources + 2*12 // two owned profiles can add twelve routes each
 
 func androidLogicalSourceCount(sources []androidVPNSource) int {
 	count := 0
@@ -187,6 +187,12 @@ func androidSourcesViewLocked() map[string]interface{} {
 			"active":   active,
 			"response": response, "ingress_responses": ingresses,
 		})
+	}
+	liveViews := mobileRouteViewsLocked()
+	for _, view := range views {
+		for k, v := range liveViews[view["id"].(string)] {
+			view[k] = v
+		}
 	}
 	return map[string]interface{}{"success": true, "sources": views, "running": current.Connected,
 		"autoSelect": current.VPNSourceAutoSelect, "autoSelectSupported": true, "fallbackSupported": true}

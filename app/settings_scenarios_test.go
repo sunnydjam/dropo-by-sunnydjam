@@ -327,7 +327,7 @@ func TestWindowsExplicitDialResolverUsesVerifiedRegionalTransport(t *testing.T) 
 			t.Fatal("cached configuration did not acquire a regional dial resolver")
 		}
 		reserve := dns["servers"].([]any)[1].(map[string]any)
-		if reserve["server"] != dnspolicy.FinlandIPv4 || reserve["tls"].(map[string]any)["server_name"] != dnspolicy.FinlandHostname || reserve["detour"] != primary["detour"] {
+		if reserve["server"] != dnspolicy.FinlandHostname || reserve["tls"].(map[string]any)["server_name"] != dnspolicy.FinlandHostname || reserve["detour"] != primary["detour"] {
 			t.Fatal("explicit resolver changed DNS identity or detour")
 		}
 		if !reflect.DeepEqual(stored, cloneJSONMap(config)) || !reflect.DeepEqual(dns["rules"], stored["dns"].(map[string]any)["rules"]) {

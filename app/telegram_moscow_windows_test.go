@@ -43,7 +43,7 @@ func TestTelegramWebMoscowGuest(t *testing.T) {
 	for _, candidate := range routes {
 		t.Run(candidate.Ingress, func(t *testing.T) {
 			p, err := new(SubscriptionFetcher).ParseSingleLink(candidate.URI)
-			if err != nil || p.Server != ownedprofile.PrimaryIPv4 {
+			if err != nil || p.Server != ownedprofile.PrimaryHostname {
 				t.Fatal("expected a validated Moscow ingress")
 			}
 			listen, err := net.Listen("tcp4", "127.0.0.1:0")

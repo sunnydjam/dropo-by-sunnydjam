@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"dropocore/blockedlist"
+	"dropocore/sourceplan"
 	"fmt"
 	"os"
 	"os/exec"
@@ -114,7 +115,12 @@ type App struct {
 	vpnSourceMonitorMu          sync.Mutex
 	vpnSourceSelectionMu        sync.Mutex
 	vpnSourceRankedTags         []string
-	vpnSourceDirectRanked       bool
+	managedPlan                 *sourceplan.Plan
+	vpnSourceRecovering         bool
+	vpnSourceLastNetwork        string
+	vpnSourceOffline            bool
+	vpnSourceSwitchID           int64
+	vpnSourceSwitchLabel        string
 	vpnSourceMonitorCancel      context.CancelFunc
 	vpnSourceMonitorGeneration  uint64
 	vpnSourceActive             string

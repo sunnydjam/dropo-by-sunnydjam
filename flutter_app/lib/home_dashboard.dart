@@ -242,6 +242,7 @@ class _HomeConnectionPanel extends StatelessWidget {
     required this.enabled,
     required this.onPressed,
     this.operationError = false,
+    this.recovering = false,
     this.motionEnabled = true,
     this.atlas = false,
     this.starting = false,
@@ -255,6 +256,7 @@ class _HomeConnectionPanel extends StatelessWidget {
   final VoidCallback onPressed;
   final bool atlas;
   final bool operationError;
+  final bool recovering;
   final bool motionEnabled;
   final bool starting, animatedScene;
   final int connectionAttempt;
@@ -262,16 +264,23 @@ class _HomeConnectionPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final checking = status.connected && status.sourceVerification == 'pending';
+    final checking =
+        !recovering &&
+        status.connected &&
+        status.sourceVerification == 'pending';
     final failed = status.connected && status.sourceVerification == 'failed';
     final danger =
+        !recovering &&
         !booting &&
         (!online || (status.hasError && !starting) || operationError || failed);
     final connected =
-        !booting && online && status.connected && !checking && !danger;
+        !booting &&
+        (recovering || online && status.connected && !checking && !danger);
     final stopping = disconnecting || status.disconnecting;
     final title = booting
         ? 'Запуск приложения'
+        : recovering
+        ? 'Восстанавливаем соединение…'
         : !online
         ? 'Нет связи с ядром'
         : failed
@@ -307,11 +316,12 @@ class _HomeConnectionPanel extends StatelessWidget {
         title: title,
         accent: accent,
         connected: connected,
-        sessionActive: status.connected,
+        sessionActive: status.connected || recovering,
         checking: checking,
         connecting:
             !booting &&
             !stopping &&
+            !recovering &&
             (starting || status.connecting || checking),
         animatedScene: animatedScene,
         connectionAttempt: connectionAttempt,

@@ -49,6 +49,10 @@ type coreState struct {
 	preparedSources          []androidSourceCandidate
 	sourceSession            int64
 	activeSourceID           string
+	sourcePhase              string
+	sourceSwitchID           int64
+	sourceSwitchLabel        string
+	sourceOrder              []string
 	sourceResponses          map[string]androidSourceResponse
 	sourceWorkCancelled      bool
 	runtimeInitialized       bool
@@ -255,6 +259,10 @@ func applyServiceStateLocked(state, message, errText string) map[string]interfac
 		current.sourcesRevision++
 	}
 	if state != "connected" {
+		current.sourcePhase = ""
+		current.sourceOrder = nil
+		current.sourceSwitchID = 0
+		current.sourceSwitchLabel = ""
 		current.adaptiveActive = nil
 		current.sourceSession = 0
 		current.activeSourceID = ""
@@ -852,8 +860,9 @@ func statusLocked() map[string]interface{} {
 			"installed": "sing-box libbox " + current.Version.SingboxVersion,
 			"sizeMB":    0,
 		},
-		"version":     current.Version,
-		"vpnResponse": androidSourceResponseLocked(current.activeSourceID),
+		"version":            current.Version,
+		"vpnResponse":        androidSourceResponseLocked(current.activeSourceID),
+		"sourceVerification": current.sourcePhase, "routeSwitchId": current.sourceSwitchID, "routeSwitchLabel": current.sourceSwitchLabel,
 	}
 }
 

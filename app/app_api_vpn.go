@@ -109,10 +109,19 @@ func (a *App) GetStatus() map[string]interface{} {
 			verification = "pending"
 		}
 	}
+	a.vpnSourceMonitorMu.Lock()
+	if running && a.vpnSourceRecovering {
+		verification = "recovering"
+	}
+	if running && a.vpnSourceOffline {
+		verification = "offline"
+	}
+	switchID, switchLabel := a.vpnSourceSwitchID, a.vpnSourceSwitchLabel
+	a.vpnSourceMonitorMu.Unlock()
 	fullVPNSourceFailed, fullVPNError := fullVPNSourceFailure(
 		running,
 		routingMode,
-		healthKnown,
+		healthKnown && verification != "offline" && verification != "recovering",
 		sourceAvailable,
 		sourceError,
 	)
@@ -153,6 +162,8 @@ func (a *App) GetStatus() map[string]interface{} {
 		"error":                     fullVPNError,
 		"routingMode":               string(routingMode),
 		"sourceVerification":        verification,
+		"routeSwitchId":             switchID,
+		"routeSwitchLabel":          switchLabel,
 		"vpnSourceHealthKnown":      healthKnown,
 		"vpnSourceAvailable":        sourceAvailable,
 		"vpnResponse":               a.vpnResponseSnapshot(running, time.Now()),

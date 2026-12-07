@@ -54,7 +54,7 @@ try {
     $result.bestInterface=@(Find-NetRoute -RemoteIPAddress '149.154.167.99' | Where-Object DestinationPrefix | Select-Object -ExpandProperty InterfaceAlias)
     $result.tun=[bool]$state.connected
     $cfg=Get-Content -LiteralPath $state.configPath -Raw | ConvertFrom-Json
-    $msk=@($cfg.outbounds | Where-Object { $_.type -eq 'hysteria2' -and $_.server -eq '109.120.152.117' -and $_.server_port -eq 2453 })
+    $msk=@($cfg.outbounds | Where-Object { $_.type -eq 'hysteria2' -and $_.server -eq 'cdn.droponevedimka.ru' -and $_.server_port -eq 2453 })
     if ($msk.Count -ne 1) { throw 'Missing unique Free Moscow Hysteria2' }
     $mskTag=$msk[0].tag
     $clash=$cfg.experimental.clash_api

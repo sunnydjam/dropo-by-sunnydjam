@@ -79,6 +79,10 @@ func CancelPendingSourceWork() {
 }
 
 func Setup(options *SetupOptions) error {
+	return setupRuntime(options, false)
+}
+
+func setupRuntime(options *SetupOptions, limitExtensionMemory bool) error {
 	return libbox.Setup(&libbox.SetupOptions{
 		BasePath:                options.BasePath,
 		WorkingPath:             options.WorkingPath,
@@ -88,6 +92,7 @@ func Setup(options *SetupOptions) error {
 		CommandServerSecret:     options.CommandServerSecret,
 		LogMaxLines:             int(options.LogMaxLines),
 		Debug:                   options.Debug,
+		OomKillerEnabled:        limitExtensionMemory,
 	})
 }
 
@@ -784,11 +789,17 @@ type LocalDNSTransport interface {
 }
 
 type ExchangeContext struct {
-	inner *libbox.ExchangeContext
+	inner        *libbox.ExchangeContext
+	lookupResult string
+	lookupFailed bool
 }
 
 func (c *ExchangeContext) Success(result string) {
-	c.inner.Success(result)
+	if c.inner != nil {
+		c.inner.Success(result)
+	} else {
+		c.lookupResult = result
+	}
 }
 
 func (c *ExchangeContext) RawSuccess(result []byte) {
@@ -796,11 +807,19 @@ func (c *ExchangeContext) RawSuccess(result []byte) {
 }
 
 func (c *ExchangeContext) ErrorCode(code int32) {
-	c.inner.ErrorCode(code)
+	if c.inner != nil {
+		c.inner.ErrorCode(code)
+	} else {
+		c.lookupFailed = true
+	}
 }
 
 func (c *ExchangeContext) ErrnoCode(code int32) {
-	c.inner.ErrnoCode(code)
+	if c.inner != nil {
+		c.inner.ErrnoCode(code)
+	} else {
+		c.lookupFailed = true
+	}
 }
 
 type localDNSTransportAdapter struct {

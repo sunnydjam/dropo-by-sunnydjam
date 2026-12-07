@@ -71,3 +71,36 @@ func TestMirrorRotationRestartAndReplay(t *testing.T) {
 		t.Fatal("rejection changed disk")
 	}
 }
+
+func TestSignedIPv6RotatesIndependentlyAndRefusesRollback(t *testing.T) {
+	key, private, _ := ed25519.GenerateKey(nil)
+	v6 := directory{ipv6: true, key: key, path: filepath.Join(t.TempDir(), "v6.json")}
+	v4 := directory{key: key, path: filepath.Join(t.TempDir(), "v4.json")}
+	seal := func(a Addresses) []byte {
+		b, _ := json.Marshal(a)
+		r, _ := json.Marshal(map[string][]byte{"Payload": b, "Signature": ed25519.Sign(private, b)})
+		return r
+	}
+	a := Addresses{1, France6, Finland6, family6}
+	old := seal(a)
+	if v6.accept(old, true) != nil || v4.accept(old, false) == nil {
+		t.Fatal("incorrect family isolation")
+	}
+	a.France = "2606:4700::1234"
+	a.Revision = 2
+	if v6.accept(seal(a), true) != nil || v6.accept(old, false) == nil {
+		t.Fatal("rotation or rollback")
+	}
+	restored := directory{ipv6: true, key: key}
+	raw, err := os.ReadFile(v6.path)
+	if err != nil || restored.accept(raw, false) != nil || *restored.current.Load() != a {
+		t.Fatal("IPv6 cache not recovered")
+	}
+	for _, invalid := range []string{"::1", "fc00::1", "2001:db8::1", "2002::1", "::ffff:127.0.0.1", "8.8.8.8"} {
+		a.Revision = 3
+		a.France = invalid
+		if v6.accept(seal(a), false) == nil {
+			t.Fatal("accepted invalid endpoint", invalid)
+		}
+	}
+}

@@ -909,7 +909,7 @@ class DropoVpnService :
                     listener.updateDefaultInterface("", -1, false, false)
                     if (!initial) {
                         runCatching { commandServer?.resetNetwork() }
-                        commandServer?.stopSourceSelection()
+                        commandServer?.suspendSourceSelection()
                     }
                 }
             }

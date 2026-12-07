@@ -38,9 +38,9 @@ func TestAndroidOwnedPairMigrationKeepsChoicesAndIndependentCandidates(t *testin
 	if !decodeSuccess(BuildSingBoxConfig()) {
 		t.Fatal("cannot prepare managed failover")
 	}
-	wantIDs := []string{ownedprofile.MoscowCandidateID(ownedprofile.Free, ownedprofile.XHTTP), ownedprofile.MoscowCandidateID(ownedprofile.Free, ownedprofile.Reality), ownedprofile.MoscowCandidateID(ownedprofile.Free, ownedprofile.Hysteria), ownedprofile.SecondaryCandidateID(ownedprofile.Free, ownedprofile.XHTTP), ownedprofile.SecondaryCandidateID(ownedprofile.Free, ownedprofile.Reality), ownedprofile.SecondaryCandidateID(ownedprofile.Free, ownedprofile.Hysteria), ownedprofile.Free + "-lv-quic", ownedprofile.Free + ownedprofile.MainSuffix, ownedprofile.Free + ownedprofile.ExtraSuffix, ownedprofile.Free + ownedprofile.ResidentialSuffix}
+	wantIDs := []string{ownedprofile.MoscowCandidateID(ownedprofile.Free, ownedprofile.XHTTP), ownedprofile.MoscowCandidateID(ownedprofile.Free, ownedprofile.Reality), ownedprofile.MoscowCandidateID(ownedprofile.Free, ownedprofile.Hysteria), ownedprofile.SecondaryCandidateID(ownedprofile.Free, ownedprofile.XHTTP), ownedprofile.SecondaryCandidateID(ownedprofile.Free, ownedprofile.Reality), ownedprofile.SecondaryCandidateID(ownedprofile.Free, ownedprofile.Hysteria), ownedprofile.Free + "-lv-quic" + ownedprofile.IPv6Suffix, ownedprofile.Free + ownedprofile.MainSuffix + ownedprofile.IPv6Suffix, ownedprofile.Free + ownedprofile.ExtraSuffix + ownedprofile.IPv6Suffix, ownedprofile.Free + "-lv-quic", ownedprofile.Free + ownedprofile.MainSuffix, ownedprofile.Free + ownedprofile.ExtraSuffix, ownedprofile.Free + ownedprofile.ResidentialSuffix}
 	if len(current.preparedSources) != len(wantIDs) {
-		t.Fatalf("expected ten independent routes, got %d", len(current.preparedSources))
+		t.Fatalf("expected thirteen independent routes, got %d", len(current.preparedSources))
 	}
 	for i, candidate := range current.preparedSources {
 		if candidate.ID != wantIDs[i] || candidate.Tag != "vpn-"+candidate.ID {
@@ -316,11 +316,11 @@ func TestAndroidManagedIngressChoiceSurvivesRestoreAndPreservesEntitlement(t *te
 	sourceSuccess(t, "SetManagedIngress", ownedprofile.Free, ownedprofile.XHTTP)
 	current = stateWithoutOwnedSecrets(current)
 	sourceSuccess(t, "RestoreManagedVPNSource", ownedprofile.Free, ownedReserveFixture, ownedprofile.Free, "")
-	if !decodeSuccess(BuildSingBoxConfig()) || len(current.preparedSources) != 11 || current.preparedSources[0].ID != ownedprofile.MoscowCandidateID(ownedprofile.Free, ownedprofile.XHTTP) || !current.preparedSources[0].Preferred || current.preparedSources[10].OwnerID == ownedprofile.Free {
+	if !decodeSuccess(BuildSingBoxConfig()) || len(current.preparedSources) != 14 || current.preparedSources[0].ID != ownedprofile.MoscowCandidateID(ownedprofile.Free, ownedprofile.XHTTP) || !current.preparedSources[0].Preferred || current.preparedSources[13].OwnerID == ownedprofile.Free {
 		t.Fatal("restored manual choice lost Moscow XHTTP priority or fallbacks")
 	}
 	sourceSuccess(t, "SetManagedIngress", ownedprofile.Free, "")
-	if !decodeSuccess(BuildSingBoxConfig()) || len(current.preparedSources) != 11 || current.preparedSources[0].Preferred || current.preparedSources[6].ID != ownedprofile.Free+"-lv-quic" || current.preparedSources[7].ID != ownedprofile.Free+ownedprofile.MainSuffix || current.preparedSources[8].ID != ownedprofile.Free+ownedprofile.ExtraSuffix {
+	if !decodeSuccess(BuildSingBoxConfig()) || len(current.preparedSources) != 14 || current.preparedSources[0].Preferred || current.preparedSources[6].ID != ownedprofile.Free+"-lv-quic"+ownedprofile.IPv6Suffix || current.preparedSources[7].ID != ownedprofile.Free+ownedprofile.MainSuffix+ownedprofile.IPv6Suffix || current.preparedSources[8].ID != ownedprofile.Free+ownedprofile.ExtraSuffix+ownedprofile.IPv6Suffix {
 		t.Fatal("returning to automatic did not restore the Free transport order")
 	}
 }

@@ -85,7 +85,7 @@ func Candidates(sources []Source, now time.Time) []Candidate {
 			continue
 		}
 		preference := NormalizeIngress(primary.Provider, primary.ManagedIngress)
-		routes := append(MoscowReserves(primary.Provider, primary.URI, now), DirectReserves(primary.Provider, primary.URI, now)...)
+		routes := append(MoscowReserves(primary.Provider, primary.URI, now), DualStackReserves(primary.Provider, primary.URI, now)...)
 		if home, ok := ResidentialReserve(primary.Provider, primary.URI, now); ok {
 			routes = append(routes, home)
 		}

@@ -14,6 +14,8 @@ class _HomeBridge extends MockCoreBridge {
   _HomeBridge() : super(initialRoutingMode: 'blocked_only');
   bool connected = false;
   bool failStatus = false;
+  String verification = '';
+  int switchId = 0;
   bool failStart = false;
   Completer<void>? startup;
   bool failSources = false;
@@ -51,6 +53,9 @@ class _HomeBridge extends MockCoreBridge {
       connected: connected,
       running: connected,
       hasError: error,
+      verification: verification,
+      switchId: switchId,
+      switchLabel: switchId == 0 ? '' : 'МСК 1 → МСК 2',
       error: error ? 'Не удалось подключиться к серверу' : '',
     );
   }
@@ -99,9 +104,16 @@ class _SupportFilesBridge extends _HomeBridge {
     List<Object?> args = const [],
     Duration timeout = const Duration(seconds: 12),
   }) async {
-    if (method == 'ExportLogFile') return {'success': true, 'path': 'actions.txt'};
+    if (method == 'ExportLogFile') {
+      return {'success': true, 'path': 'actions.txt'};
+    }
     if (method == 'PrepareWindowsSupport') {
-      return {'success': true, 'path': 'report.zip', 'summary': 'Проверено', 'archive': 'UEs='};
+      return {
+        'success': true,
+        'path': 'report.zip',
+        'summary': 'Проверено',
+        'archive': 'UEs=',
+      };
     }
     return super.callMap(method, args: args, timeout: timeout);
   }
@@ -931,24 +943,28 @@ void main() {
     },
   );
 
-  testWidgets('Windows exports logs and offers to send only a prepared report', (tester) async {
-    await _pumpHome(tester, _SupportFilesBridge());
-    await _tap(tester, 'nav-logs');
-    final send = find.text('Отправить разработчикам');
-    expect(send, findsNothing);
-    final export = find.text('Получить файл логов');
-    await tester.ensureVisible(export);
-    await tester.tap(export);
-    await tester.pumpAndSettle();
-    expect(find.text('actions.txt'), findsOneWidget);
-    expect(send, findsNothing);
-    final report = find.text('Проверить сеть и собрать ZIP');
-    await tester.ensureVisible(report);
-    await tester.tap(report);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('report.zip'), findsOneWidget);
-    expect(send, findsOneWidget);
-  }, skip: !Platform.isWindows);
+  testWidgets(
+    'Windows exports logs and offers to send only a prepared report',
+    (tester) async {
+      await _pumpHome(tester, _SupportFilesBridge());
+      await _tap(tester, 'nav-logs');
+      final send = find.text('Отправить разработчикам');
+      expect(send, findsNothing);
+      final export = find.text('Получить файл логов');
+      await tester.ensureVisible(export);
+      await tester.tap(export);
+      await tester.pumpAndSettle();
+      expect(find.text('actions.txt'), findsOneWidget);
+      expect(send, findsNothing);
+      final report = find.text('Проверить сеть и собрать ZIP');
+      await tester.ensureVisible(report);
+      await tester.tap(report);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('report.zip'), findsOneWidget);
+      expect(send, findsOneWidget);
+    },
+    skip: !Platform.isWindows,
+  );
 
   testWidgets(
     'diagnostics separates active routes from explicit route health',
@@ -1318,6 +1334,37 @@ void main() {
     },
   );
 
+  testWidgets(
+    'verified VPN recovers without a red frame and announces a committed switch once',
+    (tester) async {
+      final bridge = _HomeBridge()
+        ..connected = true
+        ..verification = 'ok';
+      await _pumpHome(tester, bridge);
+      Future<void> refresh() async {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+      }
+
+      bridge.verification = 'recovering';
+      await refresh();
+      expect(find.byKey(const ValueKey('planet-connected')), findsOneWidget);
+      expect(find.byKey(const ValueKey('planet-error')), findsNothing);
+      expect(find.byKey(const ValueKey('route-switch')), findsNothing);
+      bridge.verification = 'ok';
+      bridge.switchId = 1;
+      await refresh();
+      expect(find.byKey(const ValueKey('route-switch')), findsOneWidget);
+      expect(find.byKey(const ValueKey('planet-connected')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 7));
+      await refresh();
+      expect(find.byKey(const ValueKey('route-switch')), findsNothing);
+      bridge.verification = 'failed';
+      await refresh();
+      expect(find.byKey(const ValueKey('planet-error')), findsOneWidget);
+    },
+  );
+
   testWidgets('offline state suppresses stale active source and offers retry', (
     tester,
   ) async {
@@ -1329,7 +1376,8 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
     }
-    expect(find.byKey(const ValueKey('planet-error')), findsOneWidget);
+    expect(find.byKey(const ValueKey('planet-error')), findsNothing);
+    expect(find.byKey(const ValueKey('planet-connected')), findsOneWidget);
     expect(find.textContaining('используется сейчас'), findsNothing);
     expect(find.byKey(const ValueKey('home-retry-core')), findsOneWidget);
     bridge.failStatus = false;

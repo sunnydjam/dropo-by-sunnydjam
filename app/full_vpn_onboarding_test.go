@@ -196,8 +196,8 @@ func TestFullVPNLastSourceRemovalAndDisablePersistUnreadyAcrossRestart(t *testin
 				t.Fatal("removed public source returned")
 			}
 			if !remove {
-				if len(profile.VPNSources) != 10 {
-					t.Fatalf("expected seven saved routes, got %d", len(profile.VPNSources))
+				if len(profile.VPNSources) != 13 {
+					t.Fatalf("expected thirteen saved routes, got %d", len(profile.VPNSources))
 				}
 				for _, source := range profile.VPNSources {
 					if !source.Disabled {

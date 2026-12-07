@@ -2,6 +2,7 @@ package dropocore
 
 import (
 	"context"
+	"dropocore/ownedprofile"
 	"dropocore/sourcehistory"
 	"encoding/json"
 	"sync/atomic"
@@ -11,6 +12,8 @@ import (
 // A prepared candidate always represents one independent source and exactly
 // its authoritative node. No credentials or remote endpoints cross this API.
 type androidSourceCandidate struct {
+	Label     string `json:"label,omitempty"`
+	Ingress   string `json:"ingress,omitempty"`
 	Assigned  bool   `json:"assigned,omitempty"`
 	Preferred bool   `json:"preferred,omitempty"`
 	ID        string `json:"id"`
@@ -73,6 +76,10 @@ func CancelPendingSourceWork() {
 	current.adaptiveActive = nil
 	current.activeSourceID = ""
 	current.sourceResponses = nil
+	current.sourcePhase = ""
+	current.sourceOrder = nil
+	current.sourceSwitchID = 0
+	current.sourceSwitchLabel = ""
 	if androidBuildCancel != nil {
 		androidBuildCancel()
 		androidBuildCancel = nil
@@ -95,6 +102,10 @@ func BeginAndroidSourceSessionWithActive(activeID string) string {
 		return androidSourceError("VPN-источники ещё не готовы к проверке.")
 	}
 	current.sourceSession = androidSourceGeneration.Add(1)
+	current.sourcePhase = "pending"
+	current.sourceOrder = nil
+	current.sourceSwitchID = 0
+	current.sourceSwitchLabel = ""
 	current.adaptiveActive = nil
 	current.activeSourceID = current.preparedSources[0].ID
 	current.sourceResponses = make(map[string]androidSourceResponse, len(current.preparedSources))
@@ -133,6 +144,10 @@ func EndAndroidSourceSession(generation int64) {
 	current.adaptiveActive = nil
 	current.activeSourceID = ""
 	current.sourceResponses = nil
+	current.sourcePhase = ""
+	current.sourceOrder = nil
+	current.sourceSwitchID = 0
+	current.sourceSwitchLabel = ""
 }
 
 func AndroidSourceSessionCurrent(generation int64) bool {
@@ -191,6 +206,14 @@ func CommitAndroidSourceProbeBatch(generation int64, observationsJSON, selectedI
 		if !ok || !selectedHealthy || selector == nil || !selector.SelectSourceTag(candidate.Tag) {
 			return false
 		}
+		if current.sourcePhase == "recovering" && current.activeSourceID != selectedID {
+			current.sourceSwitchID = time.Now().UnixMilli()
+			current.sourceSwitchLabel = mobileRouteLabelLocked(current.activeSourceID) + " → " + mobileRouteLabelLocked(selectedID)
+		}
+		if current.sourcePhase != "ok" {
+			emitLocked("vpn-route-state", map[string]any{})
+		}
+		current.sourcePhase = "ok"
 		current.activeSourceID = selectedID
 	}
 	for _, result := range observations {
@@ -250,5 +273,80 @@ func RememberAndroidNetworkSource(network string, generation int64) {
 	if current.SourceHistory.Last(network) != e {
 		current.SourceHistory = current.SourceHistory.With(e)
 		_ = saveLocked()
+	}
+}
+
+func mobileRouteLabelLocked(id string) string {
+	for _, c := range current.preparedSources {
+		if c.ID == id && c.Label != "" {
+			return c.Label
+		}
+	}
+	return id
+}
+
+func SetMobileRoutePhase(generation int64, phase string, order []string) {
+	mu.Lock()
+	defer mu.Unlock()
+	if generation != current.sourceSession || !androidSourceEngineActiveLocked() {
+		return
+	}
+	changed := current.sourcePhase != phase || order != nil
+	current.sourcePhase = phase
+	if changed {
+		emitLocked("vpn-route-state", map[string]any{})
+	}
+	if order != nil {
+		current.sourceOrder = order
+	}
+}
+
+func mobileRouteLabel(provider, id, name string) string {
+	if !ownedprofile.IsPrimary(provider) {
+		return name
+	}
+	return ownedprofile.RouteLabel(provider, ownedprofile.CandidateIngress(provider, id))
+}
+
+// Present the same ranked queue in the app and in the Apple extension's IPC reply.
+func mobileRouteViewsLocked() map[string]map[string]any {
+	views := map[string]map[string]any{}
+	byID := map[string]androidSourceCandidate{}
+	for _, c := range current.preparedSources {
+		byID[c.ID] = c
+	}
+	for _, id := range current.sourceOrder {
+		c := byID[id]
+		if c.Ingress == "" {
+			continue
+		}
+		view := views[c.OwnerID]
+		if view == nil {
+			view = map[string]any{"active": false, "ingress_responses": map[string]androidSourceResponse{}}
+			views[c.OwnerID] = view
+		}
+		sample := androidSourceResponseLocked(id)
+		queue, _ := view["route_queue"].([]map[string]any)
+		view["route_queue"] = append(queue, map[string]any{"id": id, "ingress": c.Ingress, "ipv6": ownedprofile.RegionalIPv6ID(id), "active": id == current.activeSourceID && sample.State == "ok", "response": sample})
+		responses := view["ingress_responses"].(map[string]androidSourceResponse)
+		prior, exists := responses[c.Ingress]
+		if id == current.activeSourceID || !exists || prior.State != "ok" && sample.State == "ok" {
+			responses[c.Ingress] = sample
+		}
+		if current.activeSourceID == id && sample.State == "ok" && current.sourcePhase != "failed" {
+			view["active"] = true
+			view["active_ingress"] = c.Ingress
+			view["response"] = sample
+		}
+	}
+	return views
+}
+
+func MobileRouteNetworkLost() {
+	mu.Lock()
+	defer mu.Unlock()
+	if current.Connected {
+		current.sourcePhase = "offline"
+		emitLocked("vpn-route-state", map[string]any{})
 	}
 }

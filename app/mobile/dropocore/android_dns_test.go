@@ -54,7 +54,7 @@ func decodeAndroidDNSFixture(t *testing.T, text string, err error) map[string]in
 func assertAndroidEncryptedDNSTransport(t *testing.T, config map[string]interface{}, tag string, proxy bool) {
 	t.Helper()
 	server := androidDNSServerByTag(config, tag)
-	if server == nil || server["type"] != "https" || server["server"] != dnspolicy.BootstrapIPv4 ||
+	if server == nil || server["type"] != "https" || server["server"] != dnspolicy.Hostname ||
 		server["server_port"] != float64(443) || server["path"] != dnspolicy.QueryPath {
 		t.Fatalf("%s changed the pinned encrypted resolver: %#v", tag, server)
 	}

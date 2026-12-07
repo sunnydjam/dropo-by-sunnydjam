@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	"dropocore/ownedprofile"
 	"dropocore/sourcehistory"
+	"dropocore/sourceplan"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,14 +71,9 @@ func (s *CommandServer) StartVerifiedSourceSelection() error {
 	if err := s.launchSourceSelection("", checked); err != nil {
 		return err
 	}
-	timer := time.NewTimer(45 * time.Second)
-	defer timer.Stop()
-	select {
-	case ok := <-checked:
-		if ok {
-			return nil
-		}
-	case <-timer.C:
+	// Each candidate has its own deadline. Stop closes checked through the worker.
+	if ok := <-checked; ok {
+		return nil
 	}
 	return errors.New("Не удалось подключиться. Ни один доступный вход не подтвердил соединение.")
 }
@@ -160,6 +155,14 @@ func (s *CommandServer) stopSourceSelectionLocked() {
 	}
 	core.EndAndroidSourceSession(s.sourceCoreGeneration)
 	s.sourceCoreGeneration, s.sourceWake = 0, nil
+}
+
+// Suspend probes while the OS reports that the physical uplink is absent.
+func (s *CommandServer) SuspendSourceSelection() {
+	s.sourceMu.Lock()
+	defer s.sourceMu.Unlock()
+	s.stopSourceSelectionLocked()
+	core.MobileRouteNetworkLost()
 }
 
 // A changed/lost physical network invalidates displayed observations at once
@@ -252,15 +255,12 @@ func (s *CommandServer) runSourceSelection(ctx context.Context, generation uint6
 	rankManaged := slices.ContainsFunc(candidates, func(candidate sourceCandidate) bool {
 		return candidate.OwnerID != "" && candidate.OwnerID != candidate.ID
 	})
-	moscow, direct := partitionMoscowCandidates(candidates)
-	var home []sourceCandidate
-	for _, candidate := range direct {
-		if ownedprofile.IsResidential(candidate.ID) {
-			home = append(home, candidate)
-		}
+	if rankManaged {
+		ready := checked
+		checked = nil
+		s.runManagedPlan(ctx, generation, coreGeneration, candidates, selector, flows, wake, activeID, initial, ready, probe)
+		return
 	}
-	direct = slices.DeleteFunc(direct, func(c sourceCandidate) bool { return ownedprofile.IsResidential(c.ID) })
-	directMeasured := false
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -273,7 +273,7 @@ func (s *CommandServer) runSourceSelection(ctx context.Context, generation uint6
 				s.sourceMu.Lock()
 				changed := lastNetwork != s.sourceNetwork
 				s.sourceMu.Unlock()
-				if automatic && changed && !rankManaged {
+				if automatic && changed {
 					initial = true
 				}
 			}
@@ -296,23 +296,7 @@ func (s *CommandServer) runSourceSelection(ctx context.Context, generation uint6
 			}
 			return true
 		}
-		if initial && rankManaged {
-			moscow, results = measureManagedCandidates(cycleCtx, moscow, automatic, probe)
-			chosen = chooseSourceCandidate(moscow, results, false)
-			if chosen == "" && cycleCtx.Err() == nil {
-				var observations []sourceObservation
-				direct, observations = measureManagedCandidates(cycleCtx, direct, automatic, probe)
-				directMeasured = true
-				chosen = chooseSourceCandidate(direct, observations, false)
-				results = append(results, observations...)
-			}
-			if chosen == "" && cycleCtx.Err() == nil {
-				var observations []sourceObservation
-				home, observations = measureManagedCandidates(cycleCtx, home, automatic, probe)
-				chosen = chooseSourceCandidate(home, observations, false)
-				results = append(results, observations...)
-			}
-		} else if initial && automatic {
+		if initial && automatic {
 			s.sourceMu.Lock()
 			network := s.sourceNetwork
 			lastNetwork = network
@@ -359,28 +343,9 @@ func (s *CommandServer) runSourceSelection(ctx context.Context, generation uint6
 			results = []sourceObservation{result}
 			if result.State != "ok" && cycleCtx.Err() == nil {
 				confirmedFailed = active
-				if rankManaged {
-					var observations []sourceObservation
-					chosen, observations = probeManagedFailover(cycleCtx, moscow, active.ID, probe)
-					results = append(results, observations...)
-					if chosen == "" && cycleCtx.Err() == nil {
-						if directMeasured {
-							chosen, observations = probeManagedFailover(cycleCtx, direct, active.ID, probe)
-						} else {
-							direct, observations = measureManagedCandidates(cycleCtx, direct, automatic, probe)
-							directMeasured = true
-							chosen = chooseSourceCandidate(direct, observations, false)
-						}
-						results = append(results, observations...)
-					}
-					if chosen == "" && cycleCtx.Err() == nil {
-						chosen, observations = probeManagedFailover(cycleCtx, home, active.ID, probe)
-						results = append(results, observations...)
-					}
-				} else {
-					results = probeSourceCandidates(cycleCtx, candidates, probe)
-					chosen = chooseSourceAfterOutage(active, candidates, results)
-				}
+				core.SetMobileRoutePhase(coreGeneration, "recovering", nil)
+				results = probeSourceCandidates(cycleCtx, candidates, probe)
+				chosen = chooseSourceAfterOutage(active, candidates, results)
 			}
 		}
 		if cycleCtx.Err() != nil {
@@ -399,6 +364,14 @@ func (s *CommandServer) runSourceSelection(ctx context.Context, generation uint6
 			}
 			continue
 		}
+		if chosen == "" {
+			activeHealthy := slices.ContainsFunc(results, func(r sourceObservation) bool { return r.SourceID == activeID && r.State == "ok" })
+			if activeHealthy {
+				core.SetMobileRoutePhase(coreGeneration, "ok", nil)
+			} else {
+				core.SetMobileRoutePhase(coreGeneration, "failed", nil)
+			}
+		}
 		if checked != nil {
 			checked <- chosen != ""
 			checked = nil
@@ -410,88 +383,103 @@ func (s *CommandServer) runSourceSelection(ctx context.Context, generation uint6
 	}
 }
 
-func partitionMoscowCandidates(candidates []sourceCandidate) (moscow, direct []sourceCandidate) {
-	for _, candidate := range candidates {
-		if ownedprofile.IsMoscowCandidate(candidate.ID) {
-			moscow = append(moscow, candidate)
-		} else {
-			direct = append(direct, candidate)
-		}
+func (s *CommandServer) runManagedPlan(ctx context.Context, generation uint64, coreGeneration int64, candidates []sourceCandidate, selector *group.Selector, flows sourceFlowTable, wake <-chan struct{}, active string, initial bool, ready chan bool, probe func(context.Context, sourceCandidate) sourceObservation) {
+	if ready != nil {
+		defer close(ready)
 	}
-	return
-}
-
-func measureManagedCandidates(ctx context.Context, candidates []sourceCandidate, automatic bool, probe func(context.Context, sourceCandidate) sourceObservation) ([]sourceCandidate, []sourceObservation) {
-	var observations []sourceObservation
-	sourcehistory.Race(ctx, candidates, 6, probe, func(_ sourceCandidate, result sourceObservation) {
-		observations = append(observations, result)
-	})
-	return rankManagedSourceCandidates(candidates, observations, automatic), observations
-}
-
-func rankManagedSourceCandidates(candidates []sourceCandidate, observations []sourceObservation, automatic bool) []sourceCandidate {
-	delays := make(map[string]int, len(observations))
-	for _, r := range observations {
-		if r.State == "ok" {
-			delays[r.SourceID] = r.LatencyMS
-		}
+	var routes []sourceplan.Route
+	byID := map[string]sourceCandidate{}
+	for _, c := range candidates {
+		routes = append(routes, sourceplan.Route{ID: c.ID, Owner: c.owner(), Catalog: c.ID, Preferred: c.Preferred})
+		byID[c.ID] = c
 	}
-	owners := make(map[string]int, len(candidates))
-	for i, c := range candidates {
-		if _, ok := owners[c.owner()]; !ok {
-			owners[c.owner()] = i
-		}
-	}
-	ranked := slices.Clone(candidates)
-	slices.SortStableFunc(ranked, func(a, b sourceCandidate) int {
-		if !automatic && a.owner() != b.owner() {
-			return owners[a.owner()] - owners[b.owner()]
-		}
-		da, db := delays[a.ID], delays[b.ID]
-		if first, second := a.Preferred && da > 0, b.Preferred && db > 0; first != second {
-			if first {
-				return -1
+	plan := sourceplan.New(routes)
+	core.SetMobileRoutePhase(coreGeneration, "pending", plan.Order())
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil && core.AndroidSourceSessionCurrent(coreGeneration) {
+		if !initial {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			case <-wake:
+				// Recompute latencies after an interface change.
+				plan = sourceplan.New(routes)
+				initial = true
 			}
-			return 1
 		}
-		if da > 0 && db > 0 && a.Assigned != b.Assigned {
-			if a.Assigned {
-				return -1
+		cycle, cancel := s.beginSourceCycle(ctx, generation)
+		failed := ""
+		var outage sourceObservation
+		if !initial {
+			c := byID[active]
+			outage = probe(cycle, c)
+			if outage.State != "ok" && cycle.Err() == nil {
+				outage = probe(cycle, c)
 			}
-			return 1
+			if cycle.Err() == nil && outage.State == "ok" {
+				s.commitSourceResults(cycle, generation, coreGeneration, []sourceObservation{outage}, "", selector)
+				core.SetMobileRoutePhase(coreGeneration, "ok", nil)
+				cancel()
+				continue
+			}
+			failed = active
+			if cycle.Err() == nil {
+				s.commitSourceResults(cycle, generation, coreGeneration, []sourceObservation{outage}, "", selector)
+				core.SetMobileRoutePhase(coreGeneration, "recovering", nil)
+			}
 		}
-		switch {
-		case da == db:
-			return 0
-		case da <= 0:
-			return 1
-		case db <= 0:
-			return -1
-		default:
-			return da - db
+		var mu sync.Mutex
+		samples := map[string]sourceObservation{}
+		winner := plan.Select(cycle, failed, func(ctx context.Context, id string) int {
+			sample := probe(ctx, byID[id])
+			if ctx.Err() != nil {
+				return 0
+			}
+			mu.Lock()
+			samples[id] = sample
+			mu.Unlock()
+			s.commitSourceResults(ctx, generation, coreGeneration, []sourceObservation{sample}, "", selector)
+			return sample.LatencyMS
+		}, func(id string) bool {
+			mu.Lock()
+			sample := samples[id]
+			mu.Unlock()
+			observations := []sourceObservation{sample}
+			// The previous failure can be older than the freshness window after
+			// a long tier traversal. It was already observed in this session.
+			// A fresh replacement must be able to commit on its own.
+			tag := ""
+			if failed != "" {
+				tag = confirmedOutageSourceTag(byID[failed], candidates, []sourceObservation{outage, sample}, id)
+			}
+			if !s.commitSourceResultsWithOutage(cycle, generation, coreGeneration, observations, id, selector, tag, flows) {
+				return false
+			}
+			failed = ""
+			active = id
+			if ready != nil {
+				ready <- true
+				ready = nil
+			}
+			return true
+		})
+		if cycle.Err() == nil {
+			phase := "ok"
+			if winner == "" {
+				phase = "failed"
+			}
+			core.SetMobileRoutePhase(coreGeneration, phase, plan.Order())
+			if ready != nil {
+				ready <- false
+				cancel()
+				return
+			}
+			initial = false
 		}
-	})
-	return ranked
-}
-
-func probeManagedFailover(ctx context.Context, queue []sourceCandidate, active string, probe func(context.Context, sourceCandidate) sourceObservation) (string, []sourceObservation) {
-	from := slices.IndexFunc(queue, func(c sourceCandidate) bool { return c.ID == active })
-	var observations []sourceObservation
-	for offset := 1; offset <= len(queue); offset++ {
-		if ctx.Err() != nil {
-			break
-		}
-		c := queue[(from+offset)%len(queue)]
-		if c.ID == active {
-			continue
-		}
-		result := probe(ctx, c)
-		observations = append(observations, result)
-		if result.State == "ok" && result.LatencyMS > 0 {
-			return c.ID, observations
-		}
+		cancel()
 	}
-	return "", observations
 }
 
 func (s *CommandServer) beginSourceCycle(ctx context.Context, generation uint64) (context.Context, context.CancelFunc) {

@@ -4,7 +4,6 @@ package dropoandroid
 
 import (
 	core "dropocore"
-	"dropocore/dnspolicy"
 	"dropocore/ownedprofile"
 	"dropocore/residential"
 	"encoding/json"
@@ -31,19 +30,24 @@ func TestPlayManagedDirectReservesPassPinnedEngineConfig(t *testing.T) {
 		Config     string
 		Candidates []struct{ ID string }
 	}
-	if json.Unmarshal([]byte(BuildSingBoxConfig()), &runtime) != nil || !runtime.Success || len(runtime.Candidates) != 20 {
-		t.Fatal("expected twelve Moscow, six regional, and two residential routes")
+	if json.Unmarshal([]byte(BuildSingBoxConfig()), &runtime) != nil || !runtime.Success || len(runtime.Candidates) != 26 {
+		t.Fatalf("expected twelve Moscow, twelve dual-stack regional, and two residential routes, got %d", len(runtime.Candidates))
 	}
 	regional := map[string]string{ownedprofile.Free + "-lv-quic": ownedprofile.Free, ownedprofile.Boost + "-fi-tcp": ownedprofile.Boost}
-	for i := 0; i < len(runtime.Candidates); i += 10 {
-		for j, route := range runtime.Candidates[i:i+6] {
+	for i := 0; i < len(runtime.Candidates); i += 13 {
+		for j, route := range runtime.Candidates[i : i+6] {
 			if !ownedprofile.OnAssignedIngress(route.ID, j >= 3) {
 				t.Fatal("missing managed protocol on the assigned or standby Moscow ingress")
 			}
 		}
-		directID := runtime.Candidates[i+6].ID
+		for j := 6; j < 9; j++ {
+			if runtime.Candidates[i+j].ID != runtime.Candidates[i+j+3].ID+ownedprofile.IPv6Suffix {
+				t.Fatalf("regional IPv6 and IPv4 candidates differ at index %d", i+j)
+			}
+		}
+		directID := runtime.Candidates[i+9].ID
 		tier, ok := regional[directID]
-		if !ok || runtime.Candidates[i+7].ID != tier+ownedprofile.MainSuffix || runtime.Candidates[i+8].ID != tier+ownedprofile.ExtraSuffix || runtime.Candidates[i+9].ID != tier+ownedprofile.ResidentialSuffix {
+		if !ok || runtime.Candidates[i+10].ID != tier+ownedprofile.MainSuffix || runtime.Candidates[i+11].ID != tier+ownedprofile.ExtraSuffix || runtime.Candidates[i+12].ID != tier+ownedprofile.ResidentialSuffix {
 			t.Fatal("tier lost its regional or primary route")
 		}
 		for offset, method := range []string{ownedprofile.XHTTP, ownedprofile.Reality, ownedprofile.Hysteria} {
@@ -82,7 +86,7 @@ func TestPlayManagedDirectReservesPassPinnedEngineConfig(t *testing.T) {
 		t.Fatal("managed Finland source did not use embedded Xray")
 	}
 	servers := fi["settings"].(map[string]any)["vnext"].([]any)
-	if servers[0].(map[string]any)["address"] != dnspolicy.FinlandIPv4 {
+	if servers[0].(map[string]any)["address"] != ownedprofile.FinlandIngressHostname {
 		t.Fatal("Finnish REALITY must connect directly")
 	}
 	normalized, _, err := normalizeXHTTPConfig(runtime.Config, nil, false)

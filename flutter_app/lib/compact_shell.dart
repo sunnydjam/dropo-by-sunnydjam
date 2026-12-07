@@ -123,6 +123,7 @@ class _AtlasDesktopShell extends StatefulWidget {
     this.notice,
     this.updateNotice,
     this.overlay,
+    this.routeNotice,
   });
   final String activeSection, version;
   final bool automaticMode;
@@ -142,7 +143,7 @@ class _AtlasDesktopShell extends StatefulWidget {
   final VoidCallback? onBack;
   final VoidCallback? onWorkNetworks;
   final Widget child;
-  final Widget? notice, updateNotice, overlay;
+  final Widget? notice, updateNotice, overlay, routeNotice;
 
   @override
   State<_AtlasDesktopShell> createState() => _AtlasDesktopShellState();
@@ -1325,6 +1326,26 @@ class _AtlasDesktopShellState extends State<_AtlasDesktopShell>
                           ),
                         ),
                       ),
+                    Positioned(
+                      right: 16,
+                      bottom: widget.turboOffer != null ? 92 : 20,
+                      child: SafeArea(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: math.min(
+                              420.0,
+                              math.max(0.0, screen.width - 32),
+                            ),
+                          ),
+                          child: AnimatedSwitcher(
+                            duration: widget.motionEnabled
+                                ? const Duration(milliseconds: 180)
+                                : Duration.zero,
+                            child: widget.routeNotice,
+                          ),
+                        ),
+                      ),
+                    ),
                     if (widget.overlay != null)
                       Positioned.fill(child: widget.overlay!),
                   ],

@@ -7,6 +7,7 @@ import (
 	"dropocore/aicatalog"
 	"dropocore/blockedlist"
 	"dropocore/dnspolicy"
+	"dropocore/ownedprofile"
 	"dropocore/residential"
 	"dropocore/sourcehistory"
 	"encoding/json"
@@ -963,7 +964,10 @@ func (s *Storage) writeActiveConfig(ctx context.Context) (string, error) {
 
 			// Write to temp config file
 			configPath := filepath.Join(s.resourcesPath, "active_config.json")
-			runtimeConfig := windowsSessionConfig(config)
+			managed := slices.ContainsFunc(profile.VPNSources, func(source VPNSource) bool {
+				return !source.Disabled && ownedprofile.IsPrimary(source.PublicCatalogID) && !ownedSourceExpired(source)
+			})
+			runtimeConfig := windowsSessionConfig(config, managed)
 			if runtime.GOOS == "windows" {
 				ruleSet := customVPNRuleSetPath(s.resourcesPath)
 				if err := writeCustomVPNRuleSet(ruleSet, s.data.App.CustomVPNServices, s.data.App.ApplicationBindings...); err != nil {
@@ -1081,22 +1085,26 @@ func (s *Storage) disableRiskyDirectOptions(config map[string]interface{}) {
 
 // Upgrade cached independent-source selectors at emission without redownloading
 // subscriptions. sing-box reconnects affected streams only on an actual change.
-func windowsSessionConfig(config map[string]any) map[string]any {
+func windowsSessionConfig(config map[string]any, managed bool) map[string]any {
 	result := windowsDialResolverConfig(config)
 	outbounds, _ := result["outbounds"].([]any)
 	for i, raw := range outbounds {
 		group, _ := raw.(map[string]any)
-		if group["type"] != "selector" || group["tag"] != "auto-select" || group["interrupt_exist_connections"] == true {
+		if group["type"] != "selector" || group["tag"] != "auto-select" {
 			continue
 		}
 		tags := interfaceStringSlice(group["outbounds"])
 		if !multipleIndependentVPNSourceTags(tags) {
 			continue
 		}
+		interrupt := !managed
+		if current, _ := group["interrupt_exist_connections"].(bool); current == interrupt {
+			continue
+		}
 		result = maps.Clone(result)
 		group = maps.Clone(group)
 		updated := slices.Clone(outbounds)
-		group["interrupt_exist_connections"] = true
+		group["interrupt_exist_connections"] = interrupt
 		updated[i] = group
 		result["outbounds"] = updated
 		break
@@ -2718,7 +2726,8 @@ func (b *ConfigBuilderForStorage) applyDNSRouting(template map[string]interface{
 				continue
 			}
 			remote["type"] = "https"
-			remote["server"] = dnspolicy.BootstrapIPv4
+			remote["server"] = dnspolicy.Hostname
+			dnspolicy.SetDomainResolver(remote)
 			remote["server_port"] = 443
 			remote["path"] = "/dns-query"
 			remote["tls"] = map[string]interface{}{"enabled": true, "server_name": dnspolicy.Hostname}

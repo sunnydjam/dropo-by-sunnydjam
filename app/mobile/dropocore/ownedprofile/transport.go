@@ -11,8 +11,8 @@ import (
 func ApplyXHTTPBudget(server string, port int, security, sni, host string, settings map[string]interface{}) bool {
 	path, _ := settings["path"].(string)
 	path = strings.TrimSuffix(path, "/")
-	primary := (server == PrimaryIPv4 || server == legacyPrimaryIPv4 || server == primaryHostname) && sni == primaryHostname && host == primaryHostname
-	reserve := server == ReserveIPv4 && sni == ReserveHostname && host == ReserveHostname
+	primary := (server == PrimaryIPv4 || server == legacyPrimaryIPv4 || server == PrimaryHostname) && sni == PrimaryHostname && host == PrimaryHostname
+	reserve := (server == ReserveHostname || server == ReserveIPv4) && sni == ReserveHostname && host == ReserveHostname
 	regional := false
 	for tier, pool := range map[string]string{Free: "free", Boost: "boost"} {
 		endpoint := regionalEndpointFor(tier)
@@ -20,7 +20,7 @@ func ApplyXHTTPBudget(server string, port int, security, sni, host string, setti
 			regional = true
 			break
 		}
-		if (port == 2446 && server == endpoint.ip || port == 443 && residential.Reserved(server)) && sni == endpoint.tlsName && host == endpoint.tlsName && path == "/managed/v1/"+pool {
+		if (port == 2446 && (server == endpoint.ip || server == regionalIPv6(tier)) || port == 443 && residential.Reserved(server)) && sni == endpoint.tlsName && host == endpoint.tlsName && path == "/managed/v1/"+pool {
 			regional = true
 			break
 		}

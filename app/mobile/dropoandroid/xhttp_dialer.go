@@ -7,7 +7,9 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -21,6 +23,7 @@ type xhttpSessionKey struct{}
 
 type xhttpSocketSession struct {
 	directory           *residential.Client
+	localDNS            LocalDNSTransport
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	protect             func(int32) error
@@ -199,11 +202,14 @@ func (protectedXHTTPDialer) Dial(ctx context.Context, _ xnet.Address, destinatio
 	}
 	dialer := net.Dialer{Control: control, Timeout: 16 * time.Second, KeepAlive: 45 * time.Second}
 	dialer.SetMultipathTCP(false)
+	dialInfrastructure := func(ctx context.Context, network, address string) (net.Conn, error) {
+		return session.dialInfrastructure(ctx, dialer.DialContext, network, address)
+	}
 	if destination.Address.Family().IsDomain() && residential.Reserved(destination.Address.Domain()) {
 		if network != "tcp" || session.directory == nil {
 			return nil, errors.New("residential route unavailable")
 		}
-		conn, err := session.directory.Connect(dialCtx, dialer.DialContext)
+		conn, err := session.directory.Connect(dialCtx, dialInfrastructure)
 		if err != nil {
 			return nil, err
 		}
@@ -217,7 +223,7 @@ func (protectedXHTTPDialer) Dial(ctx context.Context, _ xnet.Address, destinatio
 		resolver := dnspolicy.Resolver{Policy: dnspolicy.Default(), Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 			resolverDialer := net.Dialer{Control: control, Timeout: 5 * time.Second}
 			resolverDialer.SetMultipathTCP(false)
-			connection, err := resolverDialer.DialContext(ctx, network, address)
+			connection, err := session.dialInfrastructure(ctx, resolverDialer.DialContext, network, address)
 			if err != nil {
 				return nil, errors.New("Android protected DNS connection failed")
 			}
@@ -232,7 +238,7 @@ func (protectedXHTTPDialer) Dial(ctx context.Context, _ xnet.Address, destinatio
 			return nil, errors.New("Android protected DNS unavailable")
 		}
 		// TLS SNI/HTTP Host remain on Xray's request; only the physical dial
-		// address changes. The lookup never uses the physical network's port 53.
+		// address changes. The destination lookup itself stays encrypted.
 		destination.Address = xnet.IPAddress(net.IP(addresses[0].AsSlice()))
 	}
 	if network == "udp" {
@@ -272,6 +278,44 @@ func (protectedXHTTPDialer) Dial(ctx context.Context, _ xnet.Address, destinatio
 		return nil, context.Canceled
 	}
 	return tracked, nil
+}
+
+// Resolve only infrastructure bootstrap hosts using Android's physical
+// network. This keeps a DoH connection from waiting on that same tunnel's DNS.
+func (s *xhttpSocketSession) dialInfrastructure(ctx context.Context, dial dnspolicy.DialContext, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if s.localDNS == nil || net.ParseIP(host) != nil {
+		return dial(ctx, network, address)
+	}
+	generation := s.physicalGeneration()
+	lookup := &ExchangeContext{}
+	if err := s.localDNS.Lookup(lookup, "ip4", host); err != nil || lookup.lookupFailed {
+		return nil, errors.New("Android infrastructure DNS unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !s.physicalCurrent(generation) {
+		return nil, context.Canceled
+	}
+	addresses := strings.Fields(lookup.lookupResult)
+	for _, candidate := range addresses[:min(len(addresses), 8)] {
+		ip, err := netip.ParseAddr(candidate)
+		if err != nil || !ip.Is4() || !dnspolicy.Public(ip) || ip.IsMulticast() {
+			continue
+		}
+		conn, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		if ctx.Err() != nil || !s.physicalCurrent(generation) {
+			return nil, context.Canceled
+		}
+	}
+	return nil, errors.New("Android infrastructure DNS route unavailable")
 }
 
 func physicalXHTTPDNSServers(platform PlatformInterface) []string {

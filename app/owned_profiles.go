@@ -111,7 +111,7 @@ func (a *App) applyOwnedVPNSource(provider, raw, expectedSourceID, expectedNodeI
 					matched++
 				}
 			}
-			if matched == 10 {
+			if matched == 13 {
 				return map[string]interface{}{"success": true}
 			}
 		}

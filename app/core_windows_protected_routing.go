@@ -396,7 +396,7 @@ func buildWindowsProtectedRouterConfig(link protectedRouterLink, role int, custo
 		windowsChatGPTVoiceRule(windowsProtectedLinkOutbound),
 	}
 	dnsRules := []any{
-		map[string]any{"domain_suffix": LocalDomainSuffixes, "server": "network-dns"},
+		map[string]any{"domain_suffix": LocalDomainSuffixes, "server": "dns-local"},
 	}
 	var ruleSets []any
 	if len(customPath) != 0 {
@@ -419,13 +419,13 @@ func buildWindowsProtectedRouterConfig(link protectedRouterLink, role int, custo
 	// ordinary Internet names leaves a stock direct DoH fallback for networks
 	// where the adapter resolver cannot be reached from the Wintun runtime.
 	dnsRules = append(dnsRules,
-		map[string]any{"action": "evaluate", "server": "network-dns", "tag": "network-result", "timeout": "1s"},
+		map[string]any{"action": "evaluate", "server": "dns-local", "tag": "network-result", "timeout": "1s"},
 		map[string]any{"action": "respond", "match_response": "network-result", "response_rcode": "NOERROR"},
 		map[string]any{"action": "respond", "match_response": "network-result", "response_rcode": "NXDOMAIN"},
 	)
 	dns := map[string]any{
 		"servers": []any{
-			map[string]any{"type": "local", "tag": "network-dns", "prefer_go": true},
+			map[string]any{"type": "local", "tag": "dns-local", "prefer_go": true},
 			map[string]any{"type": "fakeip", "tag": windowsProtectedRouterDNS,
 				"inet4_range": profile.fake4, "inet6_range": profile.fake6},
 			dnspolicy.Server("dns-direct", false),

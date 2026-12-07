@@ -10,7 +10,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"dropocore/catalog"
-	"dropocore/regionmap"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -190,16 +189,13 @@ func (c *Client) decode(data []byte, now int64, verify func([]byte, []byte) bool
 	return a, nil
 }
 
-type origin struct{ name, ip, prefix string }
+type origin struct{ name, prefix string }
 
-var origins = []origin{{"app.droponevedimka.ru", "109.120.152.117", ""}, {"ms-api.ordaflow.net", "91.229.239.99", "/dropo-subscription"}, {"dropo.fun", regionmap.Finland, ""}}
+var origins = []origin{{"app.droponevedimka.ru", ""}, {"ms-api.ordaflow.net", "/dropo-subscription"}, {"dropo.fun", ""}}
 
 func (c *Client) fetch(ctx context.Context, dial Dial, o origin) (assignment, error) {
-	if o.name == "dropo.fun" {
-		o.ip = regionmap.Current().Finland
-	}
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: c.roots}, DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return dial(ctx, "tcp4", net.JoinHostPort(o.ip, "443"))
+		return dial(ctx, "tcp4", net.JoinHostPort(o.name, "443"))
 	}}
 	defer transport.CloseIdleConnections()
 	url := "https://" + o.name + o.prefix + "/managed/v1/subscription/r2." + c.locator

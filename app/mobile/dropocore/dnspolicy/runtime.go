@@ -2,7 +2,6 @@ package dnspolicy
 
 import (
 	"bytes"
-	"dropocore/regionmap"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -23,7 +22,7 @@ func sameServer(a, b map[string]any) bool {
 
 func finlandDoH(tag string, throughVPN bool) map[string]any {
 	server := Server(tag, throughVPN)
-	server["server"] = regionmap.Current().Finland
+	server["server"] = FinlandHostname
 	server["tls"] = map[string]any{"enabled": true, "server_name": FinlandHostname}
 	return server
 }
@@ -76,9 +75,12 @@ func IsDropoDirectResolver(server map[string]any) bool {
 		if sameServer(server, expected) {
 			return true
 		}
-		expected["server"] = legacyBootstrapIPv4
-		if sameServer(server, expected) {
-			return true
+		delete(expected, "domain_resolver")
+		for _, ip := range []string{legacyBootstrapIPv4, previousBootstrapIPv4} {
+			expected["server"] = ip
+			if sameServer(server, expected) {
+				return true
+			}
 		}
 	}
 	return sameServer(server, map[string]any{"type": "udp", "tag": "dns-direct", "server": "77.88.8.8"})
@@ -96,8 +98,9 @@ func ConfigureRuntimeFailover(config map[string]interface{}) {
 		server, _ := raw.(map[string]interface{})
 		tag, _ := server["tag"].(string)
 		byTag[tag] = server
-		if isManagedDoH(server, tag) && server["server"] == legacyBootstrapIPv4 {
-			server["server"] = BootstrapIPv4
+		if isManagedDoH(server, tag) && (server["server"] == legacyBootstrapIPv4 || server["server"] == previousBootstrapIPv4) {
+			server["server"] = Hostname
+			SetDomainResolver(server)
 		}
 	}
 	for _, raw := range rules {
@@ -111,13 +114,14 @@ func ConfigureRuntimeFailover(config map[string]interface{}) {
 	for _, raw := range servers {
 		server, _ := raw.(map[string]interface{})
 		tag, _ := server["tag"].(string)
-		if !isManagedDoH(server, tag) || server["server"] != BootstrapIPv4 {
+		if !isManagedDoH(server, tag) || server["server"] != Hostname {
 			continue
 		}
 		reserves := []map[string]interface{}{
 			finlandDoH(tag+"-fi", false),
-			{"type": "tls", "tag": tag + "-lv", "server": regionmap.Current().France, "server_port": 853, "tls": map[string]interface{}{"enabled": true, "server_name": LatviaHostname}},
+			{"type": "tls", "tag": tag + "-lv", "server": LatviaHostname, "server_port": 853, "tls": map[string]interface{}{"enabled": true, "server_name": LatviaHostname}},
 		}
+		SetDomainResolver(reserves[1])
 		clash := false
 		for _, reserve := range reserves {
 			if detour, ok := server["detour"]; ok {

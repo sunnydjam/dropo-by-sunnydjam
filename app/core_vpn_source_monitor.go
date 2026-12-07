@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"dropocore/ownedprofile"
 	"dropocore/sourcehistory"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -318,7 +320,12 @@ func (a *App) startVPNSourceMonitor() {
 	a.vpnSourceObservations = make(map[string]vpnSourceObservation)
 	a.vpnSourceManual = ""
 	a.vpnSourceRankedTags = nil
-	a.vpnSourceDirectRanked = false
+	a.managedPlan = nil
+	a.vpnSourceLastNetwork = ""
+	a.vpnSourceOffline = false
+	a.vpnSourceRecovering = false
+	a.vpnSourceSwitchID = 0
+	a.vpnSourceSwitchLabel = ""
 	a.vpnSourceLastSwitch = time.Time{}
 	a.vpnSourceHealthKnown = false
 	a.vpnSourceAvailable = false
@@ -360,7 +367,12 @@ func (a *App) runVPNSourceMonitor(ctx context.Context, generation uint64) {
 	retryDelay := 3 * time.Second
 	for {
 		delay := vpnSourceHealthInterval
-		if known, available, _ := a.vpnSourceAvailabilitySnapshot(); known && !available {
+		a.vpnSourceMonitorMu.Lock()
+		offline := a.vpnSourceOffline
+		a.vpnSourceMonitorMu.Unlock()
+		if offline {
+			delay = 3 * time.Second
+		} else if known, available, _ := a.vpnSourceAvailabilitySnapshot(); known && !available {
 			delay = retryDelay
 			retryDelay *= 2
 			if retryDelay > vpnSourceHealthInterval {
@@ -394,7 +406,12 @@ func (a *App) stopVPNSourceMonitor() {
 	a.vpnSourceHealth = nil
 	a.vpnSourceObservations = nil
 	a.vpnSourceRankedTags = nil
-	a.vpnSourceDirectRanked = false
+	a.managedPlan = nil
+	a.vpnSourceLastNetwork = ""
+	a.vpnSourceOffline = false
+	a.vpnSourceRecovering = false
+	a.vpnSourceSwitchID = 0
+	a.vpnSourceSwitchLabel = ""
 	a.vpnSourceHealthKnown = false
 	a.vpnSourceAvailable = false
 	a.vpnSourceHealthError = ""
@@ -411,6 +428,9 @@ func (a *App) checkActiveVPNSource(ctx context.Context, generation uint64) {
 	if !a.vpnSourceMonitorCurrent(ctx, generation) {
 		return
 	}
+	if a.managedNetworkOffline(generation) {
+		return
+	}
 	tags := a.sessionVPNSourceTags()
 	if len(tags) == 0 {
 		a.setVPNSourceAvailabilityForMonitor(generation, false, vpnSourceUnavailableMessage)
@@ -421,7 +441,14 @@ func (a *App) checkActiveVPNSource(ctx context.Context, generation uint64) {
 		return
 	}
 	if !slices.Contains(tags, active) {
-		a.selectFirstHealthyVPNSource(ctx, generation)
+		a.vpnSourceMonitorMu.Lock()
+		plan := a.managedPlan
+		a.vpnSourceMonitorMu.Unlock()
+		if plan != nil {
+			a.selectFromManagedPlan(ctx, generation, plan, "")
+		} else {
+			a.selectFirstHealthyVPNSource(ctx, generation)
+		}
 		return
 	}
 	now := time.Now()
@@ -445,31 +472,20 @@ func (a *App) checkActiveVPNSource(ctx context.Context, generation uint64) {
 	if !a.clearManualVPNSourceForMonitor(generation, active) {
 		return
 	}
+	a.vpnSourceMonitorMu.Lock()
+	plan := a.managedPlan
+	if a.vpnSourceMonitorGeneration == generation {
+		a.vpnSourceRecovering = true
+		a.emitEvent("vpn-route-state", map[string]any{})
+	}
+	a.vpnSourceMonitorMu.Unlock()
+	if plan != nil {
+		a.selectFromManagedPlan(ctx, generation, plan, active)
+		return
+	}
 	activeIndex := slices.Index(tags, active)
 	fallback := append(slices.Clone(tags[activeIndex+1:]), tags[:activeIndex]...)
-	moscow, _, home := a.managedSourceTags()
-	if len(moscow) > 0 {
-		slices.SortStableFunc(fallback, func(left, right string) int {
-			if home[left] != home[right] {
-				if home[left] {
-					return 1
-				}
-				return -1
-			}
-			if moscow[left] == moscow[right] {
-				return 0
-			}
-			if moscow[left] {
-				return -1
-			}
-			return 1
-		})
-	}
 	for _, tag := range fallback {
-		if len(moscow) > 0 && !moscow[tag] && a.needsDirectRanking(generation) {
-			a.selectDirectAfterMoscowOutage(ctx, generation, active, moscow)
-			return
-		}
 		canAttempt, current := a.vpnSourceCanAttemptForMonitor(generation, tag, now)
 		if !current {
 			return
@@ -490,9 +506,7 @@ func (a *App) checkActiveVPNSource(ctx context.Context, generation uint64) {
 				a.writeLog(fmt.Sprintf("[VPNSources] failed over from %s to %s; no sibling node was selected", active, tag))
 				return
 			}
-			if moscow[tag] {
-				return
-			}
+
 		}
 	}
 	a.setVPNSourceAvailabilityForMonitor(generation, false, vpnSourceUnavailableMessage)
@@ -502,7 +516,10 @@ func (a *App) checkActiveVPNSource(ctx context.Context, generation uint64) {
 func (a *App) maybeRecoverPreferredVPNSource(ctx context.Context, generation uint64, tags []string, active string, now time.Time) {
 	// Automatic latency selection runs once per connection, not on each ping.
 	// Keep a healthy session stable; failures still follow the ranked chain.
-	if a.automaticVPNSourceSelection() || slices.ContainsFunc(a.configuredVPNSourceTagGroups(), func(group []string) bool { return len(group) > 1 }) {
+	a.vpnSourceMonitorMu.Lock()
+	managed := a.managedPlan != nil
+	a.vpnSourceMonitorMu.Unlock()
+	if a.automaticVPNSourceSelection() || managed {
 		return
 	}
 	activeIndex := -1
@@ -587,12 +604,17 @@ func (a *App) setVPNSourceAvailabilityForMonitor(generation uint64, available bo
 	if a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation {
 		return false
 	}
+	changed := a.vpnSourceRecovering || !a.vpnSourceHealthKnown || a.vpnSourceAvailable != available
+	a.vpnSourceRecovering = false
 	a.vpnSourceHealthKnown = true
 	a.vpnSourceAvailable = available
 	if available {
 		message = ""
 	}
 	a.vpnSourceHealthError = message
+	if changed {
+		a.emitEvent("vpn-route-state", map[string]any{})
+	}
 	return true
 }
 
@@ -660,12 +682,20 @@ func (a *App) switchConfirmedSource(ctx context.Context, generation uint64, tag 
 	previous := a.vpnSourceActive
 	a.vpnSourceActive = tag
 	a.vpnSourceLastSwitch = time.Now()
+	managed := a.managedPlan != nil
+	switched := previous != "" && previous != tag && a.vpnSourceRecovering
 	a.vpnSourceMonitorMu.Unlock()
-	if previous != "" && previous != tag {
-		message := a.sourceDisplay(previous) + " → " + a.sourceDisplay(tag)
-		a.writeLog("[VPNSources] Переключено подключение: " + message)
-		if a.storage != nil && a.storage.GetAppSettings().Notifications && !showSystemNotice("Dropo · переключение подключения", message) {
-			a.writeLog("[VPNSources] Системное уведомление недоступно")
+	if switched {
+		label := a.sourceDisplay(previous) + " → " + a.sourceDisplay(tag)
+		a.vpnSourceMonitorMu.Lock()
+		if a.vpnSourceMonitorGeneration == generation {
+			a.vpnSourceSwitchID = time.Now().UnixMilli()
+			a.vpnSourceSwitchLabel = label
+		}
+		a.vpnSourceMonitorMu.Unlock()
+		a.writeLog("[VPNSources] " + label)
+		if managed {
+			a.closeFailedManagedFlows(ctx, generation, previous)
 		}
 	}
 	if b, ok := a.vpnSourceProbeBinding(tag); ok {
@@ -748,7 +778,12 @@ func (a *App) sourceDisplay(tag string) string {
 				for _, s := range group {
 					if "vpn-source-"+s.ID == tag {
 						if s.PublicCatalogID != "" {
-							return fmt.Sprintf("%s [%s]", s.Name, s.PublicCatalogID)
+							provider := group[0].PublicCatalogID
+							ingress := ownedprofile.CandidateIngress(provider, s.PublicCatalogID)
+							if ingress == "" {
+								ingress = windowsRouteIngress(s.PublicCatalogID)
+							}
+							return ownedprofile.RouteLabel(provider, ingress)
 						}
 						return fmt.Sprintf("%s [%s]", s.Name, tag)
 					}
@@ -757,4 +792,31 @@ func (a *App) sourceDisplay(tag string) string {
 		}
 	}
 	return tag
+}
+
+// The managed selector keeps healthy connections during latency optimization.
+// Only discard sockets pinned to a confirmed failed outbound after switching.
+func (a *App) closeFailedManagedFlows(ctx context.Context, generation uint64, tag string) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	doc, err := a.fetchClashConnections()
+	if err != nil {
+		return
+	}
+	for _, flow := range doc.Connections {
+		if !a.vpnSourceMonitorCurrent(ctx, generation) {
+			return
+		}
+		if !slices.Contains(flow.Chains, tag) || len(flow.ID) != 36 || strings.ContainsAny(flow.ID, "/?#%") {
+			continue
+		}
+		req, err := a.newClashAPIRequest(http.MethodDelete, "/connections/"+flow.ID, nil)
+		if err != nil {
+			return
+		}
+		resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+		if err == nil {
+			resp.Body.Close()
+		}
+	}
 }

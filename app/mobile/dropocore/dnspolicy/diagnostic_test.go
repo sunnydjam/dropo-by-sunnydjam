@@ -17,7 +17,7 @@ func TestDiagnosticSamplesUseFixedAddressesAndKeepFailures(t *testing.T) {
 		addresses = append(addresses, addr)
 		return nil, errors.New("offline")
 	})
-	if !slices.Equal(addresses, []string{FinlandIPv4 + ":443", BootstrapIPv4 + ":443", "1.1.1.1:443"}) {
+	if !slices.Equal(addresses, []string{FinlandHostname + ":443", Hostname + ":443", "1.1.1.1:443"}) {
 		t.Fatal(addresses)
 	}
 	if len(samples) != 3 {

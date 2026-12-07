@@ -278,6 +278,10 @@ func buildPreparedAndroidSourcePool(ctx context.Context) string {
 	outbounds := make([]interface{}, 0, len(sources)+2)
 	proxyTags := make([]string, 0, len(sources))
 	candidates := make([]androidSourceCandidate, 0, len(sources))
+	owners := map[string]androidVPNSource{}
+	for _, source := range sources {
+		owners[source.ID] = source
+	}
 	for _, candidate := range plan {
 		var node proxyConfig
 		if candidate.Index < 0 {
@@ -301,7 +305,7 @@ func buildPreparedAndroidSourcePool(ctx context.Context) string {
 		out := proxyToSingBoxOutbound(node)
 		outbounds = append(outbounds, out)
 		proxyTags = append(proxyTags, node.Tag)
-		candidates = append(candidates, androidSourceCandidate{ID: candidate.ID, Tag: node.Tag, NodeID: androidNodeID(node), OwnerID: candidate.OwnerID, Assigned: candidate.Assigned, Preferred: candidate.Preferred})
+		candidates = append(candidates, androidSourceCandidate{Ingress: ownedprofile.CandidateIngress(owners[candidate.OwnerID].PublicCatalogID, candidate.ID), Label: mobileRouteLabel(owners[candidate.OwnerID].PublicCatalogID, candidate.ID, owners[candidate.OwnerID].Name), ID: candidate.ID, Tag: node.Tag, NodeID: androidNodeID(node), OwnerID: candidate.OwnerID, Assigned: candidate.Assigned, Preferred: candidate.Preferred})
 	}
 	if len(candidates) == 0 {
 		return androidSourceError("Включённые источники не содержат выбранных серверов. Обновите подписки или выберите сервер.")

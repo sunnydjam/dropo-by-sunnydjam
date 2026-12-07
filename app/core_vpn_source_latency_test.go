@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"dropocore/ownedprofile"
+	"dropocore/sourceplan"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -81,6 +82,10 @@ func TestWindowsManagedDirectRoutesWaitForMoscowOutage(t *testing.T) {
 	var xhttpFailed atomic.Bool
 	var directProbes atomic.Int32
 	a, ctx, generation := newVPNResponseTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/connections" {
+			fmt.Fprint(w, `{"connections":[]}`)
+			return
+		}
 		if r.Method == http.MethodPut {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -477,5 +482,78 @@ func TestFastAutoCommitsWhileOtherSourcesStillPending(t *testing.T) {
 	<-done
 	if a.activeVPNSource() != "vpn-source-beta" || len(selected) != 0 {
 		t.Fatal("background comparison changed a healthy session")
+	}
+}
+
+func TestManagedOfflineWaitsOnlyAfterKnownNetwork(t *testing.T) {
+	a := &App{managedPlan: sourceplan.New(nil), vpnSourceMonitorGeneration: 3}
+	for _, entry := range []struct {
+		network string
+		offline bool
+	}{{"", false}, {"LAN", false}, {"", true}, {"", true}, {"WiFi", false}} {
+		if got := a.updateManagedNetwork(3, entry.network); got != entry.offline {
+			t.Fatalf("%q: offline=%t", entry.network, got)
+		}
+	}
+	if a.updateManagedNetwork(2, "") || a.vpnSourceOffline {
+		t.Fatal("old session changed the physical network state")
+	}
+}
+
+// Drive the real Windows monitor and its selector HTTP API. Free's entry is
+// intentionally faster; it may only be contacted after the last Turbo route.
+func TestWindowsManagedExhaustsTurboBeforeProbingFree(t *testing.T) {
+	var failRegional atomic.Bool
+	var freeProbes atomic.Int32
+	a, ctx, gen := newVPNResponseTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPut:
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/connections":
+			fmt.Fprint(w, `{"connections":[]}`)
+		case strings.Contains(r.URL.Path, "turbo-entry"):
+			w.WriteHeader(http.StatusBadGateway)
+		case strings.Contains(r.URL.Path, "turbo-direct"):
+			if failRegional.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			fmt.Fprint(w, `{"delay":50}`)
+		case strings.Contains(r.URL.Path, "free-entry"):
+			freeProbes.Add(1)
+			fmt.Fprint(w, `{"delay":1}`)
+		default:
+			t.Errorf("unexpected request to %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	paid := strings.NewReplacer("%2Ffree", "%2Fboost", "expiry=0", "expiry=4102444800").Replace(ownedReserveFixture)
+	sources := []VPNSource{
+		{ID: "turbo-direct", Name: ownedprofile.RegionName(ownedprofile.Boost), PublicCatalogID: ownedprofile.Boost, URI: paid, SelectedNodeID: "td"},
+		{ID: "turbo-entry", PublicCatalogID: ownedprofile.MoscowCandidateID(ownedprofile.Boost, ownedprofile.XHTTP), URI: paid, SelectedNodeID: "tm"},
+		{ID: "free-direct", Name: ownedprofile.RegionName(ownedprofile.Free), PublicCatalogID: ownedprofile.Free, URI: ownedReserveFixture, SelectedNodeID: "fd"},
+		{ID: "free-entry", PublicCatalogID: ownedprofile.MoscowCandidateID(ownedprofile.Free, ownedprofile.XHTTP), URI: ownedReserveFixture, SelectedNodeID: "fm"},
+	}
+	var out []any
+	for _, s := range sources {
+		out = append(out, map[string]any{"type": "socks", "tag": "vpn-source-" + s.ID})
+	}
+	if err := a.storage.UpdateProfileVPNSources(1, sources, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.storage.UpdateProfileConfig(1, map[string]any{"outbounds": out}); err != nil {
+		t.Fatal(err)
+	}
+	a.vpnSourceHealth = make(map[string]vpnSourceHealthState)
+	a.selectInitialVPNSource(ctx, gen)
+	if a.activeVPNSource() != "vpn-source-turbo-direct" || freeProbes.Load() != 0 {
+		t.Fatalf("initial selection %q, Free probes %d", a.activeVPNSource(), freeProbes.Load())
+	}
+	failRegional.Store(true)
+	for range vpnSourceFailureThreshold {
+		a.checkActiveVPNSource(ctx, gen)
+	}
+	if a.activeVPNSource() != "vpn-source-free-entry" || freeProbes.Load() == 0 {
+		t.Fatalf("after Turbo outage %q, Free probes %d", a.activeVPNSource(), freeProbes.Load())
 	}
 }

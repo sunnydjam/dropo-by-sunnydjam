@@ -1207,14 +1207,16 @@ class _ManagedSourceRoutes extends StatelessWidget {
     String label, {
     required bool moscow,
     bool second = false,
+    VpnQueueEntry? entry,
+    int position = -1,
   }) {
     final route = moscow ? '${second ? 'moscow2' : 'moscow'}-$method' : method;
     final selected =
         moscow &&
         (source.managedIngress == route ||
             (!second && source.managedIngress == method));
-    final current = active && source.activeIngress == route;
-    final snapshot = source.ingressResponses[route];
+    final current = entry?.active ?? (active && source.activeIngress == route);
+    final snapshot = entry?.response ?? source.ingressResponses[route];
     final observation = snapshot?.observationAt(DateTime.now());
     final status = switch (observation) {
       VpnResponseObservation.available => _tr(
@@ -1241,12 +1243,20 @@ class _ManagedSourceRoutes extends StatelessWidget {
       _ => '',
     };
     final detail = [
+      if (running && position >= 0)
+        _tr(
+          context,
+          'В очереди ${position + 1}',
+          'Queue position ${position + 1}',
+        ),
       if (current) _tr(context, 'Активен сейчас', 'Active now'),
       if (status.isNotEmpty) status,
     ].join(' · ');
     return ListTile(
       key: ValueKey(
-        moscow
+        entry != null
+            ? 'source-queue-${source.id}-${entry.id}'
+            : moscow
             ? 'source-ingress-${source.id}-${second ? 'ru2-' : ''}$method'
             : 'source-direct-${source.id}-$method',
       ),
@@ -1282,6 +1292,43 @@ class _ManagedSourceRoutes extends StatelessWidget {
     );
   }
 
+  Widget _queuedRoute(
+    BuildContext context,
+    VpnQueueEntry entry,
+    int index,
+    String country,
+  ) {
+    final moscow = entry.ingress.startsWith('moscow');
+    final second = entry.ingress.startsWith('moscow2-');
+    final method = moscow ? entry.ingress.split('-').last : entry.ingress;
+    final home = method == 'residential-xhttp';
+    final via = moscow
+        ? _tr(
+            context,
+            second ? 'МСК 2' : 'МСК 1',
+            second ? 'Moscow 2' : 'Moscow 1',
+          )
+        : home
+        ? _tr(context, 'Домашний резерв', 'Home reserve')
+        : country;
+    final label =
+        methods.where((m) => m.$1 == method).firstOrNull?.$2 ?? 'VLESS/XHTTP';
+    final family = moscow || home
+        ? ''
+        : entry.ipv6
+        ? ' · IPv6'
+        : ' · IPv4';
+    return _route(
+      context,
+      method,
+      '$via · $label$family',
+      moscow: moscow,
+      second: second,
+      entry: entry,
+      position: index,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final automatic = source.managedIngress.isEmpty;
@@ -1312,39 +1359,54 @@ class _ManagedSourceRoutes extends StatelessWidget {
               ? null
               : () => onPreference!(''),
         ),
-        const SizedBox(height: 6),
-        Text(_tr(context, 'Туннель МСК 1', 'Moscow tunnel 1'), style: heading),
-        for (final (method, label) in methods)
-          _route(context, method, label, moscow: true),
-        const Divider(height: 18),
-        Text(_tr(context, 'Туннель МСК 2', 'Moscow tunnel 2'), style: heading),
-        for (final (method, label) in methods)
-          _route(context, method, label, moscow: true, second: true),
-        const Divider(height: 18),
-        Text(
-          _tr(context, 'Напрямую · $country', 'Direct · $country'),
-          style: heading,
-        ),
-        Text(
-          _tr(
-            context,
-            'Проверяется после отказа всех входов МСК',
-            'Checked after all Moscow routes fail',
+        if (running && source.routeQueue.isNotEmpty) ...[
+          Text(
+            _tr(context, 'Очередь подключения', 'Connection order'),
+            style: heading,
           ),
-          style: const TextStyle(color: _atlasMuted, fontSize: 12),
-        ),
-        for (final (method, label) in methods)
-          _route(context, method, label, moscow: false),
-        _route(
-          context,
-          'residential-xhttp',
-          _tr(
-            context,
-            'Резервный шлюз · $country',
-            'Residential reserve · $country',
+          for (final (index, entry) in source.routeQueue.indexed)
+            _queuedRoute(context, entry, index, country),
+        ] else ...[
+          const SizedBox(height: 6),
+          Text(
+            _tr(context, 'Туннель МСК 1', 'Moscow tunnel 1'),
+            style: heading,
           ),
-          moscow: false,
-        ),
+          for (final (method, label) in methods)
+            _route(context, method, label, moscow: true),
+          const Divider(height: 18),
+          Text(
+            _tr(context, 'Туннель МСК 2', 'Moscow tunnel 2'),
+            style: heading,
+          ),
+          for (final (method, label) in methods)
+            _route(context, method, label, moscow: true, second: true),
+          const Divider(height: 18),
+          Text(
+            _tr(context, 'Напрямую · $country', 'Direct · $country'),
+            style: heading,
+          ),
+          Text(
+            _tr(
+              context,
+              'Проверяется после отказа всех входов МСК',
+              'Checked after all Moscow routes fail',
+            ),
+            style: const TextStyle(color: _atlasMuted, fontSize: 12),
+          ),
+          for (final (method, label) in methods)
+            _route(context, method, label, moscow: false),
+          _route(
+            context,
+            'residential-xhttp',
+            _tr(
+              context,
+              'Резервный шлюз · $country',
+              'Residential reserve · $country',
+            ),
+            moscow: false,
+          ),
+        ],
       ],
     );
   }

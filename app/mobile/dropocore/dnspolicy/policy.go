@@ -21,8 +21,8 @@ import (
 )
 
 const Hostname = "dns.droponevedimka.ru"
-const BootstrapIPv4 = "109.120.152.117"
-const legacyBootstrapIPv4 = "193.233.88.97"
+const previousBootstrapIPv4 = "193.233.88.97"
+const legacyBootstrapIPv4 = "109.120.152.117"
 const QueryPath = "/dns-query"
 const FinlandHostname = "dropo.fun"
 const FinlandIPv4 = regionmap.Finland
@@ -33,7 +33,7 @@ var errNameNotFound = errors.New("public DNS name does not exist")
 
 type Endpoint struct {
 	Hostname string   `json:"hostname"`
-	IPv4     []string `json:"ipCandidates"`
+	IPv4     []string `json:"ipCandidates,omitempty"`
 	Port     int      `json:"port"`
 	Path     string   `json:"path"`
 }
@@ -44,11 +44,10 @@ type Policy struct {
 }
 
 func Default() Policy {
-	regions := regionmap.Current()
 	return Policy{Version: 1, PrivacyMode: "encrypted", Resolvers: []Endpoint{
-		{Hostname: Hostname, IPv4: []string{BootstrapIPv4}, Port: 443, Path: QueryPath},
-		{Hostname: FinlandHostname, IPv4: []string{regions.Finland}, Port: 443, Path: QueryPath},
-		{Hostname: LatviaHostname, IPv4: []string{regions.France}, Port: 853},
+		{Hostname: Hostname, Port: 443, Path: QueryPath},
+		{Hostname: FinlandHostname, Port: 443, Path: QueryPath},
+		{Hostname: LatviaHostname, Port: 853},
 	}}
 }
 func (p Policy) Validate() error {
@@ -62,17 +61,17 @@ func (p Policy) Validate() error {
 				return errors.New("untrusted primary DNS transport")
 			}
 		case FinlandHostname:
-			if e.Port != 443 || e.Path != QueryPath || len(e.IPv4) != 1 || (e.IPv4[0] != FinlandIPv4 && e.IPv4[0] != regionmap.Current().Finland) {
+			if e.Port != 443 || e.Path != QueryPath || len(e.IPv4) > 1 || (len(e.IPv4) == 1 && e.IPv4[0] != FinlandIPv4 && e.IPv4[0] != regionmap.Current().Finland) {
 				return errors.New("untrusted Finnish DNS endpoint")
 			}
 		case LatviaHostname:
-			if e.Port != 853 || e.Path != "" || len(e.IPv4) != 1 || (e.IPv4[0] != LatviaIPv4 && e.IPv4[0] != regionmap.Current().France) {
+			if e.Port != 853 || e.Path != "" || len(e.IPv4) > 1 || (len(e.IPv4) == 1 && e.IPv4[0] != LatviaIPv4 && e.IPv4[0] != regionmap.Current().France) {
 				return errors.New("untrusted Latvian DNS endpoint")
 			}
 		default:
 			return errors.New("untrusted DNS endpoint")
 		}
-		if len(e.IPv4) < 1 || len(e.IPv4) > 8 {
+		if len(e.IPv4) > 8 {
 			return errors.New("untrusted DNS endpoint")
 		}
 		for _, raw := range e.IPv4 {
@@ -97,13 +96,19 @@ func Public(ip netip.Addr) bool {
 	return true
 }
 
-// Server pins only the connection address. TLS always verifies the DNS hostname.
+// Only the infrastructure hostname uses the local bootstrap resolver.
+// User DNS queries still go through authenticated DoH.
 func Server(tag string, throughVPN bool) map[string]interface{} {
-	result := map[string]interface{}{"type": "https", "tag": tag, "server": BootstrapIPv4, "server_port": 443, "path": QueryPath, "tls": map[string]interface{}{"enabled": true, "server_name": Hostname}}
+	result := map[string]interface{}{"type": "https", "tag": tag, "server": Hostname, "server_port": 443, "path": QueryPath, "tls": map[string]interface{}{"enabled": true, "server_name": Hostname}}
+	SetDomainResolver(result)
 	if throughVPN {
 		result["detour"] = "proxy"
 	}
 	return result
+}
+
+func SetDomainResolver(server map[string]any) {
+	server["domain_resolver"] = map[string]any{"server": "dns-local", "strategy": "ipv4_only"}
 }
 
 type DialContext func(context.Context, string, string) (net.Conn, error)
@@ -141,10 +146,14 @@ func (r Resolver) Lookup(ctx context.Context, host string) ([]netip.Addr, error)
 	}
 	remaining := 0
 	for _, endpoint := range r.Policy.Resolvers {
-		remaining += len(endpoint.IPv4)
+		remaining += max(1, len(endpoint.IPv4))
 	}
 	for _, endpoint := range r.Policy.Resolvers {
-		for _, ip := range endpoint.IPv4 {
+		addresses := endpoint.IPv4
+		if len(addresses) == 0 {
+			addresses = []string{endpoint.Hostname}
+		}
+		for _, ip := range addresses {
 			timeout := 2 * time.Second
 			if deadline, bounded := ctx.Deadline(); bounded {
 				timeout = min(timeout, time.Until(deadline)/time.Duration(remaining))
@@ -170,6 +179,12 @@ func (r Resolver) exchange(ctx context.Context, e Endpoint, ip string, wire []by
 	dial := r.Dial
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 4 * time.Second}).DialContext
+	}
+	if ip == e.Hostname {
+		dialIPv4 := dial
+		dial = func(ctx context.Context, _, address string) (net.Conn, error) {
+			return dialIPv4(ctx, "tcp4", address)
+		}
 	}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: e.Hostname}
 	if r.TLS != nil {
