@@ -70,7 +70,7 @@ class ConnectionHealthResult {
           : json['methodTag']?.toString().trim().toLowerCase() ?? '',
       latencyMs: latency,
       httpStatus: _asInt(
-        usesProxyProbe ? json['proxyStatus'] : json['normalStatus'],
+        json[usesProxyProbe ? 'proxyStatus' : 'normalStatus'] ?? json['status'],
       ),
       error: error,
       regional: json['regional'] == true,

@@ -896,6 +896,24 @@ void main() {
     expect(ruRoute.error, 'RU route unavailable');
   });
 
+  test('health results retain the Android HTTP status and prefer the Windows scoped status', () {
+    final android = ConnectionHealthResult.fromJson({
+      'serviceTag': 'canva',
+      'expectedRoute': 'vpn',
+      'success': false,
+      'status': 403,
+    });
+    expect(android.httpStatus, 403);
+    expect(android.success, isFalse);
+    expect(android.routeVerified, isFalse);
+    final windows = ConnectionHealthResult.fromJson({
+      'expectedRoute': 'vpn',
+      'proxyStatus': 503,
+      'status': 200,
+    });
+    expect(windows.httpStatus, 503);
+  });
+
   test('live route payload never falls back to catalog data', () {
     expect(
       () => routeServicesFromPayload({

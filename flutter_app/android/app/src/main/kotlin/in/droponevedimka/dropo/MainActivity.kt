@@ -384,6 +384,7 @@ class MainActivity : FlutterActivity() {
             val failure = when (call.arguments) {
                 "start_timeout" -> ConnectionFailure.TIMEOUT
                 "source_unavailable" -> ConnectionFailure.SOURCE
+                "profile_service_unavailable" -> ConnectionFailure.PROFILE_SERVICE
                 "all_disabled" -> ConnectionFailure.DISABLED
                 "disclosure_required" -> ConnectionFailure.DISCLOSURE
                 "request_failed" -> ConnectionFailure.REQUEST_FAILED

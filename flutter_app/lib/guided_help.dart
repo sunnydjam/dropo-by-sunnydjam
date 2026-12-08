@@ -73,6 +73,7 @@ String buildSafeSupportReport({
     'permission.request_failed',
     'permission.revoked',
     'source.source_unavailable',
+    'source.profile_service_unavailable',
     'source.all_disabled',
     'service.start_failed',
     'service.start_timeout',

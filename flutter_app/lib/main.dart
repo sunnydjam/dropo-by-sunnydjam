@@ -5907,13 +5907,29 @@ class _DropoHomePageState extends State<DropoHomePage>
               'Проверка Google Play временно недоступна. Повторите попытку позже.',
               'Google Play verification is temporarily unavailable. Try again later.',
             ),
+            'profile_service_unavailable' => _tr(
+              context,
+              'Сервис выдачи Dropo Free временно недоступен. Попробуйте позже.',
+              'The Dropo Free profile service is temporarily unavailable. Try again later.',
+            ),
             _ => _tr(
               context,
               'Dropo Free временно недоступен. Повторите попытку.',
               'Dropo Free is temporarily unavailable. Try again.',
             ),
           };
-          throw StateError(hint);
+          await _recordAndroidPreflightFailure(
+            result['code'] == 'profile_service_unavailable'
+                ? 'profile_service_unavailable'
+                : 'source_unavailable',
+          );
+          if (!mounted || quitting) return false;
+          setState(() {
+            statusMessage = 'Не удалось подготовить VPN-источник';
+            connectionHint = hint;
+            connectionHintDanger = true;
+          });
+          return false;
         }
         unawaited(_guestIdentity.restore());
         return true;

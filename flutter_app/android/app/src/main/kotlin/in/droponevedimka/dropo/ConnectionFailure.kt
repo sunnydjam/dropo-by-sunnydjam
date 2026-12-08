@@ -8,6 +8,7 @@ internal enum class ConnectionFailure(val code: String) {
     DENIED("permission.denied"),
     REQUEST_FAILED("permission.request_failed"),
     SOURCE("source.source_unavailable"),
+    PROFILE_SERVICE("source.profile_service_unavailable"),
     DISABLED("source.all_disabled"),
     SERVICE("service.start_failed"),
     TIMEOUT("service.start_timeout"),
