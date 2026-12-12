@@ -16,3 +16,4 @@
 /tools/runtime-source/recovery-overlay.ps1 text eol=lf
 /dependencies/filters/*.lst text eol=lf
 /tools/regional-addresses/*.py text eol=lf
+/.github/actions/setup-flutter/windows-archive.sh text eol=lf

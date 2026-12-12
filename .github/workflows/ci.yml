@@ -149,6 +149,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-flutter
+        env:
+          BASH_ENV: ${{ github.workspace }}/.github/actions/setup-flutter/windows-archive.sh
         with:
           flutter-version: "3.50.3"
           channel: stable
