@@ -5,6 +5,7 @@ import (
 	"dropocore/ownedprofile"
 	"dropocore/sourcehistory"
 	"dropocore/sourceplan"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -153,6 +154,33 @@ func (a *App) selectInitialVPNSource(ctx context.Context, generation uint64) {
 		}
 		a.vpnSourceMonitorMu.Unlock()
 	}
+}
+
+func (a *App) dnsRegions() string {
+	if a.storage == nil {
+		return "{}"
+	}
+	profile, err := a.storage.GetActiveProfile()
+	if err != nil {
+		return "{}"
+	}
+	return dnsSourceRegions(profile.VPNSources)
+}
+func dnsSourceRegions(sources []VPNSource) string {
+	tags := map[string]string{}
+	for _, s := range sources {
+		if s.Disabled {
+			continue
+		}
+		switch windowsOwnedFamily(s.PublicCatalogID) {
+		case ownedprofile.Free:
+			tags["vpn-source-"+s.ID] = "fr"
+		case ownedprofile.Boost:
+			tags["vpn-source-"+s.ID] = "fi"
+		}
+	}
+	b, _ := json.Marshal(tags)
+	return string(b)
 }
 
 func (a *App) managedSourceTags() (map[string]bool, map[string]int, map[string]bool) {

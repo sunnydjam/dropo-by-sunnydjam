@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"dropocore/dnsmemory"
 	"dropocore/regionmap"
 	"embed"
 	"flag"
@@ -56,6 +57,8 @@ func main() {
 	defer cancel()
 	stopAddresses := regionmap.Start(ctx, appInstance.dataPath)
 	defer stopAddresses()
+	stopDNS := dnsmemory.Start(ctx, appInstance.dataPath)
+	defer stopDNS()
 	appInstance.startup(ctx)
 
 	bridgeToken, err := ensureBridgeToken(appInstance.dataPath)

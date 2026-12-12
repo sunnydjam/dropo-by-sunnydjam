@@ -17,3 +17,6 @@
 /dependencies/filters/*.lst text eol=lf
 /tools/regional-addresses/*.py text eol=lf
 /.github/actions/setup-flutter/windows-archive.sh text eol=lf
+
+/tools/runtime-source/dns-* text eol=lf
+/app/mobile/dropocore/dnsmemory/* text eol=lf

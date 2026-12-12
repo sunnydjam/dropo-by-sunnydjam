@@ -1,0 +1,278 @@
+package dns
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/dns/dnsmemory"
+	"github.com/sagernet/sing-box/option"
+)
+
+func dropoTest(scope string) *dropoMemory {
+	return &dropoMemory{root: context.Background(), active: func() string { return scope }, policy: dnsmemory.Builtin()}
+}
+func dropoQuery() *dns.Msg { return new(dns.Msg).SetQuestion("web.telegram.org.", dns.TypeA) }
+func dropoAnswer(q *dns.Msg) *dns.Msg {
+	a := new(dns.Msg).SetReply(q)
+	rr, _ := dns.NewRR(q.Question[0].Name + " 60 IN A 149.154.167.99")
+	a.Answer = []dns.RR{rr}
+	return a
+}
+func TestDropoDNSCache(t *testing.T) {
+	var calls atomic.Int32
+	var wrong atomic.Bool
+	m := dropoTest("fr/free")
+	defer m.reset()
+	m.query = func(_ context.Context, tag string, q *dns.Msg) (*dns.Msg, error) {
+		if tag != "dns-remote-lv" {
+			wrong.Store(true)
+		}
+		calls.Add(1)
+		time.Sleep(15 * time.Millisecond)
+		return dropoAnswer(q), nil
+	}
+	var wg sync.WaitGroup
+	for range 24 {
+		wg.Go(func() {
+			q := dropoQuery()
+			r, e := m.exchange(context.Background(), q)
+			if e != nil || r.Id != q.Id {
+				t.Error("coalesced request failed")
+			}
+		})
+	}
+	wg.Wait()
+	if calls.Load() != 1 || wrong.Load() {
+		t.Fatal("unexpected duplicate or incorrect regional resolver")
+	}
+	q := dropoQuery()
+	r, e := m.exchange(context.Background(), q)
+	if e != nil || r.Id != q.Id || calls.Load() != 1 {
+		t.Fatal("cache missed")
+	}
+	r.Answer[0].Header().Ttl = 0
+	next, _ := m.exchange(context.Background(), q)
+	if next.Answer[0].Header().Ttl == 0 {
+		t.Fatal("shared mutable reply")
+	}
+	m.reset()
+	_, _ = m.exchange(context.Background(), q)
+	if calls.Load() != 2 {
+		t.Fatal("reset ignored")
+	}
+}
+func TestDropoDNSHedge(t *testing.T) {
+	m := dropoTest("fi/turbo")
+	defer m.reset()
+	var canceled = make(chan struct{})
+	start := time.Now()
+	m.query = func(ctx context.Context, tag string, q *dns.Msg) (*dns.Msg, error) {
+		if tag == "dns-remote-fi" {
+			<-ctx.Done()
+			close(canceled)
+			return nil, ctx.Err()
+		}
+		return dropoAnswer(q), nil
+	}
+	_, err := m.exchange(context.Background(), dropoQuery())
+	if err != nil || time.Since(start) < 220*time.Millisecond || time.Since(start) > 1400*time.Millisecond {
+		t.Fatal("wrong delay", time.Since(start), err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("loser not cancelled")
+	}
+}
+func TestDropoDNSNegativeAndStale(t *testing.T) {
+	m := dropoTest("fi/turbo")
+	defer m.reset()
+	var state atomic.Int32
+	m.query = func(ctx context.Context, tag string, q *dns.Msg) (*dns.Msg, error) {
+		switch state.Load() {
+		case 1:
+			return nil, errors.New("timeout")
+		case 2:
+			return new(dns.Msg).SetRcode(q, dns.RcodeNameError), nil
+		}
+		return dropoAnswer(q), nil
+	}
+	q := dropoQuery()
+	ctx := context.Background()
+	if _, err := m.exchange(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	e := m.lru.Front().Value.(*dropoEntry)
+	e.expiry = time.Now().Add(-time.Second)
+	state.Store(1)
+	a, err := m.exchange(ctx, q)
+	if err != nil || a.Answer[0].Header().Ttl != 0 || m.stales != 1 {
+		t.Fatal("missing stale response")
+	}
+	e.retry = time.Time{}
+	state.Store(2)
+	a, err = m.exchange(ctx, q)
+	if err != nil || a.Rcode != dns.RcodeNameError || m.lru.Len() != 0 {
+		t.Fatal("negative overridden")
+	}
+	state.Store(1)
+	if _, err = m.exchange(ctx, q); err == nil {
+		t.Fatal("retired answer resurrected")
+	}
+}
+func TestDropoDNSPolicyAndRegions(t *testing.T) {
+	m := dropoTest("fi/turbo")
+	defer m.reset()
+	q := dropoQuery()
+	for _, tag := range []string{"dns-direct", "dns-bootstrap", "dns-local", "custom"} {
+		if m.eligible(tag, q, adapter.DNSQueryOptions{}) {
+			t.Fatal(tag)
+		}
+	}
+	if !m.eligible("dns-remote-fi", q, adapter.DNSQueryOptions{}) || m.eligible("dns-remote", new(dns.Msg).SetQuestion("bank.example.", 1), adapter.DNSQueryOptions{}) {
+		t.Fatal("policy mismatch")
+	}
+	if m.eligible("dns-remote", q, adapter.DNSQueryOptions{DisableCache: true}) {
+		t.Fatal("cache opt-out ignored")
+	}
+	m.policy.Records = []dnsmemory.Record{{Host: "web.telegram.org", Region: "fr", IPs: []string{"149.154.167.99"}, Until: time.Now().Add(time.Minute).Unix()}}
+	k := dropoKey{"web.telegram.org", dns.TypeA}
+	if m.snapshot(k, "fi/turbo", q, time.Now()) != nil || m.snapshot(k, "fr/free", q, time.Now()) == nil || m.snapshot(k, "fr/free", q, time.Now().Add(2*time.Minute)) != nil {
+		t.Fatal("snapshot isolation")
+	}
+	bad := dropoAnswer(q)
+	bad.Answer[0], _ = dns.NewRR("web.telegram.org. 5 IN A 10.1.2.3")
+	if _, ok := dropoValid(q, bad); ok {
+		t.Fatal("private response")
+	}
+	m.reset()
+	for i := range dropoCapacity + 1 {
+		m.put(&dropoEntry{key: dropoKey{"test", uint16(i)}})
+	}
+	if len(m.entries) != dropoCapacity {
+		t.Fatal("unbounded cache")
+	}
+}
+func TestDropoDNSCancelOnReset(t *testing.T) {
+	m := dropoTest("fr/free")
+	m.reset()
+	defer m.reset()
+	started := make(chan struct{})
+	var once sync.Once
+	m.query = func(ctx context.Context, _ string, q *dns.Msg) (*dns.Msg, error) {
+		once.Do(func() { close(started) })
+		<-ctx.Done()
+		return dropoAnswer(q), nil
+	}
+	done := make(chan error)
+	go func() { _, err := m.exchange(context.Background(), dropoQuery()); done <- err }()
+	<-started
+	m.reset()
+	if <-done == nil {
+		t.Fatal("stale session")
+	}
+}
+func TestDropoDNSManagedOnly(t *testing.T) {
+	r := &Router{ctx: context.Background()}
+	config := option.DNSOptions{}
+	for tag, name := range map[string]string{"dns-remote": "dns.droponevedimka.ru", "dns-remote-fi": "dropo.fun", "dns-remote-lv": "lv1.dropo.fun"} {
+		v := &option.RemoteHTTPSDNSServerOptions{Path: "/dns-query"}
+		v.Server = name
+		v.ServerPort = 443
+		v.Detour = "proxy"
+		v.TLS = &option.OutboundTLSOptions{Enabled: true, ServerName: name}
+		var opts any = v
+		if tag == "dns-remote-lv" {
+			v.ServerPort = 853
+			opts = &v.RemoteTLSDNSServerOptions
+		}
+		o := option.DNSServerOptions{}
+		o.Tag = tag
+		o.Options = opts
+		config.Servers = append(config.Servers, o)
+	}
+	if newDropoMemory(r, config) == nil {
+		t.Fatal("managed DNS not recognized")
+	}
+	for _, s := range config.Servers {
+		if v, ok := s.Options.(*option.RemoteHTTPSDNSServerOptions); ok {
+			v.Detour = "direct"
+			break
+		}
+	}
+	if newDropoMemory(r, config) != nil {
+		t.Fatal("mixed direct and VPN")
+	}
+}
+func TestDropoDNSRefreshAndCooldown(t *testing.T) {
+	m := dropoTest("fr/free")
+	defer m.reset()
+	var calls atomic.Int32
+	m.query = func(ctx context.Context, tag string, q *dns.Msg) (*dns.Msg, error) {
+		calls.Add(1)
+		return dropoAnswer(q), nil
+	}
+	q := dropoQuery()
+	ctx := context.Background()
+	_, _ = m.exchange(ctx, q)
+	m.mu.Lock()
+	m.lru.Front().Value.(*dropoEntry).refresh = time.Now().Add(-time.Second)
+	m.mu.Unlock()
+	_, _ = m.exchange(ctx, q)
+	_, _ = m.exchange(ctx, q)
+	limit := time.Now().Add(time.Second)
+	for calls.Load() != 2 && time.Now().Before(limit) {
+		time.Sleep(time.Millisecond)
+	}
+	if calls.Load() != 2 {
+		t.Fatal("hot entry not refreshed")
+	}
+	m.mu.Lock()
+	for range 3 {
+		m.failedServer("dns-remote-lv")
+	}
+	if !m.health["dns-remote-lv"].until.After(time.Now()) {
+		t.Error("missing cooldown")
+	}
+	m.mu.Unlock()
+}
+func TestDropoDNSRegionSwitchAndExpired(t *testing.T) {
+	var route atomic.Value
+	route.Store("fr/free")
+	var calls atomic.Int32
+	m := dropoTest("fr/free")
+	m.active = func() string { return route.Load().(string) }
+	defer m.reset()
+	m.query = func(ctx context.Context, tag string, q *dns.Msg) (*dns.Msg, error) {
+		if calls.Add(1) > 2 {
+			return nil, errDropoDNS
+		}
+		return dropoAnswer(q), nil
+	}
+	ctx := context.Background()
+	q := dropoQuery()
+	_, _ = m.exchange(ctx, q)
+	route.Store("fi/turbo")
+	_, _ = m.exchange(ctx, q)
+	if calls.Load() != 2 {
+		t.Fatal("cache reused across regions")
+	}
+	m.mu.Lock()
+	e := m.lru.Front().Value.(*dropoEntry)
+	e.expiry = time.Now().Add(-time.Hour)
+	e.stale = e.expiry
+	m.mu.Unlock()
+	if _, err := m.exchange(ctx, q); err == nil {
+		t.Fatal("stale limit exceeded")
+	}
+	route.Store("")
+	if _, err := m.exchange(ctx, q); err == nil {
+		t.Fatal("answer without VPN")
+	}
+}

@@ -229,6 +229,8 @@ jobs:
           Push-Location app/mobile/dropoandroid
           try {
             $env:GOFLAGS = ("$originalAndroidGoFlags " + $xhttpOverlay.GoFlag).Trim()
+            go test '-ldflags=-checklinkname=0' -race -run '^TestDropoDNS' github.com/sagernet/sing-box/dns
+            if ($LASTEXITCODE -ne 0) { throw "DNS memory race tests failed" }
             go test '-ldflags=-checklinkname=0' -race ./...
             if ($LASTEXITCODE -ne 0) { throw "Android bridge Go race tests failed" }
           } finally {

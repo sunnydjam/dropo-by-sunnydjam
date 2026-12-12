@@ -1367,6 +1367,8 @@ function Get-AndroidBridgeFingerprint {
         throw "Android XHTTP overlay preparer is missing."
     }
     $files += Get-Item -LiteralPath $overlayPreparer
+    $files += Get-ChildItem -LiteralPath (Join-Path $ScriptRoot 'tools/runtime-source') -Filter 'dns-*' -File | Sort-Object FullName
+    $files += Get-Item -LiteralPath (Join-Path $CoreDir 'dnsmemory/catalog.json')
 
     $builder = New-Object System.Text.StringBuilder
     [void]$builder.AppendLine('androidBridgeFingerprint=2')

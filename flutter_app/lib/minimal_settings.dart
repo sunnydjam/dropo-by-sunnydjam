@@ -250,11 +250,13 @@ class _MinimalSettingsPage extends StatelessWidget {
           'Списки маршрутизации',
           'Приложения, защита от блокировок, домены и IP-адреса',
         ),
-        if (Platform.isWindows)
+        if (Platform.isWindows || Platform.isAndroid)
           (
             'network-memory',
             'Сетевая память',
-            'Сохранённые маршруты и сроки их действия',
+            Platform.isAndroid
+                ? 'Кеш DNS и резервные ответы'
+                : 'Сохранённые маршруты, кеш DNS и сроки действия',
           ),
       ],
     };

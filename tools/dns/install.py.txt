@@ -1,0 +1,43 @@
+import base64, json, os, tempfile, subprocess, shutil, time
+from pathlib import Path
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+authority=Ed25519PublicKey.from_public_bytes(base64.b64decode("ew9CeOPwsX4ltFopEIX2Qomj2uVshUAkaAv1ia+ozE4="))
+def inspect(blob):
+    env=json.loads(blob)
+    payload=base64.b64decode(env['Payload'],validate=True)
+    authority.verify(base64.b64decode(env['Signature'],validate=True),payload)
+    data=json.loads(payload)
+    if len(blob)>65536 or data['purpose']!='dropo-dns-v1':raise ValueError("invalid policy")
+    return data["revision"]
+def atomic(p,b):
+    with tempfile.NamedTemporaryFile(dir=p.parent,delete=False) as f:
+        os.fchmod(f.fileno(),0o644)
+        f.write(b);f.flush();os.fsync(f.fileno())
+    os.replace(f.name,p)
+assert site in ('dropo.fun','droponevedimka')
+target=Path('/var/lib/dropo-dns-policy/dropo-dns-v1.json')
+rev=inspect(raw)
+if target.exists() and inspect(target.read_bytes())>=rev and target.read_bytes()!=raw:
+    raise ValueError("revision not newer")
+config=(Path('/etc/nginx/sites-enabled')/site).resolve(strict=True)
+assert Path('/etc/nginx') in config.parents
+old=config.read_bytes()
+anchor=b'    location = /.well-known/dropo-regions-v1.json {'
+endpoint=b'    location = /.well-known/dropo-dns-v1.json { alias /var/lib/dropo-dns-policy/dropo-dns-v1.json; default_type application/json; add_header Cache-Control "no-store" always; }'
+if endpoint not in old:
+    assert setup and old.count(anchor)==1 and b'dropo-dns-v1.json' not in old
+    assert config.stat().st_mode & 0o777 == 0o644 and config.stat().st_uid==0
+    backup=Path(tempfile.mkdtemp(prefix="dropo-dns-policy-",dir="/var/backups"))
+    shutil.copy2(config,backup/config.name)
+    assert config.read_bytes()==old
+    atomic(config,old.replace(anchor,endpoint+b'\n'+anchor))
+    try:
+        subprocess.run(['nginx','-t'],check=True,capture_output=True)
+        subprocess.run(['systemctl','reload','nginx'],check=True)
+    except Exception:
+        atomic(config,old)
+        subprocess.run(['systemctl','reload','nginx'],check=True)
+        raise
+target.parent.mkdir(mode=0o755,exist_ok=True)
+atomic(target,raw)
+print(json.dumps({"revision":inspect(target.read_bytes()),"path":str(target)}))

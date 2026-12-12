@@ -21,6 +21,8 @@ function New-RecoveryOverlay([string]$Source, [string]$Work) {
     $utf8 = [Text.UTF8Encoding]::new($false)
     $staged = Join-Path $Work 'upstream'
     Copy-Item -LiteralPath $Source -Destination $staged -Recurse
+    . (Join-Path $PSScriptRoot 'dns-overlay.ps1')
+    Add-DropoDNSMemory $staged
     $patched = Join-Path $staged 'route/conn.go'
     (Get-Item -LiteralPath $patched).IsReadOnly = $false
     [IO.File]::WriteAllText($patched,$tcp+$tail,$utf8)

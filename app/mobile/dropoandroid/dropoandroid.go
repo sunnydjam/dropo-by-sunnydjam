@@ -3,10 +3,12 @@ package dropoandroid
 import (
 	"context"
 	core "dropocore"
+	"dropocore/dnsmemory"
 	"dropocore/regionmap"
 	"encoding/json"
 	"errors"
 	"net"
+	"os"
 	"sync"
 
 	"github.com/sagernet/sing-box/experimental/libbox"
@@ -26,7 +28,10 @@ func EnsureStarted(basePath, appVersion string) string {
 	androidRuntimeLifecycleMu.Lock()
 	defer androidRuntimeLifecycleMu.Unlock()
 	if stopRegionUpdates == nil && basePath != "" {
-		stopRegionUpdates = regionmap.Start(context.Background(), basePath)
+		_ = os.Setenv("DROPO_DNS_DIRECTORY", basePath)
+		stopRegions := regionmap.Start(context.Background(), basePath)
+		stopDNS := dnsmemory.Start(context.Background(), basePath)
+		stopRegionUpdates = func() { stopRegions(); stopDNS(); _ = os.Unsetenv("DROPO_DNS_DIRECTORY") }
 	}
 	result := core.EnsureStarted(basePath, appVersion)
 	var status struct {

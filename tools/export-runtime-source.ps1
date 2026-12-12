@@ -72,8 +72,11 @@ try {
         $inputStream = [IO.File]::OpenRead($Source); $outputStream = $entry.Open()
         try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose(); $inputStream.Dispose() }
     }
-    foreach ($file in @('go.mod','go.sum','runtime.lock.json','README.md','recovery-overlay.ps1','recovery.go.txt','domain-cache.go.txt','domain-cache_test.go.txt','recovery_test.go.txt')) {
+    foreach ($file in @('go.mod','go.sum','runtime.lock.json','README.md','recovery-overlay.ps1','recovery.go.txt','dns-overlay.ps1','dns-memory.go.txt','dns-memory_test.go.txt','domain-cache.go.txt','domain-cache_test.go.txt','recovery_test.go.txt')) {
         Add-SourceFile (Join-Path $moduleRoot $file) "build/tools/runtime-source/$file"
+    }
+    foreach ($f in 'catalog.json','policy.go') {
+        Add-SourceFile (Join-Path $repo "app/mobile/dropocore/dnsmemory/$f") "build/app/mobile/dropocore/dnsmemory/$f"
     }
     Add-SourceFile (Join-Path $repo 'version.json') 'build/version.json'
     Add-SourceFile (Join-Path $PSScriptRoot 'build-runtime-source.ps1') 'build/tools/build-runtime-source.ps1'

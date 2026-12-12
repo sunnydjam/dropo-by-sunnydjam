@@ -5,6 +5,7 @@ import (
 	"dropocore/aicatalog"
 	"dropocore/blockedlist"
 	"dropocore/catalog"
+	"dropocore/dnsmemory"
 	"dropocore/sourcehistory"
 	"encoding/json"
 	"fmt"
@@ -364,6 +365,10 @@ func Call(method, argsJSON string) string {
 		return encode(map[string]interface{}{"success": true, "revision": p.Revision})
 	}
 	args := decodeArgs(argsJSON)
+	if method == "NetworkMemory" {
+		dir := ResidentialCacheDirectory()
+		return encode(map[string]any{"success": true, "dns": dnsmemory.View(dir), "dnsOnly": true, "limits": map[string]int{}, "items": []any{}, "strategies": []any{}})
+	}
 	if method == "SearchBlockedCatalog" {
 		dir, _ := androidRuleDirectory.Load().(string)
 		mu.Lock()

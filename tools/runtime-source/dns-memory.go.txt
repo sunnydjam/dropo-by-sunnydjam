@@ -1,0 +1,532 @@
+package dns
+
+import (
+	"container/list"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/miekg/dns"
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/dns/dnsmemory"
+	"github.com/sagernet/sing-box/option"
+)
+
+// Only stock, authenticated resolvers on the encrypted selector participate.
+// Local/work DNS, bootstrap, FakeIP and the user's resolvers stay untouched.
+func newDropoMemory(r *Router, options option.DNSOptions) *dropoMemory {
+	good := map[string]bool{}
+	for _, s := range options.Servers {
+		if _, seen := good[s.Tag]; seen {
+			return nil
+		}
+		switch v := s.Options.(type) {
+		case *option.RemoteHTTPSDNSServerOptions:
+			name := map[string]string{"dns-remote-fi": "dropo.fun", "dns-remote": "dns.droponevedimka.ru"}[s.Tag]
+			good[s.Tag] = name != "" && v.Server == name && v.ServerPort == 443 && v.Path == "/dns-query" && v.Detour == "proxy" && v.TLS != nil && v.TLS.Enabled && !v.TLS.Insecure && v.TLS.ServerName == name
+		case *option.RemoteTLSDNSServerOptions:
+			good[s.Tag] = s.Tag == "dns-remote-lv" && v.Server == "lv1.dropo.fun" && v.ServerPort == 853 && v.Detour == "proxy" && v.TLS != nil && v.TLS.Enabled && !v.TLS.Insecure && v.TLS.ServerName == v.Server
+		}
+	}
+	if !good["dns-remote-fi"] || !good["dns-remote"] || !good["dns-remote-lv"] {
+		return nil
+	}
+	m := &dropoMemory{root: r.ctx, dir: os.Getenv("DROPO_DNS_DIRECTORY"), policy: dnsmemory.Builtin()}
+	var regions map[string]string
+	_ = json.Unmarshal([]byte(os.Getenv("DROPO_DNS_REGIONS")), &regions)
+	m.active = func() string {
+		if r.outbound == nil {
+			return ""
+		}
+		o, _ := r.outbound.Outbound("proxy")
+		for range 4 {
+			if o == nil {
+				return ""
+			}
+			group, ok := o.(adapter.OutboundGroup)
+			if !ok {
+				tag := o.Tag()
+				if region := regions[tag]; region == "fr" || region == "fi" {
+					return region + "/" + tag
+				}
+				if strings.HasPrefix(tag, "vpn-source-") {
+					return ""
+				}
+				for _, prefix := range []string{"vpn-dropo-individual-"} {
+					if id, ok := strings.CutPrefix(tag, prefix); ok {
+						if id == "free" || strings.HasPrefix(id, "free-") {
+							return "fr/" + tag
+						}
+						if id == "boost" || strings.HasPrefix(id, "boost-") {
+							return "fi/" + tag
+						}
+					}
+				}
+				return ""
+			}
+			o = group.Selected("tcp")
+		}
+		return ""
+	}
+	m.query = func(ctx context.Context, tag string, msg *dns.Msg) (*dns.Msg, error) {
+		t, ok := r.transport.Transport(tag)
+		if !ok {
+			return nil, errDropoDNS
+		}
+		return t.Exchange(adapter.ContextWithDNSTransportTag(adapter.WithContext(ctx, &adapter.InboundContext{}), tag), msg)
+	}
+	return m
+}
+
+var errDropoDNS = errors.New("protected DNS unavailable")
+
+const dropoCapacity = 4096
+
+type dropoKey struct {
+	name string
+	kind uint16
+}
+type dropoEntry struct {
+	key                           dropoKey
+	service                       string
+	msg                           *dns.Msg
+	expiry, stale, refresh, retry time.Time
+	uses                          int
+}
+type dropoPending struct {
+	done chan struct{}
+	msg  *dns.Msg
+	err  error
+}
+type dropoHealth struct {
+	fails int
+	until time.Time
+}
+type dropoMemory struct {
+	mu                                                                  sync.Mutex
+	root                                                                context.Context
+	dir                                                                 string
+	active                                                              func() string
+	query                                                               func(context.Context, string, *dns.Msg) (*dns.Msg, error)
+	policy                                                              *dnsmemory.Catalog
+	nextEmergency, nextCheck, nextStats                                 time.Time
+	scope                                                               string
+	life                                                                context.Context
+	cancel                                                              context.CancelFunc
+	entries                                                             map[dropoKey]*list.Element
+	lru                                                                 list.List
+	pending                                                             map[dropoKey]*dropoPending
+	health                                                              map[string]dropoHealth
+	hits, misses, stales, hedges, failed, refreshes, latency, completed uint64
+}
+
+func (m *dropoMemory) reset() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resetLocked("")
+}
+func (m *dropoMemory) resetLocked(scope string) {
+	if m.cancel != nil {
+		m.cancel()
+	}
+	m.life, m.cancel = context.WithCancel(m.root)
+	m.scope = scope
+	m.entries = make(map[dropoKey]*list.Element)
+	m.lru.Init()
+	m.health = map[string]dropoHealth{}
+	m.pending = map[dropoKey]*dropoPending{}
+	m.nextStats = time.Time{}
+	m.hits, m.misses, m.stales, m.hedges, m.failed, m.refreshes, m.latency, m.completed = 0, 0, 0, 0, 0, 0, 0, 0
+}
+func (m *dropoMemory) reload(now time.Time) {
+	if m.dir != "" && now.After(m.nextCheck) {
+		m.nextCheck = now.Add(15 * time.Second)
+		if c, e := dnsmemory.Verify(dnsmemory.Read(m.dir, dnsmemory.File)); e == nil && c.Revision > m.policy.Revision && c.Expires > now.Unix() {
+			m.policy = c
+			m.resetLocked("")
+		}
+	}
+	if m.policy.Expires != 0 && now.Unix() >= m.policy.Expires {
+		m.policy = dnsmemory.Builtin()
+		m.resetLocked("")
+	}
+}
+func (m *dropoMemory) eligible(tag string, msg *dns.Msg, o adapter.DNSQueryOptions) bool {
+	if m == nil || (tag != "dns-remote-fi" && tag != "dns-remote" && tag != "dns-remote-lv") || o.DisableCache || o.RewriteTTL != nil || o.ClientSubnet.IsValid() ||
+		msg.Opcode != dns.OpcodeQuery || msg.Response || msg.CheckingDisabled || !msg.RecursionDesired || len(msg.Answer) > 0 || len(msg.Extra) > 0 && (msg.IsEdns0() == nil || len(msg.IsEdns0().Option) > 0) {
+		return false
+	}
+	q := msg.Question[0]
+	if q.Qclass != dns.ClassINET || q.Qtype != dns.TypeA && q.Qtype != dns.TypeAAAA {
+		return false
+	}
+	if m.active() == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reload(time.Now())
+	_, ok := m.policy.Match(strings.ToLower(strings.TrimSuffix(q.Name, ".")))
+	return ok
+}
+func dropoReply(msg, answer *dns.Msg, expiry time.Time) *dns.Msg {
+	r := answer.Copy()
+	r.Id = msg.Id
+	r.Question[0] = msg.Question[0]
+	if !expiry.IsZero() {
+		left := max(0, int(time.Until(expiry)/time.Second))
+		for _, record := range r.Answer {
+			record.Header().Ttl = min(record.Header().Ttl, uint32(left))
+		}
+		if left == 0 {
+			r.AuthenticatedData = false
+		}
+	}
+	return r
+}
+func (m *dropoMemory) exchange(ctx context.Context, msg *dns.Msg) (*dns.Msg, error) {
+	q := msg.Question[0]
+	key := dropoKey{strings.ToLower(strings.TrimSuffix(q.Name, ".")), q.Qtype}
+	now := time.Now()
+	m.mu.Lock()
+	scope := m.active()
+	rule, ok := m.policy.Match(key.name)
+	if !ok || scope == "" || ctx.Err() != nil || m.root.Err() != nil {
+		m.mu.Unlock()
+		return nil, errDropoDNS
+	}
+	if m.scope != scope {
+		m.resetLocked(scope)
+	}
+	life := m.life
+	var old *dropoEntry
+	if el := m.entries[key]; el != nil {
+		old = el.Value.(*dropoEntry)
+		if now.Before(old.retry) && old.msg == nil {
+			m.mu.Unlock()
+			return nil, errDropoDNS
+		}
+		if old.msg != nil && now.Before(old.expiry) {
+			m.hits++
+			old.uses++
+			m.lru.MoveToFront(el)
+			// Only refresh hot names, on real demand. Never keep idle applications awake.
+			if rule.Prefetch && old.uses >= 2 && now.After(old.refresh) && now.After(old.retry) && m.pending[key] == nil && len(m.pending) < 8 {
+				m.refreshes++
+				old.retry = now.Add(10 * time.Second)
+				m.launch(key, rule, scope, life, msg, old, true)
+			}
+			reply := dropoReply(msg, old.msg, old.expiry)
+			m.report(now)
+			m.mu.Unlock()
+			return reply, nil
+		}
+		if now.Before(old.retry) && now.Before(old.stale) {
+			m.stales++
+			answer := dropoReply(msg, old.msg, old.expiry)
+			m.mu.Unlock()
+			return answer, nil
+		}
+	}
+	p := m.pending[key]
+	if p == nil {
+		if len(m.pending) >= 128 {
+			m.mu.Unlock()
+			return nil, errDropoDNS
+		}
+		m.misses++
+		p = m.launch(key, rule, scope, life, msg, old, false)
+	}
+	m.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-life.Done():
+		return nil, errDropoDNS
+	case <-p.done:
+		if p.err != nil || life.Err() != nil || ctx.Err() != nil || scope != m.active() {
+			return nil, errDropoDNS
+		}
+		return dropoReply(msg, p.msg, time.Time{}), nil
+	}
+}
+func (m *dropoMemory) put(e *dropoEntry) {
+	if el := m.entries[e.key]; el != nil {
+		m.lru.Remove(el)
+	}
+	m.entries[e.key] = m.lru.PushFront(e)
+	if len(m.entries) > dropoCapacity {
+		el := m.lru.Back()
+		delete(m.entries, el.Value.(*dropoEntry).key)
+		m.lru.Remove(el)
+	}
+}
+func (m *dropoMemory) launch(k dropoKey, rule dnsmemory.Rule, scope string, life context.Context, msg *dns.Msg, old *dropoEntry, bg bool) *dropoPending {
+	p := &dropoPending{done: make(chan struct{})}
+	m.pending[k] = p
+	msg = msg.Copy()
+	go func() {
+		start := time.Now()
+		answer, ttl, err := m.race(life, scope, msg)
+		now := time.Now()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		defer close(p.done)
+		if life.Err() != nil || scope != m.active() || life != m.life {
+			p.err = errDropoDNS
+			if m.pending[k] == p {
+				delete(m.pending, k)
+			}
+			return
+		}
+		delete(m.pending, k)
+		m.latency += uint64(now.Sub(start).Milliseconds())
+		m.completed++
+		if err == nil {
+			// An authoritative negative or TTL zero always retires the old answer.
+			if el := m.entries[k]; el != nil {
+				delete(m.entries, k)
+				m.lru.Remove(el)
+			}
+			if ttl > 0 {
+				d := time.Duration(ttl) * time.Second
+				m.put(&dropoEntry{key: k, service: rule.Service, msg: answer, expiry: now.Add(d), refresh: now.Add(d * 4 / 5), stale: now.Add(d + time.Duration(rule.Stale)*time.Second)})
+			}
+			p.msg = answer
+		} else {
+			m.failed++
+			if m.dir != "" && now.After(m.nextEmergency) {
+				m.nextEmergency = now.Add(15 * time.Minute)
+				go func() { _ = dnsmemory.Save(m.dir, dnsmemory.File+".wake", []byte("retry")) }()
+			}
+			if m.nextCheck.After(now.Add(5 * time.Second)) {
+				m.nextCheck = now.Add(5 * time.Second)
+			}
+			p.err = err
+			if old != nil && old.msg != nil && now.Before(old.stale) {
+				old.retry = now.Add(3 * time.Second)
+				if !bg {
+					m.stales++
+					p.msg = dropoReply(msg, old.msg, old.expiry)
+					p.err = nil
+				}
+			} else if a := m.snapshot(k, scope, msg, now); a != nil {
+				m.stales++
+				p.msg = a
+				p.err = nil
+			} else {
+				m.put(&dropoEntry{key: k, retry: now.Add(2 * time.Second)})
+			}
+		}
+		m.report(now)
+	}()
+	return p
+}
+func (m *dropoMemory) snapshot(k dropoKey, scope string, msg *dns.Msg, now time.Time) *dns.Msg {
+	for _, v := range m.policy.Records {
+		if v.Host != k.name || v.Region != scope[:2] || now.Unix() >= v.Until {
+			continue
+		}
+		a := new(dns.Msg).SetReply(msg)
+		a.RecursionAvailable = true
+		for _, raw := range v.IPs {
+			ip, err := netip.ParseAddr(raw)
+			if err != nil || !dnsmemory.Public(ip) {
+				continue
+			}
+			hdr := dns.RR_Header{Name: msg.Question[0].Name, Rrtype: k.kind, Class: dns.ClassINET}
+			if k.kind == dns.TypeA && ip.Is4() {
+				a.Answer = append(a.Answer, &dns.A{Hdr: hdr, A: ip.AsSlice()})
+			}
+			if k.kind == dns.TypeAAAA && ip.Is6() {
+				a.Answer = append(a.Answer, &dns.AAAA{Hdr: hdr, AAAA: ip.AsSlice()})
+			}
+		}
+		if len(a.Answer) > 0 {
+			return a
+		}
+	}
+	return nil
+}
+
+// Only a matching, complete response can win. Never retain an unrelated
+// additional record, a private address or a response for a different type.
+func dropoValid(query, reply *dns.Msg) (uint32, bool) {
+	if reply == nil || !reply.Response || reply.Truncated || reply.Opcode != dns.OpcodeQuery || len(reply.Question) != 1 || len(reply.Answer) > 64 ||
+		(reply.Rcode != dns.RcodeSuccess && reply.Rcode != dns.RcodeNameError) {
+		return 0, false
+	}
+	q, r := query.Question[0], reply.Question[0]
+	if q.Qtype != r.Qtype || q.Qclass != r.Qclass || !strings.EqualFold(q.Name, r.Name) {
+		return 0, false
+	}
+	ttl := uint32(3600)
+	positive := false
+	owner := q.Name
+	for _, rr := range reply.Answer {
+		if !strings.EqualFold(owner, rr.Header().Name) || rr.Header().Class != dns.ClassINET {
+			return 0, false
+		}
+		ttl = min(ttl, rr.Header().Ttl)
+		var ip netip.Addr
+		switch v := rr.(type) {
+		case *dns.CNAME:
+			if positive {
+				return 0, false
+			}
+			owner = v.Target
+			continue
+		case *dns.A:
+			ip, _ = netip.AddrFromSlice(v.A.To4())
+		case *dns.AAAA:
+			ip, _ = netip.AddrFromSlice(v.AAAA)
+		default:
+			return 0, false
+		}
+		if rr.Header().Rrtype != q.Qtype || !dnsmemory.Public(ip) {
+			return 0, false
+		}
+		positive = true
+	}
+	if positive && reply.Rcode != dns.RcodeSuccess {
+		return 0, false
+	}
+	if !positive || reply.Rcode != dns.RcodeSuccess {
+		return 0, true
+	}
+	reply.Ns = nil
+	reply.Extra = nil
+	return ttl, true
+}
+func (m *dropoMemory) race(life context.Context, scope string, msg *dns.Msg) (*dns.Msg, uint32, error) {
+	ctx, cancel := context.WithTimeout(life, 1500*time.Millisecond)
+	defer cancel()
+	order := []string{"dns-remote-fi", "dns-remote-lv", "dns-remote"}
+	if strings.HasPrefix(scope, "fr/") {
+		order[0], order[1] = order[1], order[0]
+	}
+	m.mu.Lock()
+	var ready []string
+	for _, tag := range order {
+		if !time.Now().Before(m.health[tag].until) {
+			ready = append(ready, tag)
+		}
+	}
+	m.mu.Unlock()
+	if len(ready) == 0 {
+		ready = order[:1]
+	}
+	type result struct {
+		tag    string
+		answer *dns.Msg
+		ttl    uint32
+	}
+	ch := make(chan result, 3)
+	launched, finished := 0, 0
+	outstanding := map[string]bool{}
+	start := time.Now()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for finished < len(ready) {
+		select {
+		case <-ctx.Done():
+			m.mu.Lock()
+			if life == m.life && life.Err() == nil {
+				for t := range outstanding {
+					m.failedServer(t)
+				}
+			}
+			m.mu.Unlock()
+			return nil, 0, errDropoDNS
+		case <-timer.C:
+			if launched >= len(ready) {
+				continue
+			}
+			tag := ready[launched]
+			launched++
+			outstanding[tag] = true
+			if launched < len(ready) {
+				timer.Reset(time.Until(start.Add([]time.Duration{0, 250 * time.Millisecond, 750 * time.Millisecond}[launched])))
+			}
+			if launched > 1 {
+				m.mu.Lock()
+				if m.life == life {
+					m.hedges++
+				}
+				m.mu.Unlock()
+			}
+			go func() {
+				if ctx.Err() != nil || m.active() != scope {
+					return
+				}
+				query := msg.Copy()
+				a, err := m.query(ctx, tag, query)
+				ttl, ok := dropoValid(msg, a)
+				if err != nil || !ok {
+					a = nil
+				}
+				ch <- result{tag, a, ttl}
+			}()
+		case res := <-ch:
+			finished++
+			delete(outstanding, res.tag)
+			m.mu.Lock()
+			if life != m.life || ctx.Err() != nil {
+				m.mu.Unlock()
+				return nil, 0, errDropoDNS
+			}
+
+			if res.answer != nil {
+				// A serially slow first hop should not delay every subsequent lookup.
+				if time.Since(start) >= 250*time.Millisecond && outstanding[ready[0]] {
+					m.failedServer(ready[0])
+				}
+				delete(m.health, res.tag)
+				m.mu.Unlock()
+				return res.answer, res.ttl, nil
+			}
+			m.failedServer(res.tag)
+			m.mu.Unlock()
+			if launched < len(ready) && launched == finished {
+				timer.Reset(0)
+			}
+		}
+	}
+	return nil, 0, errDropoDNS
+}
+
+// Export aggregates only. The UI never receives a user's DNS history.
+func (m *dropoMemory) report(now time.Time) {
+	if m.dir == "" || now.Before(m.nextStats) {
+		return
+	}
+	m.nextStats = now.Add(10 * time.Second)
+	services := map[string]int{}
+	count := 0
+	for _, el := range m.entries {
+		e := el.Value.(*dropoEntry)
+		if e.msg != nil && now.Before(e.stale) {
+			services[e.service]++
+			count++
+		}
+	}
+	data, _ := json.Marshal(map[string]any{"at": now.Unix(), "region": m.scope[:2], "size": count, "revision": m.policy.Revision, "hits": m.hits, "misses": m.misses, "stale": m.stales, "hedges": m.hedges, "failures": m.failed, "refreshes": m.refreshes, "averageMs": m.latency / max(1, m.completed), "services": services})
+	go func() { _ = dnsmemory.Save(m.dir, dnsmemory.Status, data) }()
+}
+
+func (m *dropoMemory) failedServer(tag string) {
+	h := m.health[tag]
+	h.fails++
+	if h.fails >= 3 {
+		h.until = time.Now().Add(30 * time.Second)
+	}
+	m.health[tag] = h
+}

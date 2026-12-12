@@ -572,6 +572,46 @@ class _NetworkMemoryPageState extends State<_NetworkMemoryPage> {
     if (error.isNotEmpty) return Text(error);
     final data = snapshot;
     if (data == null) return const LinearProgressIndicator();
+    final dns = data['dns'];
+    final stats = dns is Map ? dns : null;
+    final services = stats?['services'];
+    final section = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Память DNS', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        const Text(
+          'Адреса хранятся в памяти до окончания срока DNS. Если серверы не отвечают, для известных сервисов возможен резерв до 5 минут. При смене сети или выхода кеш сбрасывается.',
+        ),
+        const SizedBox(height: 8),
+        if (stats == null)
+          const Text('Статистика появится после защищённых DNS-запросов.'),
+        if (stats != null) ...[
+          Text(
+            "Последний замер · ${stats['region'] == 'fr' ? 'Франция' : 'Финляндия'} · ${stats['size']} записей",
+          ),
+          Text(
+            "Из кеша ${stats['hits']} · По сети ${stats['misses']} · Из резерва ${stats['stale']}",
+          ),
+          Text(
+            "Среднее время по сети ${stats['averageMs']} мс · Дополнительные запросы ${stats['hedges']}",
+          ),
+          Text(
+            "Фоновые обновления ${stats['refreshes']} · Ошибки ${stats['failures']} · Каталог ${stats['revision']}",
+          ),
+          if (services is Map)
+            for (final entry in services.entries)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.dns_outlined),
+                title: Text(entry.key.toString()),
+                trailing: Text(entry.value.toString()),
+              ),
+        ],
+      ],
+    );
+    if (data['dnsOnly'] == true) return section;
     final limits = data['limits'] as Map;
     final items = (data['items'] as List).whereType<Map>();
     final strategies = (data['strategies'] as List).whereType<Map>();
@@ -601,6 +641,8 @@ class _NetworkMemoryPageState extends State<_NetworkMemoryPage> {
         const Text(
           'При обновлении списка доменов быстрые результаты сопоставления в оперативной памяти пересчитываются. История посещений на диск не записывается.',
         ),
+        const Divider(),
+        section,
         const Divider(),
         if (items.isEmpty && strategies.isEmpty && source == null)
           const Text('Для этой сети записей пока нет'),

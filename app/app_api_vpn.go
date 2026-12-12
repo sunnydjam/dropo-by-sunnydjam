@@ -579,8 +579,9 @@ func (a *App) startVPN(expectedIntent uint64) map[string]interface{} {
 			_ = clearRecoverySnapshot(a.storage.GetResourcesPath())
 		}
 	}
+	cmd.Env = append(os.Environ(), "DROPO_DNS_DIRECTORY="+a.dataPath, "DROPO_DNS_REGIONS="+a.dnsRegions())
 	if recovery != nil {
-		cmd.Env = append(os.Environ(), "DROPO_RECOVERY_SESSION="+recovery.token)
+		cmd.Env = append(cmd.Env, "DROPO_RECOVERY_SESSION="+recovery.token)
 		defer func() {
 			if !startupSucceeded {
 				_ = recovery.setEnabled(false)

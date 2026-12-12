@@ -199,7 +199,17 @@ Copy-Item -LiteralPath (Join-Path $bridgeDirectory 'go.mod') -Destination $modfi
 Copy-Item -LiteralPath (Join-Path $bridgeDirectory 'go.sum') -Destination (Join-Path $modfileDirectory 'dropoandroid.sum')
 Push-Location $bridgeDirectory
 try {
-    & $GoCommand mod edit "-modfile=$modfilePath" "-replace=github.com/xtls/xray-core=$stagedModule" "-replace=dropocore=$(Join-Path $repositoryRoot 'app/mobile/dropocore')"
+    $dnsLock=Get-Content (Join-Path $repositoryRoot 'tools/runtime-source/runtime.lock.json') -Raw | ConvertFrom-Json
+    $dnsVersion=$dnsLock.components.singbox.version
+    $dnsSource=& $GoCommand mod download -json "github.com/sagernet/sing-box@$dnsVersion" | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $dnsSource.Sum -cne $dnsLock.components.singbox.moduleSum) {throw 'Unexpected sing-box checksum'}
+    $stagedDNS=Join-Path $modfileDirectory 'sg'
+    Copy-Item -LiteralPath $dnsSource.Dir -Recurse -Destination $stagedDNS
+    $dnsRecipe=Join-Path $repositoryRoot 'tools/runtime-source/dns-overlay.ps1'
+    Assert-OverlaySHA256 -Path $dnsRecipe -Expected $dnsLock.files.'dns-overlay.ps1' -Label 'DNS staging script'
+    . $dnsRecipe
+    Add-DropoDNSMemory $stagedDNS
+    & $GoCommand mod edit "-modfile=$modfilePath" "-replace=github.com/sagernet/sing-box=$stagedDNS" "-replace=github.com/xtls/xray-core=$stagedModule" "-replace=dropocore=$(Join-Path $repositoryRoot 'app/mobile/dropocore')"
     if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare the isolated Android XHTTP modfile.' }
 } finally { Pop-Location }
 
@@ -217,7 +227,7 @@ foreach ($source in Get-ChildItem -LiteralPath $bridgeDirectory -File | Where-Ob
 }
 Push-Location $bindingDirectory
 try {
-    & $GoCommand mod edit "-replace=github.com/xtls/xray-core=$stagedModule" "-replace=dropocore=$(Join-Path $repositoryRoot 'app/mobile/dropocore')"
+    & $GoCommand mod edit "-replace=github.com/sagernet/sing-box=$stagedDNS" "-replace=github.com/xtls/xray-core=$stagedModule" "-replace=dropocore=$(Join-Path $repositoryRoot 'app/mobile/dropocore')"
     if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare the isolated Android gomobile binding module.' }
 } finally { Pop-Location }
 if ($overlayPath.Contains('"') -or $modfilePath.Contains('"')) { throw 'Android XHTTP output path contains an unsupported quote.' }

@@ -12,6 +12,9 @@ The outbound check requires the actual destination name or TLS server name
 for a temporary match on shared addresses. Its regression test, the source
 additions and the preparation script are hash-locked and accompany
 the GPL runtime in the corresponding source archive.
+The shared DNS overlay adds an in-process regional resolver pool, a bounded
+cache and signature-checked emergency snapshots for managed DNS routes.
+See docs/architecture/DNS_MEMORY.md for scope, timings and operator controls.
 The sing-box feature tags match the reviewed official Windows binary.
 
 `runtime.lock.json` pins the upstream module checksums, complete go.mod/go.sum

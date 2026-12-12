@@ -4,11 +4,16 @@
   "files": {
     "recovery.go.txt": "578a342e98c62aceb5390753e277104f0ee7d89d6e567ae64cc7506b2aa846fe",
     "domain-cache.go.txt": "966b56042c2f136f2873ca56f651d0f9f28397f74eb37a80cb23cbe25d91be2f",
-    "recovery-overlay.ps1": "4c78fd56cb6cddb9c74ea6087d31d5f5f72440aa9dff2ec809f0228a59800509",
+    "recovery-overlay.ps1": "ca68be3a87907a5a69d70a887de334c306a1e93478fd2982460139a6f579ba3c",
     "recovery_test.go.txt": "7a3ec74dd958a084dd699bce9054a1732ec21ca60439063938d820b7ce1d3ef5",
     "go.mod": "b8dfba52ad1e0b7d02212a995b1bbff89a12df3a9e204e72b5edff26bedff898",
     "go.sum": "d0269add65426f86cb2b5f1fda03ee873eb2ce764be8ba495d9de8c889cae9b6",
-    "domain-cache_test.go.txt": "83e8bf21fa06d650539dc1e235bc9194894c58011a525a07c8e24397c9b99315"
+    "domain-cache_test.go.txt": "83e8bf21fa06d650539dc1e235bc9194894c58011a525a07c8e24397c9b99315",
+    "dns-overlay.ps1": "f35f1f696fdf2454a77b12a397564aec57328b89cf92685aa7244df719c104ee",
+    "dns-memory.go.txt": "d8357a63f71cde9292abc2ad5f6519f3a58da06a3e9eacf8e5552b0a00d8e0f7",
+    "dns-memory_test.go.txt": "4f0cfb680760e9c43f83430d31d408eb46ceb07fbeaa29267a2d38e4d121c0b6",
+    "policy.go": "93d501943d23b8efb40ea705344d1124a3d734b65f99329817b927c8445bdd18",
+    "catalog.json": "010c10a93e99181f58d47b68f746ae60749346de7b5b1f379828505b654aabd6"
   },
   "components": {
     "singbox": {
@@ -20,8 +25,10 @@
       "ldflags": "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=1.14.9",
       "destination": "dependencies/sing-box-v1.14.9/windows-amd64/sing-box-1.14.9-windows-amd64/sing-box.exe",
       "originalExecutableSha256": "3b05bed4dcbfcaf2cea3de786486d8bcc0354582b104a31db67c3a7c27ff9b2c",
-      "executableSha256": "10c5aecbe17a87dfee4cf810dc84deabea6c12f1748f4324241db22c6776d647",
-      "previousExecutableSha256": []
+      "executableSha256": "477ff1040359bd1d524301f936593112a38142eb308b96bf1f8d5f7ea00dc7a9",
+      "previousExecutableSha256": [
+        "10c5aecbe17a87dfee4cf810dc84deabea6c12f1748f4324241db22c6776d647"
+      ]
     },
     "xray": {
       "module": "github.com/xtls/xray-core",

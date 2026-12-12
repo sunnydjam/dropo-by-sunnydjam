@@ -1,0 +1,100 @@
+{
+  "purpose": "dropo-dns-v1",
+  "revision": 1,
+  "rules": [
+    {
+      "service": "Discord",
+      "stale": 300,
+      "prefetch": true,
+      "domains": [
+        "discord.com",
+        "discord.gg",
+        "discordapp.com",
+        "discordapp.net",
+        "discord.media",
+        "discord.gift"
+      ]
+    },
+    {
+      "service": "YouTube",
+      "stale": 300,
+      "prefetch": true,
+      "domains": [
+        "youtube.com",
+        "youtu.be",
+        "ytimg.com",
+        "yt3.ggpht.com",
+        "youtubei.googleapis.com",
+        "youtube-nocookie.com"
+      ]
+    },
+    {
+      "service": "Video",
+      "stale": 30,
+      "prefetch": true,
+      "domains": [
+        "googlevideo.com"
+      ]
+    },
+    {
+      "service": "Telegram",
+      "stale": 300,
+      "prefetch": true,
+      "domains": [
+        "telegram.org",
+        "telegram.me",
+        "t.me",
+        "telegra.ph",
+        "tdesktop.com",
+        "telesco.pe"
+      ]
+    },
+    {
+      "service": "Telegram Web",
+      "stale": 60,
+      "prefetch": true,
+      "domains": [
+        "web.telegram.org"
+      ]
+    },
+    {
+      "service": "AI",
+      "stale": 60,
+      "prefetch": true,
+      "domains": [
+        "openai.com",
+        "chatgpt.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "anthropic.com",
+        "claude.ai",
+        "claude.com",
+        "gemini.google.com",
+        "generativelanguage.googleapis.com",
+        "aistudio.google.com",
+        "perplexity.ai",
+        "grok.com"
+      ]
+    },
+    {
+      "service": "Other",
+      "stale": 60,
+      "prefetch": true,
+      "domains": [
+        "steampowered.com",
+        "steamcommunity.com",
+        "steamstatic.com",
+        "twitch.tv",
+        "ttvnw.net",
+        "instagram.com",
+        "facebook.com",
+        "twitter.com",
+        "x.com",
+        "whatsapp.com",
+        "signal.org",
+        "spotify.com",
+        "reddit.com"
+      ]
+    }
+  ]
+}

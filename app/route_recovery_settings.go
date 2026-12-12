@@ -1,6 +1,7 @@
 package main
 
 import (
+	"dropocore/dnsmemory"
 	"dropocore/sourcehistory"
 	"encoding/json"
 	"errors"
@@ -278,6 +279,7 @@ func (a *App) NetworkMemory() map[string]any {
 			}
 		}
 	}
+	view["dns"] = dnsmemory.View(a.dataPath)
 	view["limits"] = map[string]int{"domainHours": int(recoveryHard / time.Hour), "recheckHours": int(recoverySoft / time.Hour), "strategyHours": int(routeProbeCacheTTL / time.Hour), "domains": recoveryLimit, "networks": recoveryNetworkLimit, "sourceNetworks": sourcehistory.NetworkLimit}
 	if network != vpnSourceNetworkKey() {
 		return recoveryFailure(errors.New("Сеть изменилась. Обновляем список маршрутов."))
