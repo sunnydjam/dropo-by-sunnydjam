@@ -235,11 +235,7 @@ func (protectedXHTTPDialer) Dial(ctx context.Context, _ xnet.Address, destinatio
 			return tracked, nil
 		}}
 		if host := destination.Address.Domain(); network == "tcp" && ownedprofile.MoscowHostname(host) {
-			ips, err := resolver.LookupEndpoint(dialCtx, host)
-			if err != nil || !session.physicalCurrent(generation) {
-				return nil, errors.New("Android protected DNS unavailable")
-			}
-			conn, err := dnspolicy.DialEndpoint(dialCtx, ips, strconv.Itoa(int(destination.Port)), dialer.DialContext)
+			conn, err := resolver.DialHost(dialCtx, host, strconv.Itoa(int(destination.Port)), dialer.DialContext)
 			if err != nil {
 				return nil, errors.New("Android XHTTP physical connection failed")
 			}

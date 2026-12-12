@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -32,6 +33,9 @@ func (r Resolver) LookupEndpoint(parent context.Context, host string) ([]netip.A
 	for i := 0; i < 2; i++ {
 		select {
 		case <-ctx.Done():
+			if len(v6)+len(v4) > 0 {
+				return append(v6, v4...), nil
+			}
 			return nil, ctx.Err()
 		case <-wait:
 			return append(v6, v4...), nil
@@ -42,7 +46,8 @@ func (r Resolver) LookupEndpoint(parent context.Context, host string) ([]netip.A
 				v4 = res.ips
 			}
 			if len(res.ips) > 0 && i == 0 {
-				wait = time.After(250 * time.Millisecond)
+				// TUN exclusions need both families, even when one DNS response is slow.
+				wait = time.After(1250 * time.Millisecond)
 			}
 		}
 	}
@@ -52,72 +57,83 @@ func (r Resolver) LookupEndpoint(parent context.Context, host string) ([]netip.A
 	return append(v6, v4...), nil
 }
 
-// DialEndpoint races only TCP handshakes, never user requests. The losing
-// socket is closed even when cancellation races with successful connection.
+// DialHost starts both DNS queries immediately. A late answer remains useful
+// until a connection wins. No application payload is ever raced.
+func (r Resolver) DialHost(parent context.Context, host, port string, dial DialContext) (net.Conn, error) {
+	r.DualStackBootstrap = true
+	return dialFamilies(parent, port, dial, func(ctx context.Context, v6 bool) []netip.Addr {
+		q := dnsmessage.TypeA
+		if v6 {
+			q = dnsmessage.TypeAAAA
+		}
+		ips, _ := r.lookupType(ctx, host, q)
+		return ips
+	})
+}
+
+// DialEndpoint uses addresses already resolved by the physical network.
 func DialEndpoint(parent context.Context, ips []netip.Addr, port string, dial DialContext) (net.Conn, error) {
+	return dialFamilies(parent, port, dial, func(context.Context, bool) []netip.Addr { return ips })
+}
+
+func dialFamilies(parent context.Context, port string, dial DialContext, resolve func(context.Context, bool) []netip.Addr) (net.Conn, error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	var v6, v4 []netip.Addr
-	for _, ip := range ips {
-		if !Public(ip) || ip.Is4In6() {
-			continue
-		}
-		if ip.Is6() {
-			v6 = append(v6, ip)
-		} else {
-			v4 = append(v4, ip.Unmap())
-		}
-	}
 	type result struct {
 		conn net.Conn
 		err  error
 	}
-	done := make(chan result)
-	start := func(addresses []netip.Addr) {
+	results := make(chan result)
+	v6Failed := make(chan struct{})
+	// Start the grace period when the first DNS reply arrives. DNS latency
+	// should not consume the TCP fallback budget.
+	firstReply := sync.OnceValue(func() time.Time { return time.Now().Add(250 * time.Millisecond) })
+	for _, v6 := range []bool{true, false} {
 		go func() {
-			var c net.Conn
-			var err error
-			for _, ip := range addresses {
+			ips := resolve(ctx, v6)
+			deadline := firstReply()
+			if !v6 {
+				timer := time.NewTimer(time.Until(deadline))
+				defer timer.Stop()
+				select {
+				case <-ctx.Done():
+					return
+				case <-v6Failed:
+				case <-timer.C:
+				}
+			}
+			var conn net.Conn
+			err := errors.New("no public VPN endpoint")
+			for _, ip := range ips {
 				if ctx.Err() != nil {
 					return
 				}
-				c, err = dial(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+				if ip.Is6() != v6 || ip.Is4In6() || !Public(ip) {
+					continue
+				}
+				conn, err = dial(ctx, "tcp", net.JoinHostPort(ip.String(), port))
 				if err == nil {
 					break
 				}
 			}
+			if v6 && err != nil {
+				close(v6Failed)
+			}
 			select {
-			case done <- result{c, err}:
+			case results <- result{conn, err}:
 			case <-ctx.Done():
-				if c != nil {
-					c.Close()
+				if conn != nil {
+					conn.Close()
 				}
 			}
 		}()
 	}
-	var delay <-chan time.Time
-	pending := 0
-	if len(v6) > 0 {
-		start(v6)
-		pending++
-		if len(v4) > 0 {
-			delay = time.After(250 * time.Millisecond)
-		}
-	} else if len(v4) > 0 {
-		start(v4)
-		pending++
-	}
-	last := errors.New("no public VPN endpoint")
-	for pending > 0 {
+	var last error
+	for range 2 {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-delay:
-			start(v4)
-			pending++
-			delay = nil
-		case r := <-done:
-			pending--
+		case r := <-results:
 			if r.err == nil {
 				if parent.Err() != nil {
 					r.conn.Close()
@@ -126,11 +142,6 @@ func DialEndpoint(parent context.Context, ips []netip.Addr, port string, dial Di
 				return r.conn, nil
 			}
 			last = r.err
-			if delay != nil {
-				start(v4)
-				pending++
-				delay = nil
-			}
 		}
 	}
 	return nil, last
