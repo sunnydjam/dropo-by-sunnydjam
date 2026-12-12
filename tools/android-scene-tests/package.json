@@ -2,7 +2,16 @@
   "name": "dropo-android-scene-tests",
   "private": true,
   "version": "1.0.0",
-  "scripts": { "test": "node --test scene.test.cjs" },
-  "devDependencies": { "playwright": "1.62.1" },
-  "engines": { "node": ">=20" }
+  "scripts": {
+    "test": "node --test scene.test.cjs",
+    "build:engine": "node build-engine.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.65.1",
+    "three": "0.187.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
 }

@@ -11,6 +11,7 @@ internal object CoreCallExecutionPolicy {
         "RefreshVPNSources",
         "RunClientQuickCheck",
         "RunClientQuickCheckReadOnly",
+        "PrepareAndroidSupport",
         "CheckForUpdates",
     )
 

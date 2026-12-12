@@ -72,8 +72,8 @@ function Get-ContainingFunctionName($Node) {
 }
 $expectedEndpointConsumers = @{
     'Build-Application' = '$AccountEndpoint'
-    'Build-AndroidApplication' = '$AccountEndpoint'
-    'Get-DropoAndroidBundleBuildArguments' = '$Endpoint'
+    'Build-AndroidApplication' = '$AccountEndpoint -Android'
+    'Get-DropoAndroidBundleBuildArguments' = '$Endpoint -Android'
 }
 if ($argumentCalls.Count -ne $expectedEndpointConsumers.Count) {
     throw 'Unexpected build endpoint consumer; Windows, Android APK and Play AAB must each receive it once.'
@@ -114,7 +114,7 @@ foreach ($case in $platformFixtures) {
         -not $assignments[0].Extent.Text.Contains('-Endpoint $AccountEndpoint')) {
         throw 'Play bundle must forward the same normalized public endpoint into its argument helper.'
     }
-    foreach ($AccountEndpoint in @('', 'https://accounts.example.com')) {
+    foreach ($AccountEndpoint in @('', 'https://accounts.example.com', 'https://dropo.fun')) {
         $androidBuildMode = $case.Mode
         foreach ($assignment in $assignments) { . ([ScriptBlock]::Create($assignment.Extent.Text)) }
         $arguments = Get-Variable -Name $case.Arguments.TrimStart('$') -ValueOnly
@@ -126,9 +126,13 @@ foreach ($case in $platformFixtures) {
             throw "Endpoint define count incorrect for $($case.Function)/$($case.Mode)."
         }
         if ($AccountEndpoint) {
+            $expectedEndpoint = $AccountEndpoint
+            if ($AccountEndpoint -ceq 'https://dropo.fun' -and $case.Function -cne 'Build-Application') {
+                $expectedEndpoint = 'https://api.droponevedimka.ru'
+            }
             $index = $endpointIndexes[0]
             if ($index -lt 1 -or $arguments[$index - 1] -cne '--dart-define' -or
-                $arguments[$index] -cne "DROPO_ACCOUNT_ENDPOINT=$AccountEndpoint") {
+                $arguments[$index] -cne "DROPO_ACCOUNT_ENDPOINT=$expectedEndpoint") {
                 throw "Endpoint not passed as one normalized Dart value for $($case.Function)/$($case.Mode)."
             }
         }

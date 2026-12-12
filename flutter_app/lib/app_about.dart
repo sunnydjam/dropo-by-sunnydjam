@@ -198,7 +198,7 @@ class _AboutLink extends StatelessWidget {
     contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
     minVerticalPadding: 8,
     mouseCursor: SystemMouseCursors.click,
-    leading: Icon(icon, color: const Color(0xFF84DBC0), size: 22),
+    leading: Icon(icon, color: _atlasMint, size: 22),
     title: Text(label),
     subtitle: detail == null ? null : Text(detail!),
     trailing: const Icon(Icons.open_in_new, size: 16),

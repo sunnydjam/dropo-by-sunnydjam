@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _ServicesBridge extends MockCoreBridge {
-  bool connected = false, failWrite = false, failRead = false;
+  bool connected = true, failWrite = false, failRead = false;
   int routeWrites = 0, disconnects = 0;
   String savedPolicy = 'auto';
   String? liveMethod;
@@ -136,6 +136,7 @@ Future<void> _pump(
   _ServicesBridge bridge, {
   Size size = const Size(390, 844),
   double scale = 1,
+  PageStorageBucket? pageStorage,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -153,22 +154,33 @@ Future<void> _pump(
         ),
         child: child!,
       ),
-      home: DropoHomePage(bridge: bridge),
+      home: pageStorage == null
+          ? DropoHomePage(bridge: bridge)
+          : PageStorage(
+              bucket: pageStorage,
+              child: DropoHomePage(
+                key: const PageStorageKey('android-home-scroll'),
+                bridge: bridge,
+              ),
+            ),
     ),
   );
   await tester.pumpAndSettle();
 }
 
 Future<void> _tap(WidgetTester tester, String key) async {
-  final target = find.byKey(ValueKey(key));
+  final target = find.byKey(
+    key.startsWith('service-domains-')
+        ? PageStorageKey<String>(key)
+        : ValueKey(key),
+  );
   await tester.ensureVisible(target);
   await tester.pumpAndSettle();
   await tester.tap(target);
   await tester.pumpAndSettle();
 }
 
-Future<void> _open(WidgetTester tester) =>
-    _tap(tester, 'toggle-home-route-services');
+Future<void> _open(WidgetTester tester) => _tap(tester, 'routing-tab-apps');
 
 Future<void> _search(WidgetTester tester, String query) async {
   final input = find.byKey(const ValueKey('service-search'));
@@ -194,12 +206,35 @@ void main() {
   setUp(() => debugMobileShellOverride = true);
   tearDown(() => debugMobileShellOverride = null);
 
+  testWidgets('opening service domains after scrolling uses its own state', (
+    tester,
+  ) async {
+    final storage = PageStorageBucket();
+    await _pump(tester, _ServicesBridge(), pageStorage: storage);
+    final row = find.byKey(const ValueKey('home-service-row-youtube'));
+    final context = tester.element(row);
+    expect(PageStorage.of(context), same(storage));
+    storage.writeState(context, 280.0);
+
+    await _tap(tester, 'home-service-row-youtube');
+    expect(tester.takeException(), isNull);
+
+    await _tap(tester, 'service-domains-youtube');
+    expect(find.text('youtube.example.test'), findsOneWidget);
+    await _tap(tester, 'service-domains-youtube');
+    expect(find.text('youtube.example.test'), findsNothing);
+    await _tap(tester, 'service-domains-youtube');
+    expect(find.text('youtube.example.test'), findsOneWidget);
+    expect(storage.readState(context), isA<double>());
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('home disclosure uses quick rows and searches the full catalog', (
     tester,
   ) async {
     final bridge = _ServicesBridge();
     await _pump(tester, bridge);
-    expect(find.byKey(const ValueKey('service-search')), findsNothing);
+    expect(find.byKey(const ValueKey('service-search')), findsOneWidget);
     expect(find.byKey(const ValueKey('nav-services')), findsNothing);
     await _open(tester);
     expect(find.text('Закреплённые 3'), findsOneWidget);
@@ -245,13 +280,10 @@ void main() {
       await _tap(tester, 'home-service-row-youtube');
       await _tap(tester, 'service-route-youtube-vpn');
       expect(bridge.savedPolicy, 'vpn');
-      await _tap(tester, 'home-routing-all-vpn');
-      expect(
-        find.byKey(const ValueKey('toggle-home-route-services')),
-        findsNothing,
-      );
+      await _tap(tester, 'routing-mode-toggle');
+      expect(find.byKey(const ValueKey('routing-tab-apps')), findsNothing);
       expect(find.byKey(const ValueKey('service-search')), findsNothing);
-      await _tap(tester, 'home-routing-selected');
+      await _tap(tester, 'routing-mode-toggle');
       expect(find.byKey(const ValueKey('service-search')), findsOneWidget);
       expect(bridge.savedPolicy, 'vpn');
       expect(bridge.routeWrites, 1);
@@ -349,11 +381,11 @@ void main() {
     );
   });
 
-  testWidgets('disclosure preserves the planet position and size', (
+  testWidgets('switching catalog tabs preserves the planet position and size', (
     tester,
   ) async {
     await _pump(tester, _ServicesBridge());
-    final disclosure = find.byKey(const ValueKey('toggle-home-route-services'));
+    final disclosure = find.byKey(const ValueKey('routing-tab-domains'));
     await tester.ensureVisible(disclosure);
     await tester.pumpAndSettle();
     final planet = find.byKey(const ValueKey('atlas-planet'));
@@ -531,37 +563,29 @@ void main() {
       await _pump(tester, bridge, size: const Size(1200, 900));
       expect(find.byKey(const ValueKey('nav-services')), findsNothing);
       expect(
-        find.byKey(const ValueKey('home-routing-selected')),
+        find.byKey(const ValueKey('routing-mode-toggle')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const ValueKey('home-routing-all-vpn')),
-        findsOneWidget,
-      );
-      expect(find.text('Подключиться'), findsOneWidget);
+      expect(find.byKey(const ValueKey('planet-connected')), findsOneWidget);
       await _open(tester);
       await _tap(tester, 'home-service-row-youtube');
       await _tap(tester, 'service-route-youtube-vpn');
       await _tap(tester, 'nav-settings');
       expect(find.byKey(const ValueKey('link-service-settings')), findsNothing);
-      expect(
-        find.byKey(const ValueKey('toggle-home-route-services')),
-        findsNothing,
-      );
+      expect(find.byKey(const ValueKey('routing-tab-apps')), findsNothing);
       await _tap(tester, 'link-advanced');
       expect(find.text('Режим маршрутизации'), findsNothing);
       expect(find.text('Скрывать RU-трафик от провайдера'), findsNothing);
       expect(find.byKey(const ValueKey('link-service-settings')), findsNothing);
       await _tap(tester, 'nav-home');
+      await _open(tester);
       expect(find.byKey(const ValueKey('service-search')), findsOneWidget);
-      await _tap(tester, 'home-routing-all-vpn');
-      expect(
-        find.byKey(const ValueKey('toggle-home-route-services')),
-        findsNothing,
-      );
+      await _tap(tester, 'routing-mode-toggle');
+      expect(find.byKey(const ValueKey('routing-tab-apps')), findsNothing);
       expect(find.byKey(const ValueKey('service-search')), findsNothing);
       expect(bridge.policies, {'youtube': 'vpn'});
-      await _tap(tester, 'home-routing-selected');
+      await _tap(tester, 'routing-mode-toggle');
+      await _open(tester);
       expect(find.byKey(const ValueKey('service-search')), findsOneWidget);
       expect(bridge.policies, {'youtube': 'vpn'});
       expect(bridge.routeWrites, 1);

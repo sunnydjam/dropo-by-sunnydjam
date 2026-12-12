@@ -3,6 +3,7 @@ package dropocore
 import (
 	"crypto/sha256"
 	"dropocore/aicatalog"
+	"dropocore/blockedlist"
 	"dropocore/catalog"
 	"dropocore/sourcehistory"
 	"encoding/json"
@@ -48,6 +49,10 @@ type coreState struct {
 	preparedSources          []androidSourceCandidate
 	sourceSession            int64
 	activeSourceID           string
+	sourcePhase              string
+	sourceSwitchID           int64
+	sourceSwitchLabel        string
+	sourceOrder              []string
 	sourceResponses          map[string]androidSourceResponse
 	sourceWorkCancelled      bool
 	runtimeInitialized       bool
@@ -61,6 +66,7 @@ type coreState struct {
 	ServiceUpdatedAt         string                           `json:"serviceUpdatedAt"`
 	WireGuards               []wireGuardConfig                `json:"wireguards"`
 	RoutePolicies            map[string]string                `json:"routePolicies,omitempty"`
+	Personal                 androidPersonalRouting           `json:"personalRouting,omitempty"`
 	CustomVPNServices        []aicatalog.CustomService        `json:"customVPNServices,omitempty"`
 	HomeRouteServices        []string                         `json:"homeRouteServices,omitempty"`
 	AdaptiveCache            map[string]androidAdaptiveRecord `json:"adaptiveCache,omitempty"`
@@ -253,6 +259,10 @@ func applyServiceStateLocked(state, message, errText string) map[string]interfac
 		current.sourcesRevision++
 	}
 	if state != "connected" {
+		current.sourcePhase = ""
+		current.sourceOrder = nil
+		current.sourceSwitchID = 0
+		current.sourceSwitchLabel = ""
 		current.adaptiveActive = nil
 		current.sourceSession = 0
 		current.activeSourceID = ""
@@ -336,6 +346,8 @@ func normalizeServiceState(state string) string {
 	}
 }
 
+var androidBlockedIndex blockedlist.Index
+
 func Call(method, argsJSON string) string {
 	if method == "ValidateManagedCatalog" {
 		args := decodeArgs(argsJSON)
@@ -352,6 +364,13 @@ func Call(method, argsJSON string) string {
 		return encode(map[string]interface{}{"success": true, "revision": p.Revision})
 	}
 	args := decodeArgs(argsJSON)
+	if method == "SearchBlockedCatalog" {
+		dir, _ := androidRuleDirectory.Load().(string)
+		mu.Lock()
+		personal := current.Personal.Addresses
+		mu.Unlock()
+		return encode(androidBlockedIndex.Search(dir, stringArg(args, 0, ""), personal))
+	}
 	if method == "GetPublicVPNProviders" {
 		return androidPublicProviders()
 	}
@@ -360,6 +379,9 @@ func Call(method, argsJSON string) string {
 	}
 	if method == "RunClientQuickCheck" {
 		return runAndroidClientQuickCheck()
+	}
+	if method == "PrepareAndroidSupport" {
+		return prepareAndroidSupport(stringArg(args, 0, "dev"), intArg(args, 1, 0))
 	}
 	if method == "RunClientQuickCheckReadOnly" {
 		return runAndroidClientQuickCheckMode(true)
@@ -460,7 +482,9 @@ func Call(method, argsJSON string) string {
 		return encode(map[string]interface{}{"success": false, "error": "Profiles are not editable on Android yet"})
 	case "GetRoutingMode":
 		return encode(map[string]interface{}{"success": true, "mode": current.Config.RoutingMode})
-	case "SetRoutingMode", "SetAndroidRoutePolicy", "SetFreeAccessServiceMethod", "SetCustomVPNService":
+	case "GetApplicationBindings":
+		return encode(current.Personal.bindings())
+	case "SetPersonalAddress", "SetApplicationBinding", "SetRoutingMode", "SetAndroidRoutePolicy", "SetFreeAccessServiceMethod", "SetCustomVPNService":
 		return setAndroidRoutingLocked(method, args)
 	case "GetNetworkMode":
 		return encode(map[string]interface{}{"success": true, "mode": current.Config.NetworkMode})
@@ -836,8 +860,9 @@ func statusLocked() map[string]interface{} {
 			"installed": "sing-box libbox " + current.Version.SingboxVersion,
 			"sizeMB":    0,
 		},
-		"version":     current.Version,
-		"vpnResponse": androidSourceResponseLocked(current.activeSourceID),
+		"version":            current.Version,
+		"vpnResponse":        androidSourceResponseLocked(current.activeSourceID),
+		"sourceVerification": current.sourcePhase, "routeSwitchId": current.sourceSwitchID, "routeSwitchLabel": current.sourceSwitchLabel,
 	}
 }
 

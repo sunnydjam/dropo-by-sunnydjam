@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"dropocore/regionmap"
 	"embed"
 	"flag"
 	"log"
@@ -40,6 +41,9 @@ func main() {
 	}
 
 	appInstance = NewApp()
+	if err := appInstance.migrateTemporarySessionLogs(); err != nil {
+		log.Printf("could not migrate all legacy session logs: %v", err)
+	}
 	if err := appInstance.openLogFile(); err != nil {
 		log.Printf("failed to open session log: %v", err)
 	}
@@ -50,6 +54,8 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	stopAddresses := regionmap.Start(ctx, appInstance.dataPath)
+	defer stopAddresses()
 	appInstance.startup(ctx)
 
 	bridgeToken, err := ensureBridgeToken(appInstance.dataPath)

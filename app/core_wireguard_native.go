@@ -23,7 +23,7 @@ import (
 // Version variables - injected via ldflags at build time
 var (
 	// WireGuard version - bundled with the application
-	WireGuardVersion = "0.5.3"
+	WireGuardVersion = "1.1.1"
 
 	// Wintun version (TUN driver for Windows)
 	WintunVersion = "0.14.1"

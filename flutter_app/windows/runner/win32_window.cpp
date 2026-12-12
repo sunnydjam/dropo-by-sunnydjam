@@ -1,5 +1,6 @@
 #include "win32_window.h"
 
+#include <cstdlib>
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
@@ -31,6 +32,7 @@ constexpr const wchar_t kWindowPlacementRegKey[] = L"Software\\DropoVPN\\Window"
 constexpr const wchar_t kWindowPlacementRegValue[] = L"NormalPlacementV1";
 
 namespace geometry = dropo::window_geometry;
+constexpr DWORD kWindowStyle = WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX;
 
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
@@ -73,16 +75,6 @@ bool ReadPlacement(geometry::SavedPlacement* saved) {
          geometry::ValidPlacement(*saved);
 }
 
-RECT ClampToMonitorWorkArea(const RECT& rect) {
-  MONITORINFO info{sizeof(info)};
-  const HMONITOR monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
-  if (!GetMonitorInfo(monitor, &info)) {
-    return rect;
-  }
-  return ToNativeRect(geometry::ClampToWorkArea(ToGeometryRect(rect),
-                                               ToGeometryRect(info.rcWork)));
-}
-
 RECT ClientWindowBounds(int left, int top, int width, int height, UINT dpi) {
   RECT frame{0, 0, geometry::ScaleForDpi(width, dpi),
              geometry::ScaleForDpi(height, dpi)};
@@ -90,13 +82,28 @@ RECT ClientWindowBounds(int left, int top, int width, int height, UINT dpi) {
   const auto adjust_for_dpi = reinterpret_cast<AdjustForDpi>(GetProcAddress(
       GetModuleHandleW(L"user32.dll"), "AdjustWindowRectExForDpi"));
   if (adjust_for_dpi != nullptr) {
-    adjust_for_dpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    adjust_for_dpi(&frame, kWindowStyle, FALSE, 0, dpi);
   } else {
     // Compatibility with Windows versions predating the per-monitor API.
-    AdjustWindowRectEx(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0);
+    AdjustWindowRectEx(&frame, kWindowStyle, FALSE, 0);
   }
   return {left, top, left + frame.right - frame.left,
           top + frame.bottom - frame.top};
+}
+
+geometry::AspectLimits WindowLimits(const RECT& work, UINT dpi) {
+  const RECT frame = ClientWindowBounds(0, 0, 0, 0, dpi);
+  return geometry::ClientLimits(work.right - work.left, work.bottom - work.top,
+                                frame.right, frame.bottom, dpi);
+}
+
+RECT ClampToMonitorWorkArea(RECT rect) {
+  MONITORINFO info{sizeof(info)};
+  const HMONITOR monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+  if (!GetMonitorInfo(monitor, &info)) return rect;
+  const auto limits = WindowLimits(info.rcWork, MonitorDpi(monitor));
+  rect = ToNativeRect(geometry::ResizeClient(ToGeometryRect(rect), limits, false, false, false));
+  return ToNativeRect(geometry::ClampToWorkArea(ToGeometryRect(rect), ToGeometryRect(info.rcWork)));
 }
 
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
@@ -214,7 +221,7 @@ bool Win32Window::Create(const std::wstring& title,
   bounds = ClampToMonitorWorkArea(bounds);
 
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+      window_class, title.c_str(), kWindowStyle,
       bounds.left, bounds.top, bounds.right - bounds.left,
       bounds.bottom - bounds.top,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
@@ -268,6 +275,55 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       return 0;
 
+    case WM_GETMINMAXINFO: {
+      const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO info{sizeof(info)};
+      if (!GetMonitorInfo(monitor, &info)) break;
+      auto* tracking = reinterpret_cast<MINMAXINFO*>(lparam);
+      const auto limits = WindowLimits(info.rcWork, MonitorDpi(monitor));
+      tracking->ptMinTrackSize = {4 * limits.minimum + limits.frame_x, 3 * limits.minimum + limits.frame_y};
+      tracking->ptMaxTrackSize = {4 * limits.maximum + limits.frame_x, 3 * limits.maximum + limits.frame_y};
+      return 0;
+    }
+    case WM_SIZING: {
+      auto* proposed = reinterpret_cast<RECT*>(lparam);
+      MONITORINFO info{sizeof(info)};
+      const auto monitor = MonitorFromRect(proposed, MONITOR_DEFAULTTONEAREST);
+      if (!GetMonitorInfo(monitor, &info)) break;
+      const bool left = wparam == WMSZ_LEFT || wparam == WMSZ_TOPLEFT || wparam == WMSZ_BOTTOMLEFT;
+      const bool top = wparam == WMSZ_TOP || wparam == WMSZ_TOPLEFT || wparam == WMSZ_TOPRIGHT;
+      RECT current{};
+      GetWindowRect(hwnd, &current);
+      const bool corner = wparam == WMSZ_TOPLEFT || wparam == WMSZ_TOPRIGHT ||
+                          wparam == WMSZ_BOTTOMLEFT || wparam == WMSZ_BOTTOMRIGHT;
+      const bool vertical = wparam == WMSZ_TOP || wparam == WMSZ_BOTTOM ||
+          (corner && 4 * std::abs((proposed->bottom - proposed->top) - (current.bottom - current.top)) >
+                     3 * std::abs((proposed->right - proposed->left) - (current.right - current.left)));
+      *proposed = ToNativeRect(geometry::ResizeClient(ToGeometryRect(*proposed),
+          WindowLimits(info.rcWork, MonitorDpi(monitor)), vertical, left, top));
+      return TRUE;
+    }
+    case WM_WINDOWPOSCHANGING: {
+      auto* pos = reinterpret_cast<WINDOWPOS*>(lparam);
+      if ((pos->flags & SWP_NOSIZE) || IsIconic(hwnd) || pos->cx <= 0 || pos->cy <= 0) break;
+      RECT current{};
+      if (!GetWindowRect(hwnd, &current)) break;
+      RECT next = current;
+      if (!(pos->flags & SWP_NOMOVE)) { next.left = pos->x; next.top = pos->y; }
+      next.right = next.left + pos->cx;
+      next.bottom = next.top + pos->cy;
+      const auto monitor = MonitorFromRect(&next, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO info{sizeof(info)};
+      if (!GetMonitorInfo(monitor, &info)) break;
+      const auto fitted = geometry::ResizeClient(ToGeometryRect(next),
+          WindowLimits(info.rcWork, MonitorDpi(monitor)), pos->cx == current.right - current.left, false, false);
+      pos->cx = fitted.right - fitted.left;
+      pos->cy = fitted.bottom - fitted.top;
+      break;
+    }
+    case WM_SYSCOMMAND:
+      if ((wparam & 0xfff0) == SC_MAXIMIZE) return 0;
+      break;
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
       const RECT bounds = ClampToMonitorWorkArea(*newRectSize);
@@ -304,7 +360,8 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_ACTIVATE:
-      if (child_content_ != nullptr) {
+      if (child_content_ != nullptr && LOWORD(wparam) != WA_INACTIVE &&
+          HIWORD(wparam) == 0) {
         SetFocus(child_content_);
       }
       return 0;

@@ -20,6 +20,9 @@ func (a *App) GetVPNSources() map[string]interface{} {
 	running, now := a.isVPNRunning() && !a.vpnStopping.Load(), time.Now()
 	views := publicVPNSources(profile.VPNSources)
 	confirmedActive := ""
+	a.vpnSourceMonitorMu.Lock()
+	order := slices.Clone(a.vpnSourceRankedTags)
+	a.vpnSourceMonitorMu.Unlock()
 	for i, group := range windowsSourceGroups(profile.VPNSources) {
 		view := views[i]
 		owner := group[0]
@@ -27,6 +30,7 @@ func (a *App) GetVPNSources() map[string]interface{} {
 		response := a.vpnSourceResponseSnapshot(ownerTag, running, now)
 		confirmed := false
 		ingresses := make(map[string]vpnResponse, len(group))
+		rows := map[string]map[string]any{}
 		for _, source := range group {
 			tag := "vpn-source-" + source.ID
 			sample := a.vpnSourceResponseSnapshot(tag, running, now)
@@ -35,10 +39,13 @@ func (a *App) GetVPNSources() map[string]interface{} {
 				ingress = "residential-xhttp"
 			}
 			if ownedprofile.IsMoscowCandidate(source.PublicCatalogID) {
-				ingress = "moscow-" + ingress
+				ingress = ownedprofile.CandidateIngress(owner.PublicCatalogID, source.PublicCatalogID)
 			}
 			if ingress != "" {
-				ingresses[ingress] = sample
+				rows[tag] = map[string]any{"id": source.ID, "ingress": ingress, "ipv6": ownedprofile.RegionalIPv6ID(source.PublicCatalogID), "active": active == tag && sample.State == "ok", "response": sample}
+				if previous, exists := ingresses[ingress]; !exists || previous.State != "ok" || (sample.State == "ok" && active == tag) {
+					ingresses[ingress] = sample
+				}
 			}
 			if response.State != "ok" && sample.State == "ok" {
 				response = sample
@@ -50,6 +57,13 @@ func (a *App) GetVPNSources() map[string]interface{} {
 		}
 		if len(ingresses) > 0 {
 			view["ingress_responses"] = ingresses
+			var queue []map[string]any
+			for _, tag := range order {
+				if row, ok := rows[tag]; ok {
+					queue = append(queue, row)
+				}
+			}
+			view["route_queue"] = queue
 		}
 		view["active"], view["response"] = confirmed, response
 	}
@@ -181,7 +195,7 @@ func (a *App) SetManagedIngress(id, ingress string) map[string]interface{} {
 			source := &profile.VPNSources[index]
 			if ownedprofile.ValidIngress(source.PublicCatalogID, ingress) && !source.Disabled && !ownedSourceExpired(*source) {
 				if ingress != "" && !slices.ContainsFunc(profile.VPNSources, func(route VPNSource) bool {
-					return sameWindowsOwnedFamily(route.PublicCatalogID, source.PublicCatalogID) && windowsRouteIngress(route.PublicCatalogID) == ingress && !route.Disabled && !ownedSourceExpired(route)
+					return sameWindowsOwnedFamily(route.PublicCatalogID, source.PublicCatalogID) && ownedprofile.PrefersRoute(source.PublicCatalogID, ingress, route.PublicCatalogID, windowsRouteIngress(route.PublicCatalogID)) && !route.Disabled && !ownedSourceExpired(route)
 				}) {
 					return fmt.Errorf("Этот вход сейчас недоступен.")
 				}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"dropocore/blockedlist"
+	"dropocore/sourceplan"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +17,9 @@ import (
 
 // App is the main application struct that holds all state and dependencies.
 type App struct {
+	quitOnce               sync.Once
+	quitStatus             TelegramProxyStatusInfo
+	startupDone            chan struct{}
 	ctx                    context.Context
 	cmd                    *exec.Cmd
 	cmdDone                chan error
@@ -43,11 +48,15 @@ type App struct {
 	tempLogPath            string
 	logFile                *os.File
 	logFileMu              sync.Mutex
+	logBytes               int64
+	logRetryAt             time.Time
+	supportBusy            atomic.Bool
 	storage                *Storage                 // Unified storage for all settings
 	configBuilder          *ConfigBuilderForStorage // Config builder for storage
 	settingsPolicyMu       sync.Mutex               // Serializes transactional service-policy changes and reconnects.
 	vpnLifecycleMu         sync.Mutex               // Serializes Start/Stop and internal reconnect transactions.
 	vpnIntentMu            sync.Mutex               // Serializes publication and coalescing of public Start/Stop commands.
+	endpointLookupCancel   context.CancelFunc       // Guarded by vpnIntentMu during the serialized start.
 	sourcePrepareCancel    context.CancelFunc       // Guarded by vpnIntentMu; cancels pre-commit subscription work.
 	activeStartIntent      uint64                   // Public Start generation currently waiting or running; guarded by vpnIntentMu.
 	desiredConnected       atomic.Bool              // User intent; internal reconnects must never clear it.
@@ -66,6 +75,7 @@ type App struct {
 	byeDPI                 *ByeDPIManager          // Free access (DPI-bypass) process manager
 	trafficEngine          *NativeTrafficManager
 	protectedRouter        windowsProtectedRouter
+	recovery               atomic.Pointer[routeRecovery]
 	tgwsproxy              *TgWsProxyManager  // Telegram MTProto-over-WebSocket proxy sidecar
 	xrayBridge             *XrayBridgeManager // Xray bridge for VLESS xhttp profiles
 	lastRouteProbe         map[string]routeProbeServiceResult
@@ -76,6 +86,8 @@ type App struct {
 	routeStrategyJobs      chan routeStrategyMaintenanceJob
 	routeStrategyLoop      atomic.Bool
 	routeStrategySession   atomic.Uint64
+	routeStrategyCtx       context.Context
+	routeStrategyCancel    context.CancelFunc
 	routeStrategyCommitMu  sync.Mutex
 	// routeStrategy* keep per-service background searches unhurried and in order.
 	// Pending jobs are coalesced and completed searches use a cooldown, so a
@@ -86,6 +98,7 @@ type App struct {
 	transparentReselectionDone  bool
 	serviceStrategyCacheMu      sync.Mutex
 	serviceEngineComposeMu      sync.Mutex
+	applicationIndex            blockedlist.Index
 	blockedCatalogMu            sync.Mutex
 	blockedCatalogPath          string
 	blockedCatalogValue         blockedCatalog
@@ -102,7 +115,12 @@ type App struct {
 	vpnSourceMonitorMu          sync.Mutex
 	vpnSourceSelectionMu        sync.Mutex
 	vpnSourceRankedTags         []string
-	vpnSourceDirectRanked       bool
+	managedPlan                 *sourceplan.Plan
+	vpnSourceRecovering         bool
+	vpnSourceLastNetwork        string
+	vpnSourceOffline            bool
+	vpnSourceSwitchID           int64
+	vpnSourceSwitchLabel        string
 	vpnSourceMonitorCancel      context.CancelFunc
 	vpnSourceMonitorGeneration  uint64
 	vpnSourceActive             string
@@ -142,10 +160,19 @@ func NewApp() *App {
 
 // startup is called when the app starts.
 func (a *App) startup(ctx context.Context) {
+	a.mu.Lock()
+	if a.isShuttingDown() {
+		a.mu.Unlock()
+		return
+	}
 	a.ctx = ctx
+	done := make(chan struct{})
+	a.startupDone = done
+	a.mu.Unlock()
 
 	// Perform heavy initialization in goroutine to not block UI
 	go func() {
+		defer close(done)
 		startedAt := time.Now()
 		busyID := a.beginBusy("Инициализация приложения...")
 		defer a.endBusy(busyID)
@@ -177,6 +204,14 @@ func (a *App) startup(ctx context.Context) {
 			return
 		}
 
+		if runtime.GOOS == "windows" && a.storage != nil {
+			if err := clearRecoverySnapshot(a.storage.GetResourcesPath()); err != nil {
+				a.writeLog(err.Error())
+			}
+			a.recoverWindowsProtectedRouter()
+			go a.monitorWindowsProtectedRouter()
+		}
+
 		// Initialize Native WireGuard Manager
 		a.updateBusy(busyID, "Проверка WireGuard...")
 		a.initNativeWireGuard()
@@ -197,12 +232,6 @@ func (a *App) startup(ctx context.Context) {
 		if a.isShuttingDown() {
 			return
 		}
-		if runtime.GOOS == "windows" && a.storage != nil && !a.storage.GetAppSettings().DisableProtectedRouting {
-			if err := a.startWindowsProtectedRouter(); err != nil {
-				a.writeLog("[ProtectedRouting] " + err.Error())
-			}
-		}
-
 		// Initialize traffic stats
 		a.updateBusy(busyID, "Загрузка статистики...")
 		a.initTrafficStats()
@@ -355,43 +384,8 @@ func (a *App) restoreVPNOnStartup() {
 
 // shutdown is called when the app is closing
 func (a *App) shutdown(ctx context.Context) {
-	a.requestShutdown()
-	// Stop sing-box
-	a.Stop()
-	a.protectedRouter.stop()
-
-	// Stop WireGuard health check and all tunnels
-	if a.nativeWG != nil {
-		a.writeLog("Stopping WireGuard health check...")
-		a.nativeWG.StopHealthCheck()
-		a.writeLog("Stopping all Native WireGuard tunnels...")
-		a.nativeWG.StopAllTunnels()
-	}
-
-	// Stop free access (ByeDPI) process
-	if a.byeDPI != nil {
-		a.byeDPI.Stop()
-	}
-	if a.trafficEngine != nil {
-		a.trafficEngine.Stop()
-	}
-	if a.tgwsproxy != nil {
-		a.tgwsproxy.Stop()
-	}
-	if a.xrayBridge != nil {
-		a.xrayBridge.Stop()
-	}
-	a.cleanupDropoRuntimeResidue("shutdown")
-	closeManagedProcessJob(a.writeLog)
-
+	a.PrepareQuit()
 	a.closeLogFile()
-
-	// Save traffic stats
-	if a.trafficStats != nil {
-		a.trafficStats.Save()
-	}
-
-	// Storage auto-saves on every change, no need to save here
 }
 
 // initStorage initializes the unified storage

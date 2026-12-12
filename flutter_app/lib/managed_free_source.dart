@@ -55,6 +55,16 @@ class ManagedFreeSourceClient {
         debugPrint(
           'Dropo capability request failed (${_safeAccountFailure(error)})',
         );
+        if (requireIndividual &&
+            error is AccountApiException &&
+            error.status >= 500 &&
+            error.status < 600) {
+          return {
+            'success': false,
+            'code': 'profile_service_unavailable',
+            'error': 'Сервис выдачи Dropo Free временно недоступен. Попробуйте позже.',
+          };
+        }
         /* Older compatible service: retain its shared Free endpoint. */
       }
       if (capabilities['individualVPNProfilesAvailable'] == true) {

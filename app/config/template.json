@@ -8,7 +8,8 @@
       {
         "type": "https",
         "tag": "dns-remote",
-        "server": "109.120.152.117",
+        "server": "dns.droponevedimka.ru",
+        "domain_resolver": {"server": "dns-local", "strategy": "ipv4_only"},
         "server_port": 443,
         "path": "/dns-query",
         "tls": {"enabled": true, "server_name": "dns.droponevedimka.ru"}
@@ -16,7 +17,8 @@
       {
         "type": "https",
         "tag": "dns-direct",
-        "server": "109.120.152.117",
+        "server": "dns.droponevedimka.ru",
+        "domain_resolver": {"server": "dns-local", "strategy": "ipv4_only"},
         "server_port": 443,
         "path": "/dns-query",
         "tls": {"enabled": true, "server_name": "dns.droponevedimka.ru"}

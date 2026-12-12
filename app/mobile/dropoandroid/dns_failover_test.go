@@ -107,6 +107,7 @@ func TestPinnedRuntimeDNSFailsOverOnTLSFailureAndSERVFAIL(t *testing.T) {
 			continue
 		}
 		server["server"] = "127.0.0.1"
+		delete(server, "domain_resolver")
 		tlsOptions := server["tls"].(map[string]interface{})
 		tlsOptions["server_name"] = "127.0.0.1"
 		tlsOptions["certificate"] = []string{certificate}

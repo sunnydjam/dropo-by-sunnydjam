@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"dropocore/regionmap"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -20,19 +21,19 @@ import (
 )
 
 const Hostname = "dns.droponevedimka.ru"
-const BootstrapIPv4 = "109.120.152.117"
-const legacyBootstrapIPv4 = "193.233.88.97"
+const previousBootstrapIPv4 = "193.233.88.97"
+const legacyBootstrapIPv4 = "109.120.152.117"
 const QueryPath = "/dns-query"
 const FinlandHostname = "dropo.fun"
-const FinlandIPv4 = "77.42.65.119"
+const FinlandIPv4 = regionmap.Finland
 const LatviaHostname = "lv1.dropo.fun"
-const LatviaIPv4 = "62.72.20.9"
+const LatviaIPv4 = regionmap.France
 
 var errNameNotFound = errors.New("public DNS name does not exist")
 
 type Endpoint struct {
 	Hostname string   `json:"hostname"`
-	IPv4     []string `json:"ipCandidates"`
+	IPv4     []string `json:"ipCandidates,omitempty"`
 	Port     int      `json:"port"`
 	Path     string   `json:"path"`
 }
@@ -44,9 +45,9 @@ type Policy struct {
 
 func Default() Policy {
 	return Policy{Version: 1, PrivacyMode: "encrypted", Resolvers: []Endpoint{
-		{Hostname: Hostname, IPv4: []string{BootstrapIPv4}, Port: 443, Path: QueryPath},
-		{Hostname: FinlandHostname, IPv4: []string{FinlandIPv4}, Port: 443, Path: QueryPath},
-		{Hostname: LatviaHostname, IPv4: []string{LatviaIPv4}, Port: 853},
+		{Hostname: Hostname, Port: 443, Path: QueryPath},
+		{Hostname: FinlandHostname, Port: 443, Path: QueryPath},
+		{Hostname: LatviaHostname, Port: 853},
 	}}
 }
 func (p Policy) Validate() error {
@@ -60,17 +61,17 @@ func (p Policy) Validate() error {
 				return errors.New("untrusted primary DNS transport")
 			}
 		case FinlandHostname:
-			if e.Port != 443 || e.Path != QueryPath || len(e.IPv4) != 1 || e.IPv4[0] != FinlandIPv4 {
+			if e.Port != 443 || e.Path != QueryPath || len(e.IPv4) > 1 || (len(e.IPv4) == 1 && e.IPv4[0] != FinlandIPv4 && e.IPv4[0] != regionmap.Current().Finland) {
 				return errors.New("untrusted Finnish DNS endpoint")
 			}
 		case LatviaHostname:
-			if e.Port != 853 || e.Path != "" || len(e.IPv4) != 1 || e.IPv4[0] != LatviaIPv4 {
+			if e.Port != 853 || e.Path != "" || len(e.IPv4) > 1 || (len(e.IPv4) == 1 && e.IPv4[0] != LatviaIPv4 && e.IPv4[0] != regionmap.Current().France) {
 				return errors.New("untrusted Latvian DNS endpoint")
 			}
 		default:
 			return errors.New("untrusted DNS endpoint")
 		}
-		if len(e.IPv4) < 1 || len(e.IPv4) > 8 {
+		if len(e.IPv4) > 8 {
 			return errors.New("untrusted DNS endpoint")
 		}
 		for _, raw := range e.IPv4 {
@@ -95,24 +96,35 @@ func Public(ip netip.Addr) bool {
 	return true
 }
 
-// Server pins only the connection address. TLS always verifies the DNS hostname.
+// Only the infrastructure hostname uses the local bootstrap resolver.
+// User DNS queries still go through authenticated DoH.
 func Server(tag string, throughVPN bool) map[string]interface{} {
-	result := map[string]interface{}{"type": "https", "tag": tag, "server": BootstrapIPv4, "server_port": 443, "path": QueryPath, "tls": map[string]interface{}{"enabled": true, "server_name": Hostname}}
+	result := map[string]interface{}{"type": "https", "tag": tag, "server": Hostname, "server_port": 443, "path": QueryPath, "tls": map[string]interface{}{"enabled": true, "server_name": Hostname}}
+	SetDomainResolver(result)
 	if throughVPN {
 		result["detour"] = "proxy"
 	}
 	return result
 }
 
+func SetDomainResolver(server map[string]any) {
+	server["domain_resolver"] = map[string]any{"server": "dns-local", "strategy": "ipv4_only"}
+}
+
 type DialContext func(context.Context, string, string) (net.Conn, error)
 type Resolver struct {
-	Policy Policy
-	Dial   DialContext
+	DualStackBootstrap bool
+	Policy             Policy
+	Dial               DialContext
 	// TLS is supplied only for private test CAs. InsecureSkipVerify is rejected.
 	TLS *tls.Config
 }
 
 func (r Resolver) Lookup(ctx context.Context, host string) ([]netip.Addr, error) {
+	return r.lookupType(ctx, host, dnsmessage.TypeA)
+}
+
+func (r Resolver) lookupType(ctx context.Context, host string, qtype dnsmessage.Type) ([]netip.Addr, error) {
 	if err := r.Policy.Validate(); err != nil {
 		return nil, err
 	}
@@ -132,29 +144,33 @@ func (r Resolver) Lookup(ctx context.Context, host string) ([]netip.Addr, error)
 			return nil, errors.New("local hostname needs local resolver")
 		}
 	}
-	query := dnsmessage.Message{Header: dnsmessage.Header{ID: 0, RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	query := dnsmessage.Message{Header: dnsmessage.Header{ID: 0, RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: name, Type: qtype, Class: dnsmessage.ClassINET}}}
 	wire, err := query.Pack()
 	if err != nil {
 		return nil, errors.New("DNS encoding failed")
 	}
 	remaining := 0
 	for _, endpoint := range r.Policy.Resolvers {
-		remaining += len(endpoint.IPv4)
+		remaining += max(1, len(endpoint.IPv4))
 	}
 	for _, endpoint := range r.Policy.Resolvers {
-		for _, ip := range endpoint.IPv4 {
+		addresses := endpoint.IPv4
+		if len(addresses) == 0 {
+			addresses = []string{endpoint.Hostname}
+		}
+		for _, ip := range addresses {
 			timeout := 2 * time.Second
 			if deadline, bounded := ctx.Deadline(); bounded {
 				timeout = min(timeout, time.Until(deadline)/time.Duration(remaining))
 			}
 			remaining--
 			attempt, cancel := context.WithTimeout(ctx, timeout)
-			addresses, err := r.exchange(attempt, endpoint, ip, wire, name)
+			addresses, err := r.exchangeTyped(attempt, endpoint, ip, wire, name, qtype)
 			cancel()
 			if err == nil && len(addresses) > 0 {
 				return addresses, nil
 			}
-			if errors.Is(err, errNameNotFound) {
+			if errors.Is(err, errNameNotFound) || (qtype == dnsmessage.TypeAAAA && errors.Is(err, errNoAddresses)) {
 				return nil, err
 			}
 			if ctx.Err() != nil {
@@ -165,9 +181,18 @@ func (r Resolver) Lookup(ctx context.Context, host string) ([]netip.Addr, error)
 	return nil, errors.New("protected DNS unavailable")
 }
 func (r Resolver) exchange(ctx context.Context, e Endpoint, ip string, wire []byte, name dnsmessage.Name) ([]netip.Addr, error) {
+	return r.exchangeTyped(ctx, e, ip, wire, name, dnsmessage.TypeA)
+}
+func (r Resolver) exchangeTyped(ctx context.Context, e Endpoint, ip string, wire []byte, name dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, error) {
 	dial := r.Dial
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 4 * time.Second}).DialContext
+	}
+	if ip == e.Hostname && !r.DualStackBootstrap {
+		dialIPv4 := dial
+		dial = func(ctx context.Context, _, address string) (net.Conn, error) {
+			return dialIPv4(ctx, "tcp4", address)
+		}
 	}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: e.Hostname}
 	if r.TLS != nil {
@@ -188,7 +213,7 @@ func (r Resolver) exchange(ctx context.Context, e Endpoint, ip string, wire []by
 	if err != nil {
 		return nil, err
 	}
-	return publicAddresses(body, name)
+	return typedPublicAddresses(body, name, qtype)
 }
 
 func exchangeTLS(ctx context.Context, dial DialContext, address string, config *tls.Config, wire []byte) ([]byte, error) {
@@ -221,8 +246,9 @@ func exchangeTLS(ctx context.Context, dial DialContext, address string, config *
 }
 
 func exchangeHTTPS(ctx context.Context, dial DialContext, address string, tlsConfig *tls.Config, e Endpoint, wire []byte) ([]byte, error) {
-	transport := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 4 * time.Second, ResponseHeaderTimeout: 4 * time.Second, MaxConnsPerHost: 2, DisableKeepAlives: true, DialContext: func(c context.Context, n, _ string) (net.Conn, error) {
-		return dial(c, "tcp", address)
+	transport := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 4 * time.Second, ResponseHeaderTimeout: 4 * time.Second, MaxConnsPerHost: 2, DisableKeepAlives: true, DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+		// This transport is created for just one exchange. Bind the TCP dial to its actual deadline.
+		return dial(ctx, "tcp", address)
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -234,6 +260,9 @@ func exchangeHTTPS(ctx context.Context, dial DialContext, address string, tlsCon
 	request.Header.Set("Accept", "application/dns-message")
 	response, err := client.Do(request)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errors.New("DNS transport failed")
 	}
 	defer response.Body.Close()
@@ -248,8 +277,14 @@ func exchangeHTTPS(ctx context.Context, dial DialContext, address string, tlsCon
 }
 
 func publicAddresses(body []byte, name dnsmessage.Name) ([]netip.Addr, error) {
+	return typedPublicAddresses(body, name, dnsmessage.TypeA)
+}
+
+var errNoAddresses = errors.New("DNS answer has no usable addresses")
+
+func typedPublicAddresses(body []byte, name dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, error) {
 	var message dnsmessage.Message
-	if err := message.Unpack(body); err != nil || !message.Header.Response || message.Header.ID != 0 || message.Header.Truncated || len(message.Questions) != 1 || message.Questions[0].Name != name || message.Questions[0].Type != dnsmessage.TypeA || message.Questions[0].Class != dnsmessage.ClassINET {
+	if err := message.Unpack(body); err != nil || !message.Header.Response || message.Header.ID != 0 || message.Header.Truncated || len(message.Questions) != 1 || message.Questions[0].Name != name || message.Questions[0].Type != qtype || message.Questions[0].Class != dnsmessage.ClassINET {
 		return nil, errors.New("invalid DNS response")
 	}
 	if message.Header.RCode == dnsmessage.RCodeNameError {
@@ -276,7 +311,14 @@ func publicAddresses(body []byte, name dnsmessage.Name) ([]netip.Addr, error) {
 		if !allowed[answer.Header.Name] || answer.Header.Class != dnsmessage.ClassINET {
 			continue
 		}
-		if record, ok := answer.Body.(*dnsmessage.AResource); ok {
+		if record, ok := answer.Body.(*dnsmessage.AAAAResource); ok && qtype == dnsmessage.TypeAAAA {
+			address := netip.AddrFrom16(record.AAAA)
+			if address.Is4In6() || !Public(address) {
+				return nil, errors.New("DNS rebinding answer rejected")
+			}
+			addresses = append(addresses, address)
+		}
+		if record, ok := answer.Body.(*dnsmessage.AResource); ok && qtype == dnsmessage.TypeA {
 			address := netip.AddrFrom4(record.A)
 			if !Public(address) {
 				return nil, errors.New("DNS rebinding answer rejected")
@@ -285,7 +327,7 @@ func publicAddresses(body []byte, name dnsmessage.Name) ([]netip.Addr, error) {
 		}
 	}
 	if len(addresses) == 0 {
-		return nil, errors.New("DNS answer has no public IPv4")
+		return nil, errNoAddresses
 	}
 	return addresses, nil
 }

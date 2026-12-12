@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"dropocore/dnspolicy"
+	"dropocore/ownedprofile"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -475,6 +476,9 @@ func (p *ProxyConfig) ToSingboxOutbound() map[string]interface{} {
 		"server_port": p.ServerPort,
 	}
 
+	if ownedprofile.MoscowHostname(p.Server) {
+		out["domain_resolver"] = map[string]any{"server": "dns-direct", "strategy": "prefer_ipv6"}
+	}
 	switch p.Type {
 	case "vless":
 		out["uuid"] = p.UUID

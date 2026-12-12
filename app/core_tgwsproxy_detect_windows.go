@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/binary"
+	"net"
 	"strings"
 	"unsafe"
 
@@ -44,6 +45,27 @@ func portFromDword(d uint32) uint16 {
 // using the proxy. Telegram exposes no API to read its proxy config, so this
 // loopback-socket check is the reliable indirect signal.
 func telegramProxyHasActiveConnection(port uint16) bool {
+	return findIPv4TCPConnection(func(row *mibTCPRowOwnerPID) bool {
+		return row.State == mibTCPStateEstab && row.LocalAddr == loopbackAddrLE && portFromDword(row.LocalPort) == port
+	})
+}
+
+// Check the already-connected peer before sending an HTTP CONNECT request. A
+// stale config port reused by another program is not a VPN exit.
+func loopbackPeerBelongsTo(conn net.Conn, pid int) bool {
+	local, localOK := conn.LocalAddr().(*net.TCPAddr)
+	peer, peerOK := conn.RemoteAddr().(*net.TCPAddr)
+	if !localOK || !peerOK || !local.IP.IsLoopback() || !peer.IP.IsLoopback() || pid <= 0 {
+		return false
+	}
+	return findIPv4TCPConnection(func(row *mibTCPRowOwnerPID) bool {
+		return row.State == mibTCPStateEstab && row.LocalAddr == loopbackAddrLE && row.RemoteAddr == loopbackAddrLE &&
+			portFromDword(row.LocalPort) == uint16(peer.Port) && portFromDword(row.RemotePort) == uint16(local.Port) &&
+			row.OwningPID == uint32(pid)
+	})
+}
+
+func findIPv4TCPConnection(matches func(*mibTCPRowOwnerPID) bool) bool {
 	var size uint32
 	procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, afInet, tcpTableOwnerPidAll, 0)
 	if size == 0 {
@@ -66,7 +88,7 @@ func telegramProxyHasActiveConnection(port uint16) bool {
 			break
 		}
 		row := (*mibTCPRowOwnerPID)(unsafe.Pointer(&buf[off]))
-		if row.State == mibTCPStateEstab && row.LocalAddr == loopbackAddrLE && portFromDword(row.LocalPort) == port {
+		if matches(row) {
 			return true
 		}
 	}

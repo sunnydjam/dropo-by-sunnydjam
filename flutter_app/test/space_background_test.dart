@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -259,26 +259,31 @@ void main() {
     });
   }
 
-  testWidgets('hidden pauses, inactive visible desktop keeps its slow motion', (
-    tester,
-  ) async {
-    final flags = _SpaceFlags();
-    await _pumpBackground(tester, flags);
-    await tester.pump(const Duration(seconds: 2));
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    await tester.pump();
-    final stopped = _seconds(tester);
-    await tester.pump(const Duration(seconds: 10));
-    expect(_seconds(tester), stopped);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    await tester.pump();
-    expect(_seconds(tester), closeTo(stopped, 0.01));
-    await tester.pump(const Duration(seconds: 2));
-    expect(_seconds(tester) - stopped, closeTo(2, 0.08));
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pumpWidget(const SizedBox.shrink());
-    flags.dispose();
-  });
+  testWidgets(
+    'desktop sky freezes when visible without focus and when hidden',
+    (tester) async {
+      final flags = _SpaceFlags();
+      await _pumpBackground(tester, flags);
+      await tester.pump(const Duration(seconds: 2));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      final stopped = _seconds(tester);
+      await tester.pump(const Duration(seconds: 10));
+      expect(_seconds(tester), stopped);
+      expect(tester.binding.transientCallbackCount, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump(const Duration(seconds: 2));
+      expect(_seconds(tester), stopped);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(_seconds(tester), closeTo(stopped, 0.01));
+      await tester.pump(const Duration(seconds: 2));
+      expect(_seconds(tester) - stopped, closeTo(2, 0.08));
+      await tester.pumpWidget(const SizedBox.shrink());
+      flags.dispose();
+    },
+  );
 
   testWidgets('modal pauses background until the original route is visible', (
     tester,

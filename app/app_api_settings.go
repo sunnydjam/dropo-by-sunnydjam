@@ -26,43 +26,44 @@ func (a *App) GetAppConfig() map[string]interface{} {
 	settings := a.storage.GetAppSettings()
 	versionInfo := GetVersionInfo()
 	networkMode := a.currentNetworkModeStatus()
-	protectedRouterPID, protectedRouterError := a.protectedRouter.status()
+	protectedRouterReady, protectedRouterRedundant, protectedRouterError := a.protectedRouter.status()
 
 	return map[string]interface{}{
-		"success":                 true,
-		"autoStart":               settings.AutoStart,
-		"autoStartPrompted":       settings.AutoStartPrompted,
-		"enableLogging":           settings.EnableLogging,
-		"checkUpdates":            settings.CheckUpdates,
-		"reduceMotion":            settings.ReduceMotion,
-		"notifications":           settings.Notifications,
-		"theme":                   settings.Theme,
-		"language":                settings.Language,
-		"logLevel":                settings.LogLevel,
-		"routingMode":             string(settings.RoutingMode),
-		"networkMode":             string(settings.NetworkMode),
-		"protectedRoutingEnabled": !settings.DisableProtectedRouting,
-		"protectedRoutingReady":   protectedRouterPID != 0,
-		"protectedRoutingError":   protectedRouterError,
-		"customVPNServices":       settings.CustomVPNServices,
-		"autoUpdateSub":           settings.AutoUpdateSub,
-		"subUpdateInterval":       settings.SubUpdateInterval,
-		"lastSubUpdate":           settings.LastSubUpdate.Format(time.RFC3339),
-		"hideRuTraffic":           settings.HideRuTraffic,
-		"ruProxyAddress":          settings.RuProxyAddress,
-		"disableFreeAccess":       settings.DisableFreeAccess,
-		"wireGuardVersion":        settings.WireGuardVersion,
-		"appVersion":              versionInfo["version"],
-		"appFullVersion":          versionInfo["fullVersion"],
-		"appName":                 versionInfo["name"],
-		"singboxVersion":          versionInfo["singboxVersion"],
-		"buildHash":               versionInfo["buildHash"],
-		"buildTime":               versionInfo["buildTime"],
-		"githubRepo":              versionInfo["githubRepo"],
-		"githubURL":               versionInfo["githubURL"],
-		"telegramName":            versionInfo["telegramName"],
-		"telegramURL":             versionInfo["telegramURL"],
-		"networkModeStatus":       networkModeStatusPayload(networkMode),
+		"success":                   true,
+		"autoStart":                 settings.AutoStart,
+		"autoStartPrompted":         settings.AutoStartPrompted,
+		"enableLogging":             settings.EnableLogging,
+		"checkUpdates":              settings.CheckUpdates,
+		"reduceMotion":              settings.ReduceMotion,
+		"notifications":             settings.Notifications,
+		"theme":                     settings.Theme,
+		"language":                  settings.Language,
+		"logLevel":                  settings.LogLevel,
+		"routingMode":               string(settings.RoutingMode),
+		"networkMode":               string(settings.NetworkMode),
+		"protectedRoutingEnabled":   !settings.DisableProtectedRouting,
+		"protectedRoutingReady":     protectedRouterReady,
+		"protectedRoutingRedundant": protectedRouterRedundant,
+		"protectedRoutingError":     protectedRouterError,
+		"customVPNServices":         settings.CustomVPNServices,
+		"autoUpdateSub":             settings.AutoUpdateSub,
+		"subUpdateInterval":         settings.SubUpdateInterval,
+		"lastSubUpdate":             settings.LastSubUpdate.Format(time.RFC3339),
+		"hideRuTraffic":             settings.HideRuTraffic,
+		"ruProxyAddress":            settings.RuProxyAddress,
+		"disableFreeAccess":         settings.DisableFreeAccess,
+		"wireGuardVersion":          settings.WireGuardVersion,
+		"appVersion":                versionInfo["version"],
+		"appFullVersion":            versionInfo["fullVersion"],
+		"appName":                   versionInfo["name"],
+		"singboxVersion":            versionInfo["singboxVersion"],
+		"buildHash":                 versionInfo["buildHash"],
+		"buildTime":                 versionInfo["buildTime"],
+		"githubRepo":                versionInfo["githubRepo"],
+		"githubURL":                 versionInfo["githubURL"],
+		"telegramName":              versionInfo["telegramName"],
+		"telegramURL":               versionInfo["telegramURL"],
+		"networkModeStatus":         networkModeStatusPayload(networkMode),
 	}
 }
 
@@ -79,6 +80,9 @@ func (a *App) SetProtectedRouting(enabled bool) map[string]interface{} {
 	previous := settings.DisableProtectedRouting
 	if enabled {
 		if err := a.startWindowsProtectedRouter(); err != nil {
+			if previous {
+				a.protectedRouter.stop()
+			}
 			return map[string]interface{}{"success": false, "error": err.Error()}
 		}
 	}
@@ -628,6 +632,7 @@ func (a *App) GetFreeAccessConfig() map[string]interface{} {
 		item := map[string]interface{}{
 			"tag":                  svc.Tag,
 			"name":                 svc.DisplayName,
+			"processNames":         append([]string(nil), svc.ProcessNames...),
 			"domainSuffixes":       append([]string(nil), svc.DomainSuffixes...),
 			"ipCidrs":              append([]string(nil), svc.IPCIDRs...),
 			"enabled":              enabled,
@@ -969,10 +974,9 @@ func (a *App) SetFreeAccessServiceMethod(tag string, method string) map[string]i
 	// must always be authoritative and immediately undo an old disabled value.
 	settings.FreeAccessServices[tag] = true
 
-	// In full-tunnel mode this preference only takes effect at the next split
-	// session. A selective session can change policies live if its immutable
-	// filter already covers the newly requested traffic.
-	if isRunning && a.canApplyLiveServicePolicy(settings) {
+	// Catalog mode only stores the manual preference. Changing a manual method
+	// also changes TUN process rules and requires the transactional reconnect.
+	if isRunning && NormalizeRoutingMode(settings.RoutingMode) == RoutingModeAllTraffic {
 		result := a.applyLiveServicePolicy(previousSettings, settings, "")
 		result["tag"], result["method"] = tag, normalized
 		return result

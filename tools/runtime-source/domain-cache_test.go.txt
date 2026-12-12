@@ -1,0 +1,27 @@
+package rule
+
+import (
+    "fmt"
+    "hash/maphash"
+    "testing"
+
+    "github.com/sagernet/sing/common/domain"
+)
+
+func TestDropoDomainCacheCollisionAndReload(t *testing.T) {
+    const hit = "cached.example"
+    cache := newDropoDomainCache()
+    index := func(s string) uint64 {return maphash.String(cache.seed,s)%uint64(len(cache.slots))}
+    var miss string
+    for n:=0;n<65536;n++ {
+        h:=fmt.Sprintf("unrelated-%d.example",n)
+        if index(h)==index(hit) {miss=h;break}
+    }
+    if miss=="" {t.Fatal("no colliding fixture")}
+    matcher:=domain.NewMatcher([]string{hit},nil,false)
+    for i:=0;i<2;i++ {
+        if !cache.match(hit,matcher) || cache.match(miss,matcher) {t.Fatal("collision changed a domain decision")}
+    }
+    fresh:=newDropoDomainCache()
+    if fresh.match(hit,domain.NewMatcher(nil,[]string{miss},false)){t.Fatal("obsolete decision after reload")}
+}

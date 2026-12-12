@@ -267,8 +267,7 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => catalogError =
-              'Dropo Free сейчас недоступен. Вашу подписку можно добавить вручную.',
+          () => catalogError = 'Dropo Free сейчас недоступен. Вашу подписку можно добавить вручную.',
         );
       }
     }
@@ -500,8 +499,7 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
     final added = await _changeSource(
       () => widget.bridge.addPublicVpnSource(provider.id, true),
       'Проверяем доступность Dropo Free…',
-      success:
-          'Бесплатный источник добавлен. Выбран первый поддерживаемый сервер; доступность проверяется при подключении.',
+      success: 'Бесплатный источник добавлен. Выбран первый поддерживаемый сервер; доступность проверяется при подключении.',
     );
     if (mounted && added) {
       setState(
@@ -611,8 +609,7 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
     if (nodeId.isEmpty) {
       setState(() {
         statusKind = 'error';
-        statusText =
-            'Обновите список подписок перед выбором сервера. Если это не помогает, обновите Dropo.';
+        statusText = 'Обновите список подписок перед выбором сервера. Если это не помогает, обновите Dropo.';
       });
       return;
     }
@@ -901,8 +898,7 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
                       widget.bridge.enableVpnSourceAutoSelect,
                       'Включаем автовыбор…',
                       selectsSource: true,
-                      success:
-                          'Автовыбор включён. Сервер внутри подписки сохраняется.',
+                      success: 'Автовыбор включён. Сервер внутри подписки сохраняется.',
                       confirmationTitle: 'Включить автовыбор?',
                     ),
             ),
@@ -1095,7 +1091,11 @@ class _VpnSourcesDialogState extends State<VpnSourcesDialog> {
       return _FeaturePage(
         title: _uiText(context, 'Источники VPN'),
         icon: Icons.vpn_key_outlined,
+        showTitle: _isMobileShell,
         headerAction: addButton,
+        headerActionAlignment: _isDesktopNavigation
+            ? AlignmentDirectional.centerStart
+            : AlignmentDirectional.centerEnd,
         child: content,
       );
     }
@@ -1136,21 +1136,19 @@ String? _personalVpnSourceInputError(String value) {
 }
 
 String _friendlyVpnSourceError(Object? error) {
-  final message = _cleanError(
-    error ?? 'Не удалось сохранить источник',
-  ).replaceFirst('Bad state: ', '').trim();
+  final message = _cleanError(error ?? 'Не удалось сохранить источник')
+      .replaceFirst('Bad state: ', '')
+      .trim();
   return switch (message) {
     'Dropo Free временно недоступен' => 'Dropo Free временно недоступен',
     'Используйте название до 80 символов без ссылок и переносов строк.' ||
     'используйте название до 80 символов без ссылок и переносов строк' =>
       'Используйте название до 80 символов без ссылок и переносов строк.',
     'В одном источнике можно сохранить до 64 избранных серверов.' ||
-    'в одном источнике можно сохранить до 64 избранных серверов' =>
-      'Можно сохранить до 64 избранных серверов в одной подписке. Уберите ненужный сервер и повторите попытку.',
+    'в одном источнике можно сохранить до 64 избранных серверов' => 'Можно сохранить до 64 избранных серверов в одной подписке. Уберите ненужный сервер и повторите попытку.',
     'VPN key is invalid or unsupported on Android' =>
       'VPN-ключ повреждён или не поддерживается на Android.',
-    'VPN subscription could not be downloaded or contains no supported Android servers' =>
-      'Не удалось загрузить подписку или в ней нет поддерживаемых серверов для Android.',
+    'VPN subscription could not be downloaded or contains no supported Android servers' => 'Не удалось загрузить подписку или в ней нет поддерживаемых серверов для Android.',
     'Could not save Android VPN subscription' =>
       'Не удалось сохранить VPN-подписку на устройстве.',
     'VPN subscription is empty' =>
@@ -1158,8 +1156,7 @@ String _friendlyVpnSourceError(Object? error) {
     'Выбранный сервер больше недоступен. Обновите список и выберите сервер снова.' ||
     'Сервер не найден. Обновите список.' ||
     'сервер не найден в этом источнике; обновите список' ||
-    'Неверный идентификатор сервера. Обновите список.' =>
-      'Выбранный сервер больше недоступен. Обновите список и выберите сервер снова.',
+    'Неверный идентификатор сервера. Обновите список.' => 'Выбранный сервер больше недоступен. Обновите список и выберите сервер снова.',
     _ when message.isEmpty => 'Не удалось сохранить источник.',
     _ when message.toLowerCase().contains('исчез') =>
       'Выбранного сервера больше нет. Выберите другой.',
@@ -1167,8 +1164,7 @@ String _friendlyVpnSourceError(Object? error) {
         when message.toLowerCase().contains('истек') ||
             message.toLowerCase().contains('истёк') =>
       'Срок подписки истёк. Обновите её у провайдера и повторите проверку.',
-    _ =>
-      'Не удалось обновить подписку. Проверьте подключение и повторите попытку.',
+    _ => 'Не удалось обновить подписку. Проверьте подключение и повторите попытку.',
   };
 }
 
@@ -1210,12 +1206,19 @@ class _ManagedSourceRoutes extends StatelessWidget {
     String method,
     String label, {
     required bool moscow,
+    bool second = false,
+    VpnQueueEntry? entry,
+    int position = -1,
   }) {
-    final route = moscow ? 'moscow-$method' : method;
-    final selected = moscow && source.managedIngress == method;
-    final current = active && source.activeIngress == route;
-    final snapshot = source.ingressResponses[route];
-    final status = switch (snapshot?.observationAt(DateTime.now())) {
+    final route = moscow ? '${second ? 'moscow2' : 'moscow'}-$method' : method;
+    final selected =
+        moscow &&
+        (source.managedIngress == route ||
+            (!second && source.managedIngress == method));
+    final current = entry?.active ?? (active && source.activeIngress == route);
+    final snapshot = entry?.response ?? source.ingressResponses[route];
+    final observation = snapshot?.observationAt(DateTime.now());
+    final status = switch (observation) {
       VpnResponseObservation.available => _tr(
         context,
         '${snapshot!.latencyMs} мс',
@@ -1240,13 +1243,21 @@ class _ManagedSourceRoutes extends StatelessWidget {
       _ => '',
     };
     final detail = [
+      if (running && position >= 0)
+        _tr(
+          context,
+          'В очереди ${position + 1}',
+          'Queue position ${position + 1}',
+        ),
       if (current) _tr(context, 'Активен сейчас', 'Active now'),
       if (status.isNotEmpty) status,
     ].join(' · ');
     return ListTile(
       key: ValueKey(
-        moscow
-            ? 'source-ingress-${source.id}-$method'
+        entry != null
+            ? 'source-queue-${source.id}-${entry.id}'
+            : moscow
+            ? 'source-ingress-${source.id}-${second ? 'ru2-' : ''}$method'
             : 'source-direct-${source.id}-$method',
       ),
       dense: true,
@@ -1267,12 +1278,54 @@ class _ManagedSourceRoutes extends StatelessWidget {
           ? null
           : Text(
               detail,
-              style: TextStyle(color: current ? _atlasMint : _atlasMuted),
+              style: TextStyle(
+                color:
+                    current || observation == VpnResponseObservation.available
+                    ? _atlasMint
+                    : _atlasMuted,
+              ),
             ),
       selected: selected,
       onTap: !moscow || selected || onPreference == null
           ? null
-          : () => onPreference!(method),
+          : () => onPreference!(route),
+    );
+  }
+
+  Widget _queuedRoute(
+    BuildContext context,
+    VpnQueueEntry entry,
+    int index,
+    String country,
+  ) {
+    final moscow = entry.ingress.startsWith('moscow');
+    final second = entry.ingress.startsWith('moscow2-');
+    final method = moscow ? entry.ingress.split('-').last : entry.ingress;
+    final home = method == 'residential-xhttp';
+    final via = moscow
+        ? _tr(
+            context,
+            second ? 'МСК 2' : 'МСК 1',
+            second ? 'Moscow 2' : 'Moscow 1',
+          )
+        : home
+        ? _tr(context, 'Домашний резерв', 'Home reserve')
+        : country;
+    final label =
+        methods.where((m) => m.$1 == method).firstOrNull?.$2 ?? 'VLESS/XHTTP';
+    final family = moscow || home
+        ? ''
+        : entry.ipv6
+        ? ' · IPv6'
+        : ' · IPv4';
+    return _route(
+      context,
+      method,
+      '$via · $label$family',
+      moscow: moscow,
+      second: second,
+      entry: entry,
+      position: index,
     );
   }
 
@@ -1281,7 +1334,7 @@ class _ManagedSourceRoutes extends StatelessWidget {
     final automatic = source.managedIngress.isEmpty;
     final country = turbo
         ? _tr(context, 'Финляндия', 'Finland')
-        : _tr(context, 'Латвия', 'Latvia');
+        : _tr(context, 'Франция', 'France');
     const heading = TextStyle(fontWeight: FontWeight.w700);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1306,28 +1359,54 @@ class _ManagedSourceRoutes extends StatelessWidget {
               ? null
               : () => onPreference!(''),
         ),
-        const SizedBox(height: 6),
-        Text(_tr(context, 'Туннель МСК', 'Moscow tunnel'), style: heading),
-        for (final (method, label) in methods)
-          _route(context, method, label, moscow: true),
-        const Divider(height: 18),
-        Text(
-          _tr(context, 'Напрямую · $country', 'Direct · $country'),
-          style: heading,
-        ),
-        Text(
-          _tr(
-            context,
-            'Проверяется после отказа всех входов МСК',
-            'Checked after all Moscow routes fail',
+        if (running && source.routeQueue.isNotEmpty) ...[
+          Text(
+            _tr(context, 'Очередь подключения', 'Connection order'),
+            style: heading,
           ),
-          style: const TextStyle(color: _atlasMuted, fontSize: 12),
-        ),
-        for (final (method, label) in methods)
-          _route(context, method, label, moscow: false),
-        _route(context, 'residential-xhttp',
-          _tr(context, 'Резервный шлюз · $country', 'Residential reserve · $country'),
-          moscow: false),
+          for (final (index, entry) in source.routeQueue.indexed)
+            _queuedRoute(context, entry, index, country),
+        ] else ...[
+          const SizedBox(height: 6),
+          Text(
+            _tr(context, 'Туннель МСК 1', 'Moscow tunnel 1'),
+            style: heading,
+          ),
+          for (final (method, label) in methods)
+            _route(context, method, label, moscow: true),
+          const Divider(height: 18),
+          Text(
+            _tr(context, 'Туннель МСК 2', 'Moscow tunnel 2'),
+            style: heading,
+          ),
+          for (final (method, label) in methods)
+            _route(context, method, label, moscow: true, second: true),
+          const Divider(height: 18),
+          Text(
+            _tr(context, 'Напрямую · $country', 'Direct · $country'),
+            style: heading,
+          ),
+          Text(
+            _tr(
+              context,
+              'Проверяется после отказа всех входов МСК',
+              'Checked after all Moscow routes fail',
+            ),
+            style: const TextStyle(color: _atlasMuted, fontSize: 12),
+          ),
+          for (final (method, label) in methods)
+            _route(context, method, label, moscow: false),
+          _route(
+            context,
+            'residential-xhttp',
+            _tr(
+              context,
+              'Резервный шлюз · $country',
+              'Residential reserve · $country',
+            ),
+            moscow: false,
+          ),
+        ],
       ],
     );
   }

@@ -2,10 +2,20 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestIndependentWindowsRouterUsesOnlyProtectedCatalog(t *testing.T) {
@@ -13,7 +23,22 @@ func TestIndependentWindowsRouterUsesOnlyProtectedCatalog(t *testing.T) {
 	if err := writeCustomVPNRuleSet(custom, nil); err != nil {
 		t.Fatal(err)
 	}
-	config := buildWindowsProtectedRouterConfig(protectedRouterLink{Port: 43125, Password: "local-fixture"}, custom)
+	for role := range protectedRouterProfiles {
+		t.Run(protectedRouterProfiles[role].adapter, func(t *testing.T) {
+			checkIndependentWindowsRouterConfig(t, role, custom)
+		})
+	}
+}
+
+func checkIndependentWindowsRouterConfig(t *testing.T, role int, custom string) {
+	t.Helper()
+	config := buildWindowsProtectedRouterConfig(protectedRouterLink{Port: 43125, Password: "local-fixture"}, role, custom)
+	inbound := config["inbounds"].([]any)[0].(map[string]any)
+	ranges := interfaceStringSlice(inbound["route_address"])
+	profile := protectedRouterProfiles[role]
+	if !slices.Contains(ranges, profile.fake4) || !slices.Contains(ranges, profile.fake6) {
+		t.Fatalf("independent router must own the synthetic ranges even with a second TUN active: %v", ranges)
+	}
 	route := config["route"].(map[string]any)
 	if route["final"] != "direct" {
 		t.Fatal("ordinary traffic must leave the router directly")
@@ -42,6 +67,114 @@ func TestIndependentWindowsRouterUsesOnlyProtectedCatalog(t *testing.T) {
 	}
 	if out, err := newBackgroundCommand(packages[0], "check", "-c", path).CombinedOutput(); err != nil {
 		t.Fatalf("bundled sing-box check: %v\n%s", err, out)
+	}
+}
+
+func TestProtectedRouteOrderAndDisjointSyntheticPools(t *testing.T) {
+	primary, reserve := protectedRouterProfiles[protectedRouterPrimary], protectedRouterProfiles[protectedRouterReserve]
+	if reserve.prefixBits >= primary.prefixBits || primary.prefixBits >= windowsActiveTunPrefixBits {
+		t.Fatal("VPN, primary and standby routes must have descending specificity")
+	}
+	for _, set := range [][3]string{{windowsProtectedFakeIPv4, primary.fake4, reserve.fake4}, {windowsProtectedFakeIPv6, primary.fake6, reserve.fake6}} {
+		entire, first, second := netip.MustParsePrefix(set[0]), netip.MustParsePrefix(set[1]), netip.MustParsePrefix(set[2])
+		if !entire.Contains(first.Addr()) || !entire.Contains(second.Addr()) || first.Overlaps(second) || first.Bits() != entire.Bits()+1 || second.Bits() != entire.Bits()+1 {
+			t.Fatalf("synthetic addresses must remain inside their aggregate and have exactly one owner: %v", set)
+		}
+	}
+	for _, bits := range []int{reserve.prefixBits, primary.prefixBits, windowsActiveTunPrefixBits} {
+		prefixes := windowsCatchAllPrefixes(bits)
+		unique := make(map[netip.Prefix]bool)
+		for _, raw := range prefixes {
+			p := netip.MustParsePrefix(raw)
+			if p != p.Masked() || p.Bits() != bits || unique[p] {
+				t.Fatalf("overlapping or noncanonical Windows routes for /%d: %v", bits, prefixes)
+			}
+			unique[p] = true
+		}
+		if len(unique) != 2<<bits {
+			t.Fatalf("Windows routes do not cover both IP families for /%d: %v", bits, prefixes)
+		}
+	}
+}
+
+func TestDisconnectedWindowsRoutesOnlyRecognizedTrafficAwayFromDirect(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows runtime")
+	}
+	packages, _ := filepath.Glob(filepath.Join("..", "dependencies", "sing-box-v"+SingBoxVersion, "windows-amd64", "sing-box-*", "sing-box.exe"))
+	if len(packages) == 0 {
+		t.Skip("bundled Windows sing-box runtime is unavailable")
+	}
+	directHits := make(chan string, 7)
+	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.Host)
+		directHits <- host
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer direct.Close()
+	proxyPort, err := findAvailableTCPPort("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkPort, err := findAvailableTCPPort("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use only loopback exits. An unavailable SOCKS listener represents the
+	// remote tunnel being stopped. The physical Windows routes stay untouched.
+	config := buildWindowsProtectedRouterConfig(protectedRouterLink{Port: linkPort, Password: "local-fixture"}, protectedRouterReserve)
+	config["inbounds"] = []any{map[string]any{"type": "mixed", "listen": "127.0.0.1", "listen_port": proxyPort}}
+	config["outbounds"].([]any)[0] = map[string]any{
+		"type": "http", "tag": "direct", "server": "127.0.0.1", "server_port": direct.Listener.Addr().(*net.TCPAddr).Port,
+	}
+	path := filepath.Join(t.TempDir(), "offline.json")
+	if err := writeJSONConfig(path, config); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newBackgroundCommand(packages[0], "run", "-c", path)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	proxy := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", fmt.Sprint(proxyPort))}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		conn, err := net.DialTimeout("tcp4", proxy.Host, 50*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("loopback router did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	transport := &http.Transport{Proxy: http.ProxyURL(proxy)}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
+	for host, shouldOpen := range map[string]bool{
+		"ordinary.example": true, "accounts.google.com": true, "api.github.com": true,
+		"api.openai.com": false, "api.anthropic.com": false,
+		"cloudcode-pa.googleapis.com": false, "agent.eu.cursorvm.com": false,
+	} {
+		result, _ := client.Get("http://" + host + "/")
+		if result != nil {
+			result.Body.Close()
+		}
+		opened := false
+		select {
+		case got := <-directHits:
+			if got != host {
+				t.Errorf("direct saw %s while checking %s", got, host)
+			}
+			opened = true
+		default:
+		}
+		if opened != shouldOpen {
+			t.Errorf("%s: reached ordinary exit=%v, want %v", host, opened, shouldOpen)
+		}
 	}
 }
 
@@ -125,5 +258,38 @@ func TestProtectedRoutingDefaultsOnAndPersistsOptOut(t *testing.T) {
 	}
 	if !reopened.GetAppSettings().DisableProtectedRouting {
 		t.Fatal("reloading settings discarded the explicit opt-out")
+	}
+}
+
+func TestProtectedRouterOfflineEvidenceAndNotice(t *testing.T) {
+	a := &App{storage: &Storage{data: &SettingsFile{App: GlobalAppSettings{Notifications: true}}}}
+	previous := systrayReadyFlag.Swap(true)
+	t.Cleanup(func() { systrayReadyFlag.Store(previous) })
+	line := "outbound/socks[protected-vpn]: outbound connection to api.anthropic.com:443\n"
+	var notices []string
+	dispatch := func(lines string) {
+		a.readProtectedRouterEvents(io.NopCloser(strings.NewReader(lines)), func(title, body string) bool {
+			if !strings.Contains(title, "VPN") {
+				t.Fatal(title)
+			}
+			notices = append(notices, body)
+			return true
+		})
+	}
+	dispatch(line + line)
+	if len(notices) != 1 || !strings.Contains(notices[0], "api.anthropic.com") || a.protectedRouter.offlineRequests.Load() != 2 {
+		t.Fatalf("notifications=%v count=%d", notices, a.protectedRouter.offlineRequests.Load())
+	}
+	a.storage.data.App.DisableProtectedRouting = true
+	dispatch(line)
+	if a.protectedRouter.offlineRequests.Load() != 2 || len(notices) != 1 {
+		t.Fatal("disabled guard reported a request")
+	}
+	a.storage.data.App.DisableProtectedRouting = false
+	a.storage.data.App.Notifications = false
+	a.protectedRouter.lastNotice.Store(0)
+	dispatch(line)
+	if len(notices) != 1 || a.protectedRouter.offlineRequests.Load() != 3 {
+		t.Fatal("muted notification suppressed evidence or displayed popup")
 	}
 }

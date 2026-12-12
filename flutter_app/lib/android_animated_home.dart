@@ -55,6 +55,7 @@ bool isAndroidSceneCriticalResource(String? url) {
     '/assets/android_home/scene.js',
     '/assets/android_home/scene.css',
     '/assets/android_home/vendor/three-0.160.1.min.js',
+    '/assets/android_home/vendor/three-0.187.0.min.js',
   ].any(path.endsWith);
 }
 
@@ -424,7 +425,17 @@ class _AndroidAnimatedHomeState extends State<_AndroidAnimatedHome>
         widget.motionEnabled && !MediaQuery.disableAnimationsOf(context);
     return Column(
       children: [
-        SizedBox(height: widget.sceneHeight, child: _buildScene()),
+        _HomeSceneControls.around(
+          context,
+          AnimatedContainer(
+            height: widget.sceneHeight,
+            duration: animate
+                ? const Duration(milliseconds: 320)
+                : Duration.zero,
+            curve: Curves.easeInOutCubic,
+            child: _buildScene(),
+          ),
+        ),
         AnimatedSize(
           alignment: Alignment.topCenter,
           duration: animate ? const Duration(milliseconds: 250) : Duration.zero,

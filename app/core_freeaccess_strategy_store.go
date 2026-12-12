@@ -16,19 +16,22 @@ const (
 )
 
 type freeAccessStrategyFile struct {
-	Version   int                           `json:"version"`
-	UpdatedAt time.Time                     `json:"updatedAt"`
-	Services  []freeAccessStrategySelection `json:"services"`
+	Network           string                        `json:"network"`
+	StrategiesVersion int                           `json:"strategiesVersion"`
+	Version           int                           `json:"version"`
+	UpdatedAt         time.Time                     `json:"updatedAt"`
+	Services          []freeAccessStrategySelection `json:"services"`
 }
 
 type freeAccessStrategySelection struct {
-	Tag         string `json:"tag"`
-	Name        string `json:"name"`
-	MethodTag   string `json:"methodTag"`
-	MethodLabel string `json:"methodLabel"`
-	MethodKind  string `json:"methodKind"`
-	Source      string `json:"source"`
-	LatencyMS   int64  `json:"latencyMs,omitempty"`
+	Confirmed   time.Time `json:"confirmed,omitempty"`
+	Tag         string    `json:"tag"`
+	Name        string    `json:"name"`
+	MethodTag   string    `json:"methodTag"`
+	MethodLabel string    `json:"methodLabel"`
+	MethodKind  string    `json:"methodKind"`
+	Source      string    `json:"source"`
+	LatencyMS   int64     `json:"latencyMs,omitempty"`
 }
 
 func (a *App) freeAccessStrategyPath() string {
@@ -58,7 +61,14 @@ func (a *App) loadFreeAccessStrategies() (map[string]freeAccessStrategySelection
 		return nil, fmt.Errorf("unsupported free access strategy version %d", file.Version)
 	}
 	out := make(map[string]freeAccessStrategySelection, len(file.Services))
+	if file.Network == "" || file.Network != vpnSourceNetworkKey() || file.StrategiesVersion != serviceStrategiesVersion() {
+		return out, nil
+	}
+	now := time.Now()
 	for _, selection := range file.Services {
+		if !validRouteMemoryTime(selection.Confirmed, now) {
+			continue
+		}
 		selection.MethodTag = NormalizeFreeAccessServiceMethod(selection.MethodTag)
 		if selection.Tag == "" || selection.MethodTag == FreeAccessMethodAuto {
 			continue
@@ -75,7 +85,14 @@ func (a *App) loadFreeAccessStrategies() (map[string]freeAccessStrategySelection
 	return out, nil
 }
 
-func (a *App) saveFreeAccessStrategySelections(results []routeProbeServiceResult) error {
+func (a *App) saveFreeAccessStrategySelections(report *routeProbeReport) error {
+	a.serviceStrategyCacheMu.Lock()
+	defer a.serviceStrategyCacheMu.Unlock()
+	if report == nil || report.network == "" || report.network != vpnSourceNetworkKey() {
+		return nil
+	}
+	results := report.Services
+	now := time.Now()
 	path := a.freeAccessStrategyPath()
 	if path == "" {
 		return errors.New("free access strategy path is not available")
@@ -86,6 +103,7 @@ func (a *App) saveFreeAccessStrategySelections(results []routeProbeServiceResult
 			continue
 		}
 		services = append(services, freeAccessStrategySelection{
+			Confirmed:   now,
 			Tag:         result.Tag,
 			Name:        result.Name,
 			MethodTag:   result.MethodTag,
@@ -96,7 +114,7 @@ func (a *App) saveFreeAccessStrategySelections(results []routeProbeServiceResult
 		})
 	}
 	file := freeAccessStrategyFile{
-		Version:   freeAccessStrategyVersion,
+		Network: report.network, StrategiesVersion: serviceStrategiesVersion(), Version: freeAccessStrategyVersion,
 		UpdatedAt: time.Now(),
 		Services:  services,
 	}
@@ -107,7 +125,7 @@ func (a *App) saveFreeAccessStrategySelections(results []routeProbeServiceResult
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := atomicWriteFile(path, data, 0600); err != nil {
 		return err
 	}
 	a.writeLog(fmt.Sprintf("[FreeAccess] strategy file saved: %s", path))

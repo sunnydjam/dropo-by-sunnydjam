@@ -1,6 +1,7 @@
 // Explicitly built lab entry point; never part of the production app target.
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:dropo/account_session_store.dart';
 import 'package:dropo/main.dart';
 import 'package:dropo/pinned_tls.dart';
@@ -14,7 +15,12 @@ class _API implements AccountTransport {
       if (uri.host != 'api.droponevedimka.ru' || proxyHost != null) {
         throw const FormatException('Unexpected fixture transport');
       }
-      return createPinnedTlsConnection(uri, InternetAddress('193.233.88.97'));
+      return InternetAddress.lookup(uri.host).then((addresses) {
+        final address = addresses.firstWhere(
+          (ip) => !ip.isLoopback && !ip.isLinkLocal && !ip.isMulticast,
+        );
+        return createPinnedTlsConnection(uri, address);
+      });
     };
   }
   @override
@@ -60,13 +66,9 @@ Future<void> main() async {
         Platform.environment['COMPUTERNAME'] != 'DROPO-LAB') {
       throw StateError('Owned Windows guest required');
     }
-    final marker =
-        jsonDecode(
-              await File(
-                r'C:\ProgramData\DropoLab\isolation.json',
-              ).readAsString(),
-            )
-            as Map;
+    final marker = jsonDecode(
+      await File(r'C:\ProgramData\DropoLab\isolation.json').readAsString(),
+    ) as Map;
     final model = await Process.run('powershell.exe', [
       '-NoProfile',
       '-NonInteractive',
@@ -80,9 +82,8 @@ Future<void> main() async {
     }
     final request = Map<String, dynamic>.from(
       jsonDecode(
-            await File('$root/entitlement-request.private.json').readAsString(),
-          )
-          as Map,
+        await File('$root/entitlement-request.private.json').readAsString(),
+      ) as Map,
     );
     final action = request['action'];
     if (!const ['free', 'register', 'sync'].contains(action)) {
@@ -117,11 +118,9 @@ Future<void> main() async {
         null,
         'managed-vpn-v1',
       ).read();
-      final record =
-          jsonDecode(
-                utf8.decode(base64Url.decode(base64Url.normalize(encoded!))),
-              )
-              as Map;
+      final record = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(encoded!))),
+      ) as Map;
       await File('$root/windows-installation.private.json').writeAsString(
         jsonEncode({
           'installationId': record['installationId'],
@@ -182,9 +181,8 @@ Future<void> main() async {
   } finally {
     api?.close();
     result['timeUTC'] = DateTime.now().toUtc().toIso8601String();
-    await File(
-      '$root/entitlement-result.json',
-    ).writeAsString(jsonEncode(result), flush: true);
+    await File('$root/entitlement-result.json')
+        .writeAsString(jsonEncode(result), flush: true);
   }
   exit(result['passed'] == true ? 0 : 1);
 }

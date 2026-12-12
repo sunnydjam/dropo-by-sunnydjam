@@ -160,7 +160,7 @@ func TestServiceFallbackCacheKeepsCursorForNextSession(t *testing.T) {
 			MethodTag:          FreeAccessMethodDirect,
 			State:              serviceStrategyStateFallback,
 			UpdatedAt:          now.Add(-time.Hour),
-			NetworkFingerprint: currentNetworkFingerprint(),
+			NetworkFingerprint: vpnSourceNetworkKey(),
 			NextStrategyIndex:  3,
 		},
 	})
@@ -210,7 +210,7 @@ func TestAutomaticZapretSummaryUsesPersistedWorkingStrategy(t *testing.T) {
 	methods := rankedMethodsForService("discord")
 	working := methods[len(methods)-1]
 	writeServiceStrategyCacheForTest(t, app, map[string]serviceStrategyCacheEntry{
-		"discord": {MethodTag: working.Tag, State: serviceStrategyStateWorking, Source: "discord-live-media", UpdatedAt: time.Now()},
+		"discord": {MethodTag: working.Tag, State: serviceStrategyStateWorking, Source: "discord-live-media", UpdatedAt: time.Now(), NetworkFingerprint: vpnSourceNetworkKey()},
 	})
 	settings := app.storage.GetAppSettings()
 	settings.FreeAccessMethods["discord"] = FreeAccessMethodZapret
@@ -245,7 +245,7 @@ func TestAutomaticZapretSummaryReportsExhaustedCatalog(t *testing.T) {
 	settings := app.storage.GetAppSettings()
 	settings.FreeAccessMethods["youtube"] = FreeAccessMethodZapret
 	writeServiceStrategyCacheForTest(t, app, map[string]serviceStrategyCacheEntry{
-		"youtube": {MethodTag: FreeAccessMethodDirect, State: serviceStrategyStateFallback, Source: "fallback-direct", UpdatedAt: time.Now()},
+		"youtube": {MethodTag: FreeAccessMethodDirect, State: serviceStrategyStateFallback, Source: "fallback-direct", UpdatedAt: time.Now(), NetworkFingerprint: vpnSourceNetworkKey()},
 	})
 	summary := zapretStrategySummary(settings, "youtube", app.loadServiceStrategyCache())
 	if summary["zapretStrategyNotFound"] != true || summary["zapretStrategySource"] != "auto-not-found" {
@@ -272,7 +272,7 @@ func TestServiceFallbackCacheIsFixedUntilNextConnectedSessionValidation(t *testi
 			MethodTag:          FreeAccessMethodVPN,
 			State:              serviceStrategyStateFallback,
 			UpdatedAt:          now,
-			NetworkFingerprint: currentNetworkFingerprint(),
+			NetworkFingerprint: vpnSourceNetworkKey(),
 		},
 	})
 
@@ -305,11 +305,15 @@ func TestServiceCacheInvalidatesAfterNetworkChange(t *testing.T) {
 func TestDiscordWebPrecheckIsNotCachedAsWorkingVoice(t *testing.T) {
 	app := newServiceEngineTestApp(t)
 	method := rankedMethodsForService("discord")[0]
-	app.cacheWebValidatedServiceMethod("discord", method.Tag, "test-web-only")
+	app.cacheWebValidatedServiceMethod(vpnSourceNetworkKey(), "discord", method.Tag, "test-web-only")
 	if _, ok := app.loadServiceStrategyCache()["discord"]; ok {
 		t.Fatal("Discord web-only validation was cached as a working voice strategy")
 	}
-	app.cacheServiceMethod("discord", method.Tag, "discord-live-media")
+	app.cacheServiceMethod(vpnSourceNetworkKey(), "discord", method.Tag, "native-multi-target-selector")
+	if _, ok := app.loadServiceStrategyCache()["discord"]; ok {
+		t.Fatal("reused a discovery-only result from a previous release")
+	}
+	app.cacheServiceMethod(vpnSourceNetworkKey(), "discord", method.Tag, "discord-live-media")
 	entry, ok := app.loadServiceStrategyCache()["discord"]
 	if !ok || entry.MethodTag != method.Tag || entry.Source != "discord-live-media" {
 		t.Fatalf("live-media strategy was not cached: %#v", entry)

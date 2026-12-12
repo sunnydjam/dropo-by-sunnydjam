@@ -6,6 +6,7 @@ class _FreeTransport implements AccountTransport {
   int requests = 0;
   int capabilitiesRequests = 0;
   bool fail = false;
+  AccountApiException? capabilityFailure;
 
   @override
   Future<Map<String, dynamic>> request(
@@ -17,6 +18,7 @@ class _FreeTransport implements AccountTransport {
     expect(method, 'GET');
     if (path == '/v1/capabilities') {
       capabilitiesRequests++;
+      if (capabilityFailure case final error?) throw error;
       return {'individualVPNProfilesAvailable': false};
     }
     requests++;
@@ -32,6 +34,28 @@ class _FreeTransport implements AccountTransport {
 }
 
 void main() {
+  test('individual enrollment reports a gateway outage without importing a shared source', () async {
+    final api = _FreeTransport()
+      ..capabilityFailure = const AccountApiException(
+        'private upstream detail',
+        status: 500,
+      );
+    final result =
+        await ManagedFreeSourceClient(
+          endpoint: 'https://api.example.test',
+          transport: api,
+        ).add(
+          'dropo-free',
+          true,
+          requireIndividual: true,
+          save: (_, _, _, _) async => fail('unexpected source import'),
+        );
+    expect(result['code'], 'profile_service_unavailable');
+    expect(result['success'], isFalse);
+    expect(result.toString(), isNot(contains('private upstream detail')));
+    expect(api.requests, 0);
+  });
+
   test(
     'offer listing and missing consent never request backend or save source',
     () async {

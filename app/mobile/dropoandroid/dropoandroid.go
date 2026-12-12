@@ -3,6 +3,7 @@ package dropoandroid
 import (
 	"context"
 	core "dropocore"
+	"dropocore/regionmap"
 	"encoding/json"
 	"errors"
 	"net"
@@ -19,9 +20,14 @@ const (
 	InterfaceTypeOther    = libbox.InterfaceTypeOther
 )
 
+var stopRegionUpdates func()
+
 func EnsureStarted(basePath, appVersion string) string {
 	androidRuntimeLifecycleMu.Lock()
 	defer androidRuntimeLifecycleMu.Unlock()
+	if stopRegionUpdates == nil && basePath != "" {
+		stopRegionUpdates = regionmap.Start(context.Background(), basePath)
+	}
 	result := core.EnsureStarted(basePath, appVersion)
 	var status struct {
 		Success bool `json:"success"`
@@ -35,6 +41,10 @@ func EnsureStarted(basePath, appVersion string) string {
 func Shutdown() string {
 	androidRuntimeLifecycleMu.Lock()
 	defer androidRuntimeLifecycleMu.Unlock()
+	if stopRegionUpdates != nil {
+		stopRegionUpdates()
+		stopRegionUpdates = nil
+	}
 	core.CancelPendingSourceWork()
 	shutdownXHTTPInstances()
 	return core.Shutdown()
@@ -69,6 +79,10 @@ func CancelPendingSourceWork() {
 }
 
 func Setup(options *SetupOptions) error {
+	return setupRuntime(options, false)
+}
+
+func setupRuntime(options *SetupOptions, limitExtensionMemory bool) error {
 	return libbox.Setup(&libbox.SetupOptions{
 		BasePath:                options.BasePath,
 		WorkingPath:             options.WorkingPath,
@@ -78,6 +92,7 @@ func Setup(options *SetupOptions) error {
 		CommandServerSecret:     options.CommandServerSecret,
 		LogMaxLines:             int(options.LogMaxLines),
 		Debug:                   options.Debug,
+		OomKillerEnabled:        limitExtensionMemory,
 	})
 }
 
@@ -335,6 +350,10 @@ type PlatformInterface interface {
 type platformInterfaceAdapter struct {
 	inner PlatformInterface
 }
+
+// All mobile variants share the store-safe TUN configuration. None needs
+// sing-box loopback_address, including sideloaded clients.
+func (a *platformInterfaceAdapter) UnderAppStore() bool { return true }
 
 func (a *platformInterfaceAdapter) LocalDNSTransport() libbox.LocalDNSTransport {
 	transport := a.inner.LocalDNSTransport()
@@ -774,11 +793,17 @@ type LocalDNSTransport interface {
 }
 
 type ExchangeContext struct {
-	inner *libbox.ExchangeContext
+	inner        *libbox.ExchangeContext
+	lookupResult string
+	lookupFailed bool
 }
 
 func (c *ExchangeContext) Success(result string) {
-	c.inner.Success(result)
+	if c.inner != nil {
+		c.inner.Success(result)
+	} else {
+		c.lookupResult = result
+	}
 }
 
 func (c *ExchangeContext) RawSuccess(result []byte) {
@@ -786,11 +811,19 @@ func (c *ExchangeContext) RawSuccess(result []byte) {
 }
 
 func (c *ExchangeContext) ErrorCode(code int32) {
-	c.inner.ErrorCode(code)
+	if c.inner != nil {
+		c.inner.ErrorCode(code)
+	} else {
+		c.lookupFailed = true
+	}
 }
 
 func (c *ExchangeContext) ErrnoCode(code int32) {
-	c.inner.ErrnoCode(code)
+	if c.inner != nil {
+		c.inner.ErrnoCode(code)
+	} else {
+		c.lookupFailed = true
+	}
 }
 
 type localDNSTransportAdapter struct {

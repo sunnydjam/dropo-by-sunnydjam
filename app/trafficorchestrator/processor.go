@@ -18,6 +18,7 @@ type processorSnapshot struct {
 	strategies          map[string]TrafficStrategy
 	selected            map[string]string
 	routes              map[string]ServiceRouteKind
+	vpnAppPaths         map[string]struct{}
 	usesProcessIdentity bool
 }
 
@@ -143,11 +144,12 @@ func (p *Processor) ApplyPlan(plan TrafficPlan) error {
 		}
 	}
 	snapshot := &processorSnapshot{
-		plan:       plan,
-		classifier: classifier,
-		strategies: make(map[string]TrafficStrategy, len(plan.Strategies)),
-		selected:   make(map[string]string, len(plan.Selections)),
-		routes:     make(map[string]ServiceRouteKind, len(plan.Routes)),
+		plan:        plan,
+		classifier:  classifier,
+		strategies:  make(map[string]TrafficStrategy, len(plan.Strategies)),
+		selected:    make(map[string]string, len(plan.Selections)),
+		routes:      make(map[string]ServiceRouteKind, len(plan.Routes)),
+		vpnAppPaths: stringSet(plan.VPNAppPaths, normalizeProcessIdentity),
 	}
 	for _, service := range plan.Services {
 		if service.VPNOnly {
@@ -335,7 +337,7 @@ func (p *Processor) Process(packet []byte) PacketDecision {
 			return PacketDecision{PlanRevision: snapshot.plan.Revision, Dropped: true, Reason: "expired synthetic destination requires fresh DNS"}
 		}
 		if previous, ok := p.flows.lookup(tuple, snapshot.plan.Revision); ok && previous.Disposition == FlowDirect && !parsed.isInitialTCPSYN() {
-			identity := snapshot.classifier.protectedIdentity(normalizeHost(parsed.flowEvidence().Host), normalizeProcessName(resolveOwner()))
+			identity := snapshot.classifier.protectedIdentity(normalizeHost(parsed.flowEvidence().Host), normalizeProcessIdentity(resolveOwner()))
 			if !identity.Matched {
 				return passDecision(snapshot.plan.Revision, packet, "preserved established direct flow")
 			}
@@ -359,6 +361,14 @@ func (p *Processor) Process(packet []byte) PacketDecision {
 		evidence.Host = fake.Host
 		classification = Classification{Matched: true, ServiceID: fake.ServiceID}
 		route = fake.Route
+		// A DNS mapping is shared between applications, so only override its
+		// Zapret route after looking up the owner of this new socket.
+		if !pinned && route == ServiceRouteZapret && len(snapshot.vpnAppPaths) != 0 {
+			evidence.ProcessName = resolveOwner()
+			if _, bound := snapshot.vpnAppPaths[normalizeProcessIdentity(evidence.ProcessName)]; bound {
+				route = ServiceRouteVPN
+			}
+		}
 	} else {
 		classification = snapshot.classifier.Classify(evidence)
 		route = snapshot.routes[classification.ServiceID]

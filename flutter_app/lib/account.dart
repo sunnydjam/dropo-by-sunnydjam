@@ -394,6 +394,9 @@ class _AccountApi implements AccountTransport {
     try {
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (publicCatalog) {
+        request.headers.set('X-Dropo-Regional-DNS', 'fr1-fi2');
+      }
       if (token != null && token.isNotEmpty) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
@@ -1611,7 +1614,7 @@ class _AccountPageState extends State<AccountPage> with WidgetsBindingObserver {
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 960),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+        padding: EdgeInsets.fromLTRB(20, _isMobileShell ? 20 : 0, 20, 32),
         child: child,
       ),
     ),

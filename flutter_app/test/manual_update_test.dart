@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -148,6 +148,7 @@ Future<_ManualUpdateBridge> _pumpUpdater(
   WidgetTester tester, {
   bool checkUpdates = true,
   bool connectionBusy = false,
+  bool reduceMotion = true,
   Size size = const Size(1280, 860),
   double scale = 1,
   bool mobile = false,
@@ -167,7 +168,10 @@ Future<_ManualUpdateBridge> _pumpUpdater(
   bridge.android = mobile;
   addTearDown(bridge.close);
   await bridge.saveAppConfig(
-    AppConfig.defaults.copyWith(checkUpdates: checkUpdates, reduceMotion: true),
+    AppConfig.defaults.copyWith(
+      checkUpdates: checkUpdates,
+      reduceMotion: reduceMotion,
+    ),
   );
   await tester.pumpWidget(
     RepaintBoundary(
@@ -180,9 +184,8 @@ Future<_ManualUpdateBridge> _pumpUpdater(
           useMaterial3: true,
         ),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(scale)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
           child: child!,
         ),
         home: DropoHomePage(bridge: bridge),
@@ -223,9 +226,8 @@ Future<void> _capture(WidgetTester tester, String name) async {
         .toImage();
     final bytes = await picture.toByteData(format: ui.ImageByteFormat.png);
     await Directory(captureDirectory).create(recursive: true);
-    await File(
-      '$captureDirectory/$name.png',
-    ).writeAsBytes(bytes!.buffer.asUint8List());
+    await File('$captureDirectory/$name.png')
+        .writeAsBytes(bytes!.buffer.asUint8List());
     picture.dispose();
   });
 }
@@ -547,8 +549,14 @@ void main() {
       final semantics = tester.ensureSemantics();
       final bridge = _ManualUpdateBridge()
         ..checkResult = Completer<UpdateInfo>();
+      final animate = viewport.$1.width == 820;
+      if (animate) {
+        binding.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures();
+      }
       await _pumpUpdater(
         tester,
+        reduceMotion: !animate,
         size: viewport.$1,
         scale: viewport.$2,
         mobile: viewport.$3,
@@ -558,7 +566,28 @@ void main() {
       final before = tester.getRect(connection);
       bridge.checkResult!.complete(bridge.availableUpdate);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 90));
+      final entrance = find.byKey(const ValueKey('update-entrance-3.0.34'));
+      final opacity = find.descendant(
+        of: entrance,
+        matching: find.byType(Opacity),
+      );
+      if (animate) {
+        expect(
+          tester.widget<Opacity>(opacity.first).opacity,
+          inExclusiveRange(0.0, 1.0),
+        );
+      } else {
+        expect(
+          find.descendant(
+            of: entrance,
+            matching: find.byType(TweenAnimationBuilder<double>),
+          ),
+          findsNothing,
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 210));
+      if (animate) expect(tester.widget<Opacity>(opacity.first).opacity, 1);
       final action = find.byKey(const ValueKey('update-available-action'));
       final notice = find.byKey(const ValueKey('update-available-notice'));
       final after = tester.getRect(connection);

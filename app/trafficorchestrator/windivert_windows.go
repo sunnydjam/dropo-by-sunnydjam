@@ -342,7 +342,7 @@ func (b *WinDivertBackend) Close() error {
 			}
 		}
 		if b.relayFirewall {
-			b.closeErr = errors.Join(b.closeErr, configureRelayFirewall(0))
+			b.closeErr = errors.Join(b.closeErr, configureRelayFirewall(RelayPorts{}))
 		}
 		b.releaseOwnerMutex()
 	})

@@ -33,7 +33,7 @@ func TestRuntimeFailoverMigratesAlreadyExpandedBootstrap(t *testing.T) {
 		"rules":   []interface{}{map[string]interface{}{"action": "evaluate", "tag": "dropo-dns-0", "server": "dns-remote"}},
 	}
 	ConfigureRuntimeFailover(config)
-	if primary["server"] != BootstrapIPv4 || primary["detour"] != "proxy" {
+	if primary["server"] != Hostname || primary["detour"] != "proxy" {
 		t.Fatal("cached built-in resolver did not retain its detour on migration")
 	}
 	if foreign["server"] != legacyBootstrapIPv4 || len(config["rules"].([]interface{})) != 1 {
@@ -90,7 +90,7 @@ func TestProtectedLookupPinsIPAndRejectsRebinding(t *testing.T) {
 			policy := Default()
 			policy.Resolvers = policy.Resolvers[:1]
 			resolver := Resolver{Policy: policy, TLS: &tls.Config{RootCAs: roots}, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-				if address != BootstrapIPv4+":443" {
+				if address != Hostname+":443" {
 					t.Error("system DNS/bootstrap used")
 				}
 				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
@@ -148,7 +148,7 @@ func TestLookupFallsBackToVerifiedDoT(t *testing.T) {
 	var attempted []string
 	resolver := Resolver{Policy: Default(), TLS: &tls.Config{RootCAs: roots}, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 		attempted = append(attempted, address)
-		if network != "tcp" || address != LatviaIPv4+":853" {
+		if network != "tcp4" || address != LatviaHostname+":853" {
 			return nil, context.DeadlineExceeded
 		}
 		client, server := net.Pipe()
@@ -178,7 +178,7 @@ func TestLookupFallsBackToVerifiedDoT(t *testing.T) {
 	if err != nil || len(addresses) != 1 || addresses[0].String() != "93.184.215.14" {
 		t.Fatalf("DoT lookup: %v %v", addresses, err)
 	}
-	if len(attempted) != 3 || attempted[0] != BootstrapIPv4+":443" || attempted[1] != FinlandIPv4+":443" || attempted[2] != LatviaIPv4+":853" {
+	if len(attempted) != 3 || attempted[0] != Hostname+":443" || attempted[1] != FinlandHostname+":443" || attempted[2] != LatviaHostname+":853" {
 		t.Fatalf("unexpected resolver order: %v", attempted)
 	}
 	resolver.TLS = &tls.Config{RootCAs: x509.NewCertPool()}

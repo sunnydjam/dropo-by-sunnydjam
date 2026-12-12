@@ -17,6 +17,8 @@ if (-not $RepositoryRoot) {
 }
 
 $FiltersDirectory = Join-Path $RepositoryRoot "dependencies\filters"
+$LocalDomainsSource = "scripts/filters/dropo-domains.lst"
+$LocalDomainsPath = Join-Path $RepositoryRoot $LocalDomainsSource
 $ExcludedSharedDomains = @("cloudflare-ech.com", "pages.dev", "workers.dev")
 $VersionPath = Join-Path $FiltersDirectory "version.json"
 $RequiredFiles = @(
@@ -171,6 +173,10 @@ function Test-CurrentBundle {
         $specificIPRuleSets -notcontains "discord_ips") {
         return $false
     }
+    if ($version.routing_policy.dropo_domains_file -ne $LocalDomainsSource -or
+        $version.routing_policy.dropo_domains_sha256 -ne (Get-Sha256 $LocalDomainsPath)) {
+        return $false
+    }
     if ([string]$version.filters_version -ne $LatestTag) {
         return $false
     }
@@ -185,6 +191,10 @@ function Test-CurrentBundle {
         }
     }
     return $true
+}
+
+if (-not (Test-Path -LiteralPath $LocalDomainsPath -PathType Leaf)) {
+    throw "Dropo's domain list is missing: $LocalDomainsPath"
 }
 
 if ($Offline) {
@@ -263,8 +273,10 @@ try {
 
     $rawRefilterIPs = @(Read-NormalizedList (Join-Path $temporaryDirectory "ipsum.lst") "IP")
     $rawDiscordIPs = @(Read-NormalizedList (Join-Path $temporaryDirectory "discord_ips.lst") "IP")
+    $upstreamDomains = @(Read-NormalizedList (Join-Path $temporaryDirectory "domains_all.lst") "Domain")
+    $localDomains = @(Read-NormalizedList $LocalDomainsPath "Domain")
     $lists = [ordered]@{
-        refilter_domains  = @(Read-NormalizedList (Join-Path $temporaryDirectory "domains_all.lst") "Domain")
+        refilter_domains  = @(($upstreamDomains + $localDomains) | Sort-Object -Unique)
         refilter_ips      = @($rawRefilterIPs | Where-Object { Test-SpecificBlockedPrefix $_ })
         community_domains = @(Read-NormalizedList (Join-Path $temporaryDirectory "community_domains.lst") "Domain")
         community_ips     = @(Read-NormalizedList (Join-Path $temporaryDirectory "community_ips.lst") "IP")
@@ -318,6 +330,8 @@ try {
         max_age_days    = 30
         routing_policy  = [ordered]@{
             excluded_shared_domains = $ExcludedSharedDomains
+            dropo_domains_file = $LocalDomainsSource
+            dropo_domains_sha256 = Get-Sha256 $LocalDomainsPath
             max_ip_host_bits     = 4
             specific_ip_rule_sets = @("refilter_ips", "discord_ips")
             rationale            = "Only specific blocked IP ranges are compiled; broad shared provider ranges pass directly."

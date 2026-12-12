@@ -6,17 +6,24 @@ active kill switch. `GetStatus().reconnectProtected` and
 guard confirms its live WFP policy. Automatic process reconnection is not leak
 protection.
 
-## Independent Wintun router and Windows acceptance
+## Independent Wintun routers and Windows acceptance
 
 The Windows protected-routing setting defaults to enabled. While the Dropo
-core is open, a separate process from the verified bundled runtime owns
-`Dropo Protected Routing`.
-It uses the VPN-only catalog, provides local synthetic DNS for catalog names,
-and sends recognized flows only to an authenticated loopback transport link.
+core is open, separate processes from the verified bundled runtime own
+`Dropo Protected Routing` and `Dropo Protected Reserve`. Both use the same
+VPN-only catalog, provide local synthetic DNS for catalog names, and send
+recognized flows only to an authenticated loopback transport link.
 Ordinary traffic has a direct outbound. Disconnecting the VPN closes the
-transport link while keeping the router available. The Windows setting is in
-«Сервисы с обязательным VPN». Closing the core ends this router, and the
-persistent WFP service described below is still a separate deliverable.
+transport link while keeping the routers available. The Windows setting is in
+«Настройки → Списки маршрутизации → Защита от блокировок». Windows uses the
+most-specific matching route. The full VPN TUN has priority over the primary
+router, and the primary router has priority over the prestarted reserve and
+the physical default route. The two passive routers use separate synthetic
+address pools and reject unresolved addresses from their peer's pool. The core
+restores a stopped router while the other router remains active. Full core exit
+or simultaneous failure of both passive routers ends this protection.
+The persistent WFP service described below remains a separate deliverable.
+[Windows route selection](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/route_ws2008)
 
 Run `tools/test-windows-protected-routing.ps1` in the dedicated Dropo Hyper-V
 guest using a hash-verified portable archive and a fresh isolated data folder.
@@ -26,8 +33,11 @@ HTTPS with the VPN off and in both routing modes, and TLS classification for
 two names at the same IPv4 address. It connects an isolated loopback VLESS
 peer to verify forwarding of a cached protected address in both modes.
 Manual Stop and a forced transport crash must retain the router, while
-toggling the feature off restores the original Windows route. Physical
-packet capture across TCP/QUIC and IPv4/IPv6, enterprise DNS, and other VPN
+toggling the feature off restores the original Windows route. The fixture adds
+a local executable and domain while the router is running, checks the toggle
+against both entries, verifies reserve selection after a forced primary exit,
+and checks that each router can be replaced without restarting the other.
+Physical packet capture across TCP/QUIC and IPv4/IPv6, enterprise DNS, and other VPN
 coexistence remain part of the release acceptance below.
 
 The implementation groundwork now includes a typed and bounded `wfpguard.Policy`
@@ -45,6 +55,14 @@ blockers, and a separate selected-services reviewer requires matching plan
 revision, exact flow tuple, positively classified service evidence, and an
 existing VPN route decision. Neither reviewer installs filters or establishes
 a kill-switch guarantee.
+
+The isolated Hyper-V process-filter test exercises an experimental native
+transaction for exact EXE identities. It checks that a direct block remains
+after the installing process exits, that an unrelated EXE retains access, and
+that removing the owned policy restores access. The application switch
+controls both Wintun routers. Production use of these native rules
+requires a verified application inventory, tunnel-interface and work-network
+exceptions, and end-to-end switch, restart, and uninstall tests.
 
 ## Product boundary
 

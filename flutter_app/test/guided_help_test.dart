@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -191,6 +191,10 @@ void main() {
     final stopped = report('verification.no_verified_entry');
     expect(stopped, contains('last_failure_stage: verification'));
     expect(stopped, contains('last_failure_reason: no_verified_entry'));
+    expect(
+      report('source.profile_service_unavailable'),
+      contains('last_failure_reason: profile_service_unavailable'),
+    );
     expect(report('private:secret'), isNot(contains('private:secret')));
     expect(report('private:secret'), isNot(contains('last_failure_reason:')));
   });

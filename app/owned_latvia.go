@@ -20,6 +20,9 @@ func isMainIngress(id string) bool {
 	return id == ownedprofile.Free+ownedprofile.MainSuffix || id == ownedprofile.Boost+ownedprofile.MainSuffix
 }
 func isExtraIngress(id string) bool {
+	if ownedprofile.RegionalIPv6ID(id) {
+		return true
+	}
 	return id == ownedprofile.Free+ownedprofile.ExtraSuffix || id == ownedprofile.Boost+ownedprofile.ExtraSuffix
 }
 
@@ -28,11 +31,14 @@ func isRegionalProvider(id string) bool {
 }
 
 func windowsOwnedFamily(id string) string {
+	if ownedprofile.RegionalIPv6ID(id) {
+		id = strings.TrimSuffix(id, ownedprofile.IPv6Suffix)
+	}
 	if ownedprofile.IsResidential(id) {
 		return strings.TrimSuffix(id, ownedprofile.ResidentialSuffix)
 	}
 	if ownedprofile.IsMoscowCandidate(id) {
-		owner, _, _ := strings.Cut(id, "-moscow-")
+		owner, _, _ := strings.Cut(id, "-moscow")
 		return owner
 	}
 	if isExtraIngress(id) {
@@ -55,12 +61,14 @@ func sameWindowsOwnedFamily(a, b string) bool {
 }
 
 func windowsRouteIngress(provider string) string {
+	if ownedprofile.RegionalIPv6ID(provider) {
+		return ownedprofile.CandidateIngress(windowsOwnedFamily(provider), provider)
+	}
 	if ownedprofile.IsResidential(provider) {
 		return ownedprofile.XHTTP
 	}
 	if ownedprofile.IsMoscowCandidate(provider) {
-		_, method, _ := strings.Cut(provider, "-moscow-")
-		return method
+		return provider[strings.LastIndexByte(provider, '-')+1:]
 	}
 	if isMainIngress(provider) {
 		return ownedprofile.XHTTP
@@ -82,11 +90,14 @@ func windowsRegionalURI(source VPNSource) (string, error) {
 	}
 	ingress := windowsRouteIngress(source.PublicCatalogID)
 	routes := ownedprofile.DirectReserves(windowsOwnedFamily(source.PublicCatalogID), source.URI, time.Now())
+	if ownedprofile.RegionalIPv6ID(source.PublicCatalogID) {
+		routes = ownedprofile.DualStackReserves(windowsOwnedFamily(source.PublicCatalogID), source.URI, time.Now())
+	}
 	if ownedprofile.IsMoscowCandidate(source.PublicCatalogID) {
 		routes = ownedprofile.MoscowReserves(windowsOwnedFamily(source.PublicCatalogID), source.URI, time.Now())
 	}
 	for _, route := range routes {
-		if route.Ingress == ingress {
+		if route.Ingress == ingress && (!(ownedprofile.IsMoscowCandidate(source.PublicCatalogID) || ownedprofile.RegionalIPv6ID(source.PublicCatalogID)) || route.ID == source.PublicCatalogID) {
 			return route.URI, nil
 		}
 	}
@@ -104,7 +115,9 @@ func upsertWindowsOwnedSources(p *ProfileData, owner, raw string) error {
 	disabled := slices.ContainsFunc(p.VPNSources, func(source VPNSource) bool {
 		return source.PublicCatalogID == owner && source.Disabled
 	})
-	extra := append(routes[1:], ownedprofile.MoscowReserves(owner, raw, time.Now())...)
+	dual := ownedprofile.DualStackReserves(owner, raw, time.Now())
+	extra := append(routes[1:], dual[:len(routes)]...)
+	extra = append(extra, ownedprofile.MoscowReserves(owner, raw, time.Now())...)
 	if home, ok := ownedprofile.ResidentialReserve(owner, raw, time.Now()); ok {
 		extra = append(extra, home)
 	}
@@ -198,6 +211,45 @@ func migrateRegionalWindowsSources(p *ProfileData) {
 
 // Each row owns its independently probed routes. A personal subscription keeps
 // only its selected server, and a saved legacy relay never becomes a route.
+func addMissingMoscowSources(p *ProfileData) {
+	present := make(map[string]bool, len(p.VPNSources))
+	v6Count := map[string]int{}
+	for _, source := range p.VPNSources {
+		id := source.PublicCatalogID
+		if !present[id] && ownedprofile.RegionalIPv6ID(id) {
+			v6Count[windowsOwnedFamily(id)]++
+		}
+		present[id] = true
+	}
+	for _, owner := range p.VPNSources {
+		if !ownedprofile.IsPrimary(owner.PublicCatalogID) || !present[ownedprofile.MoscowCandidateID(owner.PublicCatalogID, ownedprofile.XHTTP)] {
+			continue
+		}
+		complete := v6Count[owner.PublicCatalogID] == 3
+		for _, method := range []string{ownedprofile.XHTTP, ownedprofile.Reality, ownedprofile.Hysteria} {
+			complete = complete && present[ownedprofile.MoscowCandidateID(owner.PublicCatalogID, method)] &&
+				present[ownedprofile.SecondaryCandidateID(owner.PublicCatalogID, method)]
+		}
+		if complete {
+			continue
+		}
+		routes := ownedprofile.MoscowReserves(owner.PublicCatalogID, owner.URI, time.Now())
+		for _, v := range ownedprofile.DualStackReserves(owner.PublicCatalogID, owner.URI, time.Now()) {
+			if ownedprofile.RegionalIPv6ID(v.ID) {
+				routes = append(routes, v)
+			}
+		}
+		for _, route := range routes {
+			if present[route.ID] {
+				continue
+			}
+			p.VPNSources = append(p.VPNSources, VPNSource{ID: nextVPNSourceID(p.VPNSources), Name: route.Name, PublicCatalogID: route.ID, URI: owner.URI, Kind: VPNSourceDirect, Disabled: owner.Disabled})
+			present[route.ID] = true
+			p.SingboxConfig, p.XrayConfig, p.XrayConfigReady = nil, nil, false
+		}
+	}
+}
+
 func windowsSourceGroups(sources []VPNSource) [][]VPNSource {
 	byOwner := make(map[string][]VPNSource, 2)
 	for _, source := range sources {
@@ -241,11 +293,30 @@ func windowsRuntimeSourceGroups(sources []VPNSource) [][]VPNSource {
 				return 1
 			}
 			if preference != "" {
-				preferredLeft, preferredRight := windowsRouteIngress(left.PublicCatalogID) == preference, windowsRouteIngress(right.PublicCatalogID) == preference
+				preferredLeft, preferredRight := ownedprofile.PrefersRoute(owner.PublicCatalogID, preference, left.PublicCatalogID, windowsRouteIngress(left.PublicCatalogID)), ownedprofile.PrefersRoute(owner.PublicCatalogID, preference, right.PublicCatalogID, windowsRouteIngress(right.PublicCatalogID))
 				if preferredLeft && !preferredRight {
 					return -1
 				}
 				if preferredRight && !preferredLeft {
+					return 1
+				}
+			}
+			if !moscowLeft && !moscowRight {
+				left6, right6 := ownedprofile.RegionalIPv6ID(left.PublicCatalogID), ownedprofile.RegionalIPv6ID(right.PublicCatalogID)
+				if left6 != right6 {
+					if left6 {
+						return -1
+					}
+					return 1
+				}
+			}
+			if moscowLeft && moscowRight {
+				second := ownedprofile.AssignedSecond(owner.URI)
+				leftAssigned := ownedprofile.OnAssignedIngress(left.PublicCatalogID, second)
+				if leftAssigned != ownedprofile.OnAssignedIngress(right.PublicCatalogID, second) {
+					if leftAssigned {
+						return -1
+					}
 					return 1
 				}
 			}

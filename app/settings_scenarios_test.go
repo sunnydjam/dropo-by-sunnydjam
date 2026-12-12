@@ -1,7 +1,6 @@
 package main
 
 import (
-	"dropocore/aicatalog"
 	"dropocore/dnspolicy"
 	"encoding/json"
 	"os"
@@ -64,10 +63,7 @@ func TestDefaultStorageSettingsMatchCurrentNetworkPolicy(t *testing.T) {
 		t.Fatal("free access state should remain enabled for legacy UI/API compatibility")
 	}
 	for _, svc := range DefaultFreeAccessServices {
-		wantMethod := FreeAccessMethodDirect
-		if svc.Tag == "youtube" || svc.Tag == "discord" || aicatalog.VPNOnly(svc.Tag) {
-			wantMethod = FreeAccessMethodVPN
-		}
+		wantMethod := FreeAccessMethodVPN
 		if got := settings.FreeAccessMethods[svc.Tag]; got != wantMethod {
 			t.Fatalf("fresh route for %s = %q, want %q", svc.Tag, got, wantMethod)
 		}
@@ -78,8 +74,12 @@ func TestDefaultStorageSettingsMatchCurrentNetworkPolicy(t *testing.T) {
 	if !settings.AutoUpdateSub {
 		t.Fatal("subscription auto-update should be enabled by default")
 	}
-	if !settings.EnableLogging || settings.LogLevel != LogLevelInfo {
-		t.Fatalf("logging defaults = enabled:%t level:%q, want enabled info", settings.EnableLogging, settings.LogLevel)
+	wantLogLevel := LogLevelInfo
+	if runtime.GOOS == "windows" {
+		wantLogLevel = LogLevelDebug
+	}
+	if !settings.EnableLogging || settings.LogLevel != wantLogLevel {
+		t.Fatalf("logging defaults = enabled:%t level:%q, want enabled %s", settings.EnableLogging, settings.LogLevel, wantLogLevel)
 	}
 	profile, err := storage.GetActiveProfile()
 	if err != nil {
@@ -100,7 +100,7 @@ func TestLegacyServiceDefaultsMigrateOnce(t *testing.T) {
 	s.data.Profiles[0].SingboxConfig = map[string]interface{}{"outbounds": []interface{}{"legacy"}}
 	s.data.App.FreeAccessMethods = map[string]string{"youtube": "auto", "meta": "vpn", "telegram": "auto", "twitch": "direct"}
 	s.normalizeAppSettings()
-	for tag, want := range map[string]string{"youtube": "vpn", "discord": "vpn", "telegram": "direct", "meta": "vpn", "twitch": "direct", "claude": "vpn"} {
+	for tag, want := range map[string]string{"youtube": "vpn", "discord": "vpn", "telegram": "vpn", "meta": "vpn", "twitch": "direct", "claude": "vpn"} {
 		if got := s.data.App.FreeAccessMethods[tag]; got != want {
 			t.Fatalf("migrated %s = %q, want %q", tag, got, want)
 		}
@@ -327,7 +327,7 @@ func TestWindowsExplicitDialResolverUsesVerifiedRegionalTransport(t *testing.T) 
 			t.Fatal("cached configuration did not acquire a regional dial resolver")
 		}
 		reserve := dns["servers"].([]any)[1].(map[string]any)
-		if reserve["server"] != dnspolicy.FinlandIPv4 || reserve["tls"].(map[string]any)["server_name"] != dnspolicy.FinlandHostname || reserve["detour"] != primary["detour"] {
+		if reserve["server"] != dnspolicy.FinlandHostname || reserve["tls"].(map[string]any)["server_name"] != dnspolicy.FinlandHostname || reserve["detour"] != primary["detour"] {
 			t.Fatal("explicit resolver changed DNS identity or detour")
 		}
 		if !reflect.DeepEqual(stored, cloneJSONMap(config)) || !reflect.DeepEqual(dns["rules"], stored["dns"].(map[string]any)["rules"]) {

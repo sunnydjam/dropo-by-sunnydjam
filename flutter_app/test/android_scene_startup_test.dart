@@ -63,6 +63,7 @@ void main() {
       'art.js',
       'scene.css',
       'vendor/three-0.160.1.min.js',
+      'vendor/three-0.187.0.min.js',
     ]) {
       expect(isAndroidSceneCriticalResource('$base$file'), isTrue);
     }

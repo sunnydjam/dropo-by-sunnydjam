@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,10 +25,12 @@ type routeStrategyMaintenanceJob struct {
 }
 
 type routeProbeCacheFile struct {
-	Version    int                       `json:"version"`
-	UpdatedAt  time.Time                 `json:"updatedAt"`
-	DurationMS int64                     `json:"durationMs"`
-	Services   []routeProbeServiceResult `json:"services"`
+	Network           string                    `json:"network"`
+	StrategiesVersion int                       `json:"strategiesVersion"`
+	Version           int                       `json:"version"`
+	UpdatedAt         time.Time                 `json:"updatedAt"`
+	DurationMS        int64                     `json:"durationMs"`
+	Services          []routeProbeServiceResult `json:"services"`
 }
 
 func (a *App) startRouteStrategyMaintenanceListener() {
@@ -166,6 +169,10 @@ func (a *App) routeStrategyWorkAllowed() bool {
 func (a *App) resetRouteStrategySession() {
 	a.routeStrategyCommitMu.Lock()
 	defer a.routeStrategyCommitMu.Unlock()
+	if a.routeStrategyCancel != nil {
+		a.routeStrategyCancel()
+	}
+	a.routeStrategyCtx, a.routeStrategyCancel = context.WithCancel(context.Background())
 	a.routeStrategySession.Add(1)
 	a.routeStrategyMu.Lock()
 	a.routeStrategyLastAttempt = nil
@@ -182,6 +189,11 @@ func (a *App) invalidateRouteStrategySession() {
 	if a != nil {
 		a.routeStrategyCommitMu.Lock()
 		defer a.routeStrategyCommitMu.Unlock()
+		if a.routeStrategyCancel != nil {
+			a.routeStrategyCancel()
+			a.routeStrategyCancel = nil
+		}
+		a.routeStrategyCtx = nil
 		a.routeStrategySession.Add(1)
 	}
 }
@@ -364,7 +376,7 @@ func (a *App) runRouteProbeDiscovery(reason string) (*routeProbeReport, error) {
 		a.writeLog(fmt.Sprintf("[RouteProbe] failed to save discovery cache: %v", err))
 	}
 	if report != nil {
-		if err := a.saveFreeAccessStrategySelections(report.Services); err != nil {
+		if err := a.saveFreeAccessStrategySelections(report); err != nil {
 			a.writeLog(fmt.Sprintf("[FreeAccess] failed to save strategy selections: %v", err))
 		}
 	}
@@ -447,7 +459,7 @@ func (a *App) loadRouteProbeCache() (*routeProbeCacheFile, error) {
 }
 
 func (a *App) saveRouteProbeCache(report *routeProbeReport) error {
-	if report == nil {
+	if report == nil || report.network == "" || report.network != vpnSourceNetworkKey() {
 		return nil
 	}
 	path := a.routeProbeCachePath()
@@ -458,23 +470,25 @@ func (a *App) saveRouteProbeCache(report *routeProbeReport) error {
 		return err
 	}
 	cache := routeProbeCacheFile{
-		Version:    routeProbeCacheVersion,
-		UpdatedAt:  time.Now(),
-		DurationMS: report.DurationMS,
-		Services:   append([]routeProbeServiceResult(nil), report.Services...),
+		Network:           report.network,
+		StrategiesVersion: serviceStrategiesVersion(),
+		Version:           routeProbeCacheVersion,
+		UpdatedAt:         time.Now(),
+		DurationMS:        report.DurationMS,
+		Services:          append([]routeProbeServiceResult(nil), report.Services...),
 	}
 	data, err := json.MarshalIndent(cache, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := atomicWriteFile(path, data, 0600); err != nil {
 		return err
 	}
 	a.writeLog(fmt.Sprintf("[RouteProbe] discovery cache saved: %s", path))
 	return nil
 }
 
-func (a *App) applyCachedRouteProbeToConfig(configPath string, allowStale bool, activeFreeAccessTags []string) (bool, bool, error) {
+func (a *App) applyCachedRouteProbeToConfig(configPath string, activeFreeAccessTags []string) (bool, bool, error) {
 	cache, err := a.loadRouteProbeCache()
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -491,7 +505,7 @@ func (a *App) applyCachedRouteProbeToConfig(configPath string, allowStale bool, 
 	}
 
 	fresh := routeProbeCacheFresh(cache)
-	if !fresh && !allowStale {
+	if !fresh {
 		return false, false, nil
 	}
 
@@ -531,14 +545,15 @@ func (a *App) usableCachedRouteProbeResults(results []routeProbeServiceResult, a
 
 	filtered := make([]routeProbeServiceResult, 0, len(results))
 	for _, result := range results {
-		if result.Success && result.MethodTag != "" {
-			if result.MethodKind == "transparent" {
-				if !transparentTags[result.MethodTag] {
-					continue
-				}
-			} else if result.MethodKind != "vpn" && freeTags[result.MethodTag] && !activeProxyTags[result.MethodTag] {
+		if !result.Success || result.MethodTag == "" {
+			continue
+		}
+		if result.MethodKind == "transparent" {
+			if !transparentTags[result.MethodTag] {
 				continue
 			}
+		} else if result.MethodKind != "vpn" && freeTags[result.MethodTag] && !activeProxyTags[result.MethodTag] {
+			continue
 		}
 		filtered = append(filtered, result)
 	}
@@ -549,7 +564,11 @@ func routeProbeCacheFresh(cache *routeProbeCacheFile) bool {
 	if cache == nil || cache.UpdatedAt.IsZero() {
 		return false
 	}
-	return time.Since(cache.UpdatedAt) <= routeProbeCacheTTL
+	return cache.Network != "" && cache.Network == vpnSourceNetworkKey() && cache.StrategiesVersion == serviceStrategiesVersion() && validRouteMemoryTime(cache.UpdatedAt, time.Now())
+}
+
+func validRouteMemoryTime(confirmed, now time.Time) bool {
+	return !confirmed.IsZero() && !now.Before(confirmed) && now.Before(confirmed.Add(routeProbeCacheTTL))
 }
 
 func routeProbeSuccessCount(results []routeProbeServiceResult) int {

@@ -1,8 +1,9 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,9 +55,8 @@ Future<void> _pumpPlanet(
           builder: (context, _) {
             flags.parentBuilds++;
             return MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(disableAnimations: flags.reducedMotion),
+              data: MediaQuery.of(context)
+                  .copyWith(disableAnimations: flags.reducedMotion),
               child: TickerMode(
                 enabled: flags.ticker,
                 child: Center(
@@ -108,7 +108,12 @@ Future<void> _pumpPlanet(
   await tester.pump();
 }
 
-Future<void> _capture(WidgetTester tester, String name) async {
+Future<void> _capture(
+  WidgetTester tester,
+  String name, {
+  bool planetOnly = false,
+  double pixelRatio = 1,
+}) async {
   if (!const bool.fromEnvironment('DROPO_UI_CAPTURE')) return;
   const directory = String.fromEnvironment('DROPO_UI_CAPTURE_DIR');
   if (directory.isEmpty) {
@@ -118,15 +123,14 @@ Future<void> _capture(WidgetTester tester, String name) async {
   }
   await tester.runAsync(() async {
     final boundary = tester.renderObject<RenderRepaintBoundary>(
-      _key('rotation-capture'),
+      _key(planetOnly ? 'atlas-planet' : 'rotation-capture'),
     );
-    final image = await boundary.toImage();
+    final image = await boundary.toImage(pixelRatio: pixelRatio);
     try {
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
       await Directory(directory).create(recursive: true);
-      await File(
-        '$directory/$name.png',
-      ).writeAsBytes(bytes!.buffer.asUint8List());
+      await File('$directory/$name.png')
+          .writeAsBytes(bytes!.buffer.asUint8List());
     } finally {
       image.dispose();
     }
@@ -146,8 +150,8 @@ void main() {
     );
     expect(
       await atlasPlanetMascotAssetCountForTesting(),
-      6,
-      reason: 'The three poses and their transition frames must decode offline',
+      11,
+      reason: 'The four poses and their transition frames must decode offline',
     );
   });
   setUp(() {
@@ -157,6 +161,67 @@ void main() {
     );
   });
   tearDown(() => debugMobileShellOverride = null);
+
+  testWidgets(
+    'only the cable overlaps the resting Earth inside its circular limb',
+    (tester) async {
+      final flags = _PlanetFlags()..reducedMotion = true;
+      await _pumpPlanet(tester, flags, desktopComposition: true);
+      const size = Size(320, 320);
+      final painter = _painter(tester);
+      final globe = atlasPlanetGlobeBoundsForTesting(painter, size);
+      final mascot = atlasPlanetMascotBoundsForTesting(painter, size);
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        _key('atlas-planet'),
+      );
+      Future<Uint8List> pixels() async => (await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          return (await image.toByteData())!.buffer.asUint8List();
+        } finally {
+          image.dispose();
+        }
+      }))!;
+      // Both cape corners must reach below their local horizon before clipping.
+      for (final x in [mascot.left, mascot.right]) {
+        final radius = globe.width * .432;
+        final dx = x - globe.center.dx;
+        final rim = globe.center.dy - math.sqrt(radius * radius - dx * dx);
+        expect(mascot.top + mascot.height * .89, greaterThan(rim));
+      }
+      final withMascot = await pixels();
+      flags.update(() => flags.mascotAvailable = false);
+      await tester.pump();
+      final alone = await pixels();
+      var cablePixels = 0, otherPixels = 0;
+      for (var y = 0; y < globe.center.dy; y++) {
+        for (var x = 0; x < 320; x++) {
+          if ((Offset(x + .5, y + .5) - globe.center).distance >
+              globe.width * .432 - 1.5) {
+            continue;
+          }
+          final i = 4 * (y * 320 + x);
+          if (const [
+            0,
+            1,
+            2,
+          ].every((k) => (withMascot[i + k] - alone[i + k]).abs() < 3)) {
+            continue;
+          }
+          final u = (x - mascot.left) / mascot.width;
+          if (u > .24 && u < .37) {
+            cablePixels++;
+          } else {
+            otherPixels++;
+          }
+        }
+      }
+      expect(otherPixels, 0);
+      expect(cablePixels, greaterThan(10));
+      await tester.pumpWidget(const SizedBox.shrink());
+      flags.dispose();
+    },
+  );
 
   testWidgets('Windows rotates the lit surface in every connection palette', (
     tester,
@@ -202,6 +267,19 @@ void main() {
       final before = await surface();
       await tester.pump(const Duration(seconds: 2));
       final after = await surface();
+      await _capture(
+        tester,
+        connected
+            ? 'windows-sunlit'
+            : busy
+            ? 'windows-takeoff'
+            : error
+            ? 'windows-error'
+            : 'windows-offline',
+      );
+      if (connected) {
+        await _capture(tester, 'windows-sunlit-2x', pixelRatio: 2);
+      }
       if (!connected && !busy && !error) {
         expect(before.cityLights + after.cityLights, 0);
         expect(
@@ -211,14 +289,80 @@ void main() {
           }),
           isTrue,
         );
+      } else if (connected) {
+        final colors = after.pixels;
+        int count(bool Function(int, int, int) matches) => colors
+            .where((c) => matches(c >> 16, (c >> 8) & 255, c & 255))
+            .length;
+        expect(after.cityLights, greaterThan(20));
+        expect(count((r, g, b) => b > r + 15 && g > r + 8), greaterThan(100));
+        double brightness(int c) =>
+            .21 * (c >> 16) + .72 * ((c >> 8) & 255) + .07 * (c & 255);
+        double sampleCorner(bool sunward) {
+          var total = 0.0;
+          for (var y = 0; y < 47; y++) {
+            for (var x = 0; x < 47; x++) {
+              total += brightness(
+                colors[sunward ? y * 134 + x : (133 - y) * 134 + 133 - x],
+              );
+            }
+          }
+          return total / (47 * 47);
+        }
+
+        expect(sampleCorner(true), greaterThan(sampleCorner(false) + 9));
+      } else if (error) {
+        expect(
+          after.pixels.where((c) => (c >> 16) > (c & 255) + 10).length,
+          greaterThan(1000),
+        );
       } else {
-        expect(before.cityLights + after.cityLights, greaterThan(20));
+        // Sample a complete pulse. A trough must be indistinguishable
+        // from grayscale, and its most colorful frame must still read as pending.
+        final peaks = <int>[];
+        for (var i = 0; i < 40; i++) {
+          final frame = await surface();
+          var maxChroma = 0;
+          for (final c in frame.pixels) {
+            final r = c >> 16, g = (c >> 8) & 255, b = c & 255;
+            maxChroma = math.max(
+              maxChroma,
+              math.max(r, math.max(g, b)) - math.min(r, math.min(g, b)),
+            );
+          }
+          peaks.add(maxChroma);
+          await _capture(tester, 'connecting-frame-$i', planetOnly: true);
+          await tester.pump(const Duration(milliseconds: 66));
+        }
+        peaks.sort();
+        expect(peaks.first, lessThanOrEqualTo(1));
+        expect(peaks.last, inInclusiveRange(10, 48));
       }
       final changed = before.pixels.indexed
           .where((entry) => entry.$2 != after.pixels[entry.$1])
           .length;
       expect(changed, greaterThan(before.pixels.length ~/ 10));
     }
+    flags.update(() {
+      flags.connected = true;
+      flags.error = false;
+    });
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final activeSurface = await surface();
+    flags.update(() => flags.connected = false);
+    await tester.pump();
+    expect((await surface()).pixels, activeSurface.pixels);
+    await tester.pump(const Duration(milliseconds: 320));
+    final halfway = await surface();
+    expect(halfway.pixels.any((c) => (c >> 16) != (c & 255)), isTrue);
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(
+      (await surface()).pixels.every(
+        (c) => (c >> 16) == (c & 255) && ((c >> 8) & 255) == (c & 255),
+      ),
+      isTrue,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
     flags.dispose();
   });
@@ -266,6 +410,25 @@ void main() {
     flags.dispose();
   });
 
+  testWidgets(
+    'connected mascot blinks, adjusts goggles and rests with reduced motion',
+    (tester) async {
+      final flags = _PlanetFlags()..connected = true;
+      await _pumpPlanet(tester, flags, desktopComposition: true);
+      Map<String, double> weights() =>
+          atlasPlanetPaintedPosesForTesting(_painter(tester));
+      await tester.pump(const Duration(milliseconds: 2680));
+      expect(weights()['blink'], greaterThan(.5));
+      await tester.pump(const Duration(milliseconds: 7300));
+      expect(weights()['glasses'], greaterThan(.9));
+      flags.update(() => flags.reducedMotion = true);
+      await tester.pump();
+      expect(weights(), {'hovering': 1.0});
+      await tester.pumpWidget(const SizedBox.shrink());
+      flags.dispose();
+    },
+  );
+
   testWidgets('launch, interrupted flight and recovery use the drawn frames', (
     tester,
   ) async {
@@ -276,9 +439,9 @@ void main() {
     expect(poses(), {'waiting': 1.0});
     flags.update(() => flags.connecting = true);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 215));
-    expect(poses()['rising'], greaterThan(.95));
-    await tester.pump(const Duration(milliseconds: 215));
+    await tester.pump(const Duration(milliseconds: 163));
+    expect(poses()['peekLift'], greaterThan(.95));
+    await tester.pump(const Duration(milliseconds: 325));
     expect(poses()['pushOff'], greaterThan(.95));
     final atInterruption = poses();
     flags.update(() {
@@ -301,6 +464,41 @@ void main() {
     flags.dispose();
   });
 
+  testWidgets('an immediate disconnect animates back to the resting globe', (
+    tester,
+  ) async {
+    final flags = _PlanetFlags()..connected = true;
+    await _pumpPlanet(tester, flags, desktopComposition: true);
+    double diameter() => atlasPlanetGlobeBoundsForTesting(
+      _painter(tester),
+      const Size(320, 320),
+    ).width;
+    String stage() => atlasPlanetFlightStageForTesting(_painter(tester));
+    final active = diameter();
+    flags.update(() => flags.connected = false);
+    await tester.pump();
+    expect(stage(), 'returning');
+    expect(diameter(), active);
+    await tester.pump(const Duration(milliseconds: 300));
+    final halfway = diameter();
+    expect(halfway, greaterThan(active));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(stage(), 'resting');
+    expect(diameter(), greaterThan(halfway));
+    expect(atlasPlanetPaintedPosesForTesting(_painter(tester)), {
+      'waiting': 1.0,
+    });
+    flags.update(() => flags.connected = true);
+    await tester.pump();
+    flags.update(() => flags.connected = false);
+    await tester.pump();
+    flags.update(() => flags.connecting = true);
+    await tester.pump();
+    expect(stage(), 'launch');
+    await tester.pumpWidget(const SizedBox.shrink());
+    flags.dispose();
+  });
+
   testWidgets('an immediate connection still launches the mascot', (
     tester,
   ) async {
@@ -318,7 +516,7 @@ void main() {
 
   for (final (state, color) in const [
     ('disconnected', Color(0xFFADADAD)),
-    ('connected', Color(0xFF5CF0B0)),
+    ('connected', Color(0xFF49EFC1)),
     ('error', Color(0xFFFF6969)),
     ('connecting', Color(0xFFFFCF78)),
   ]) {
@@ -367,22 +565,33 @@ void main() {
   }
 
   testWidgets(
-    'hidden pauses, visible inactive desktop rotates and resume keeps phase',
+    'desktop focus loss preserves the rendered flight and resumes at the same phase',
     (tester) async {
       final flags = _PlanetFlags();
-      await _pumpPlanet(tester, flags);
-      await tester.pump(const Duration(seconds: 2));
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await _pumpPlanet(tester, flags, desktopComposition: true);
+      flags.update(() => flags.connecting = true);
       await tester.pump();
-      final hidden = _phase(tester);
-      await tester.pump(const Duration(seconds: 7));
-      expect(_phase(tester), hidden);
+      await tester.pump(const Duration(milliseconds: 300));
+      final phase = _phase(tester);
+      final flight = atlasPlanetFlightStageForTesting(_painter(tester));
+      final poses = atlasPlanetPaintedPosesForTesting(_painter(tester));
+      expect(flight, 'launch');
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
-      expect(_phase(tester), closeTo(hidden, 0.001));
+      await tester.pump(const Duration(seconds: 7));
+      expect(_phase(tester), phase);
+      expect(atlasPlanetFlightStageForTesting(_painter(tester)), flight);
+      expect(atlasPlanetPaintedPosesForTesting(_painter(tester)), poses);
+      expect(tester.binding.transientCallbackCount, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       await tester.pump(const Duration(seconds: 2));
-      expect(_phase(tester) - hidden, closeTo(2 / 127.273, 0.002));
+      expect(_phase(tester), phase);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(_phase(tester), closeTo(phase, 0.001));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(atlasPlanetFlightStageForTesting(_painter(tester)), 'orbit');
+      expect(_phase(tester) - phase, closeTo(.4 / 127.273, 0.001));
       await tester.pumpWidget(const SizedBox.shrink());
       flags.dispose();
     },
@@ -537,7 +746,7 @@ void main() {
     await tester.pump();
     expect(_phase(tester), initial);
     expect(_key('planet-connecting'), findsOneWidget);
-    expect(atlasPlanetMascotPoseForTesting(_painter(tester)), 'waiting');
+    expect(atlasPlanetMascotPoseForTesting(_painter(tester)), 'flying');
     expect(
       atlasPlanetColorForTesting(_painter(tester)),
       const Color(0xFFFFCF78),
@@ -546,7 +755,7 @@ void main() {
     await tester.pump();
     expect(_phase(tester), initial);
     expect(_key('planet-connected'), findsOneWidget);
-    expect(atlasPlanetMascotPoseForTesting(_painter(tester)), 'flying');
+    expect(atlasPlanetMascotPoseForTesting(_painter(tester)), 'hovering');
     await tester.pumpWidget(const SizedBox.shrink());
     flags.dispose();
   });
@@ -622,7 +831,7 @@ void main() {
     expect(flags.buttonPresses, 1);
     expect(
       atlasPlanetColorForTesting(_painter(tester)),
-      const Color(0xFF5CF0B0),
+      const Color(0xFF49EFC1),
     );
     await _capture(tester, 'connected-texture-fallback');
     expect(tester.takeException(), isNull);

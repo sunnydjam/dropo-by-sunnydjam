@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dropo/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -293,6 +293,7 @@ void main() {
     tester,
   ) async {
     final bridge = _CatalogBridge()..pendingWrite = Completer<void>();
+    await bridge.setConnected(true);
     await _pump(tester, DropoHomePage(bridge: bridge));
     await openHomeService(tester, 'discord');
     await _tap(tester, 'service-route-discord-vpn');
@@ -392,10 +393,7 @@ void main() {
           expect((await bridge.routingMode())['mode'], mode);
           expect(bridge.modeWrites, 0);
           expect(bridge.writes, 0);
-          expect(
-            find.byKey(const ValueKey('toggle-home-route-services')),
-            mode == 'blocked_only' ? findsOneWidget : findsNothing,
-          );
+          expect(find.byKey(const ValueKey('routing-tab-apps')), findsNothing);
           expect(tester.takeException(), isNull);
         },
       );

@@ -4,11 +4,13 @@ class _SettingsBreadcrumbs extends StatelessWidget {
   const _SettingsBreadcrumbs({
     required this.sections,
     required this.labels,
+    this.currentIcon,
     required this.onSelect,
   });
 
   final List<String> sections;
   final Map<String, String> labels;
+  final IconData? currentIcon;
   final ValueChanged<String>? onSelect;
 
   @override
@@ -19,27 +21,38 @@ class _SettingsBreadcrumbs extends StatelessWidget {
       fontWeight: FontWeight.w600,
     );
     const separator = Icon(Icons.chevron_right, size: 14, color: _atlasMuted);
+    const iconSize = 16.0;
+    const iconGap = 6.0;
     final titles = [
       for (final section in sections)
         _uiText(context, labels[section] ?? section),
     ];
-    final widths = [
-      for (final title in titles)
-        (TextPainter(
-              text: TextSpan(text: title, style: style),
-              textDirection: Directionality.of(context),
-              textScaler: MediaQuery.textScalerOf(context),
-              maxLines: 1,
-            )..layout()).width.ceilToDouble() +
-            12,
-    ];
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    final widths = <double>[];
+    for (final title in titles) {
+      painter.text = TextSpan(text: title, style: style);
+      painter.layout();
+      widths.add(painter.width.ceilToDouble() + 12);
+    }
+    painter.dispose();
+    if (currentIcon != null) widths[widths.length - 1] += iconSize + iconGap;
+
     Widget item(int index) {
       final current = index == sections.length - 1;
+      final label = Text(
+        titles[index],
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
       return TextButton(
         key: ValueKey('breadcrumb-${sections[index]}'),
         style: TextButton.styleFrom(
           textStyle: style,
-          disabledForegroundColor: current ? _atlasText : _atlasMuted,
+          disabledForegroundColor: current ? _atlasMint : _atlasMuted,
           foregroundColor: _atlasMuted,
           minimumSize: const Size(0, 40),
           padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -48,11 +61,16 @@ class _SettingsBreadcrumbs extends StatelessWidget {
         onPressed: current || onSelect == null
             ? null
             : () => onSelect!(sections[index]),
-        child: Text(
-          titles[index],
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        child: current && currentIcon != null
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(currentIcon, size: iconSize, color: _atlasMint),
+                  const SizedBox(width: iconGap),
+                  Flexible(child: label),
+                ],
+              )
+            : label,
       );
     }
 
@@ -124,44 +142,52 @@ class _SettingsLink extends StatelessWidget {
   const _SettingsLink({
     required this.section,
     required this.title,
-    required this.icon,
     required this.onPressed,
     this.detail,
   });
   final String section, title;
   final String? detail;
-  final IconData icon;
   final VoidCallback? onPressed;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Colors.transparent,
-    child: ListTile(
-      key: ValueKey('link-$section'),
-      enabled: onPressed != null,
-      mouseCursor: onPressed != null
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
-      onTap: onPressed,
-      minTileHeight: 48,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      leading: Icon(icon, size: 24, color: _atlasMuted),
-      title: Text(
-        _uiText(context, title),
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-      ),
-      subtitle: detail == null
-          ? null
-          : Text(
-              _uiText(context, detail!),
-              style: const TextStyle(
-                fontSize: 13,
-                color: _atlasMuted,
-                height: 1.4,
+  Widget build(BuildContext context) => _NavigationHover(
+    builder: (hovered) => Material(
+      color: Colors.transparent,
+      child: ListTile(
+        key: ValueKey('link-$section'),
+        enabled: onPressed != null,
+        mouseCursor: onPressed != null
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
+        onTap: onPressed,
+        minTileHeight: 48,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        leading: Icon(
+          _sectionIcon(section),
+          size: 24,
+          color: hovered && onPressed != null ? _atlasMint : _atlasMuted,
+        ),
+        title: Text(
+          _uiText(context, title),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        subtitle: detail == null
+            ? null
+            : Text(
+                _uiText(context, detail!),
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: _atlasMuted,
+                  height: 1.4,
+                ),
               ),
-            ),
-      trailing: const Icon(Icons.chevron_right, size: 20, color: _atlasMuted),
+        trailing: Icon(
+          Icons.chevron_right,
+          size: 20,
+          color: hovered && onPressed != null ? _atlasMint : _atlasMuted,
+        ),
+      ),
     ),
   );
 }
@@ -181,69 +207,36 @@ class _MinimalSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final entries = switch (section) {
-      'advanced' => <(String, String, String, IconData)>[
+      'advanced' => <(String, String, String)>[
         if (!_isMobileShell)
-          (
-            'profiles',
-            'Профили',
-            'Сохранённые конфигурации подключения',
-            Icons.layers_outlined,
-          ),
+          ('profiles', 'Профили', 'Сохранённые конфигурации подключения'),
         if (!_isMobileShell)
-          (
-            'work',
-            'Рабочие сети',
-            'Защищённый доступ к частным сетям',
-            Icons.hub_outlined,
-          ),
+          ('work', 'Рабочие сети', 'Защищённый доступ к частным сетям'),
         (
           'technical-settings',
           'Сеть и диагностика',
           'Логирование, проверка сервисов и компоненты',
-          Icons.tune,
         ),
         if (_isMobileShell)
-          (
-            'dropo_space',
-            'Dropo Space',
-            'Совместимость приложений на Android',
-            Icons.workspaces_outline,
-          ),
+          ('dropo_space', 'Dropo Space', 'Совместимость приложений на Android'),
       ],
-      'help' => <(String, String, String, IconData)>[
+      'help' => <(String, String, String)>[
         (
           'guided-help',
           'Решить проблему',
           'Нет интернета, не открывается сервис или не получается обновиться',
-          Icons.help_outline,
         ),
-        (
-          'logs',
-          'Диагностика',
-          'Журнал и данные для решения проблем',
-          Icons.monitor_heart_outlined,
-        ),
-        (
-          'stats',
-          'Статистика',
-          'Трафик текущего подключения',
-          Icons.bar_chart_rounded,
-        ),
-        (
-          'about',
-          'О приложении',
-          'Версия, проект и лицензии',
-          Icons.info_outline,
-        ),
+        ('logs', 'Диагностика', 'Журнал и данные для решения проблем'),
+        ('stats', 'Статистика', 'Трафик текущего подключения'),
+        ('about', 'О приложении', 'Версия, проект и лицензии'),
       ],
-      _ => <(String, String, String, IconData)>[
+      _ => <(String, String, String)>[
         (
           'app-settings',
           'Приложение',
           _isMobileShell
               ? 'Оформление и обновления'
               : 'Автозапуск и обновления',
-          Icons.settings_outlined,
         ),
         (
           'advanced',
@@ -251,32 +244,39 @@ class _MinimalSettingsPage extends StatelessWidget {
           _isMobileShell
               ? 'Маршруты, диагностика и совместимость'
               : 'Обход, профили и рабочие сети',
-          Icons.shield_outlined,
         ),
         (
-          'vpn-only-services',
-          'Сервисы с обязательным VPN',
-          'ИИ и сервисы с региональными ограничениями',
-          Icons.public_outlined,
+          'manual-routing',
+          'Списки маршрутизации',
+          'Приложения, защита от блокировок, домены и IP-адреса',
         ),
-        ('help', 'Помощь', 'Решение проблем и диагностика', Icons.help_outline),
+        if (Platform.isWindows)
+          (
+            'network-memory',
+            'Сетевая память',
+            'Сохранённые маршруты и сроки их действия',
+          ),
       ],
     };
     return Align(
-      alignment: Alignment.topCenter,
+      alignment: _isMobileShell ? Alignment.topCenter : Alignment.topLeft,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
+        constraints: BoxConstraints(
+          maxWidth: _isMobileShell ? 560 : double.infinity,
+        ),
         child: ListView.separated(
           key: ValueKey('$section-section'),
+          padding: _isMobileShell
+              ? null
+              : const EdgeInsets.fromLTRB(8, 0, 8, 12),
           itemCount: entries.length,
           separatorBuilder: (_, _) => const Divider(height: 1),
           itemBuilder: (context, index) {
-            final (target, title, detail, icon) = entries[index];
+            final (target, title, detail) = entries[index];
             return _SettingsLink(
               section: target,
               title: title,
               detail: detail,
-              icon: icon,
               onPressed: disabled
                   ? null
                   : switch (target) {
@@ -292,7 +292,8 @@ class _MinimalSettingsPage extends StatelessWidget {
 }
 
 class _VPNOnlyServicesPage extends StatefulWidget {
-  const _VPNOnlyServicesPage({required this.bridge});
+  const _VPNOnlyServicesPage({required this.bridge, this.inline = false});
+  final bool inline;
   final CoreBridge bridge;
 
   @override
@@ -305,6 +306,7 @@ class _VPNOnlyServicesPageState extends State<_VPNOnlyServicesPage> {
   bool savingProtection = false;
   String protectionError = '';
   String serviceError = '';
+  String? expandedService;
 
   Future<void> _editCustomService([_CustomVPNService? service]) async {
     final changed = await showDialog<bool>(
@@ -384,7 +386,11 @@ class _VPNOnlyServicesPageState extends State<_VPNOnlyServicesPage> {
       if (result['success'] != true) {
         throw StateError(result['error']?.toString() ?? 'Ошибка сохранения');
       }
-      if (mounted) setState(() => protection = widget.bridge.appConfig());
+      if (mounted) {
+        setState(() {
+          protection = widget.bridge.appConfig();
+        });
+      }
     } catch (error) {
       if (mounted) setState(() => protectionError = _cleanError(error));
     } finally {
@@ -393,144 +399,165 @@ class _VPNOnlyServicesPageState extends State<_VPNOnlyServicesPage> {
   }
 
   @override
-  Widget build(BuildContext context) => _FeaturePage(
-    title: _uiText(context, 'Сервисы с обязательным VPN'),
-    icon: Icons.public_outlined,
-    headerAction: FilledButton.tonalIcon(
-      key: const ValueKey('add-custom-vpn-service'),
+  Widget build(BuildContext context) {
+    final add = _CatalogAddButton(
+      buttonKey: const ValueKey('add-custom-vpn-service'),
+      label: 'Добавить сервис',
       onPressed: _editCustomService,
-      icon: const Icon(Icons.add),
-      label: Text(_uiText(context, 'Добавить')),
-    ),
-    slivers: [
-      SliverPadding(
-        padding: const EdgeInsets.all(16),
-        sliver: SliverToBoxAdapter(
-          child: FutureBuilder<List<RouteService>>(
-            future: catalog,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              if (snapshot.hasError) {
-                return TextButton(
-                  onPressed: () =>
-                      setState(() => catalog = widget.bridge.routes()),
-                  child: Text(_uiText(context, 'Повторить загрузку')),
-                );
-              }
-              final services =
-                  (snapshot.data ?? []).where((s) => s.vpnOnly).toList()..sort(
-                    (a, b) => _homeRouteName(a).compareTo(_homeRouteName(b)),
-                  );
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (Theme.of(context).platform == TargetPlatform.windows)
-                    FutureBuilder<Map<String, dynamic>>(
-                      future: protection,
-                      builder: (context, protectionSnapshot) {
-                        final settings = protectionSnapshot.data;
-                        final enabled =
-                            settings?['protectedRoutingEnabled'] != false;
-                        final ready =
-                            settings?['protectedRoutingReady'] == true;
-                        final message = protectionError.isNotEmpty
-                            ? protectionError
-                            : settings?['protectedRoutingError']?.toString() ??
-                                  '';
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SwitchListTile.adaptive(
-                              key: const ValueKey('protect-vpn-only-when-off'),
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text(
-                                'Защищать сервисы при выключенном VPN',
-                              ),
-                              subtitle: Text(
-                                enabled && settings != null && !ready
-                                    ? 'Локальный маршрутизатор недоступен'
-                                    : 'Обычные сайты открываются напрямую',
-                              ),
-                              value: enabled,
-                              onChanged: savingProtection || settings == null
-                                  ? null
-                                  : _setProtection,
-                            ),
-                            if (message.isNotEmpty) Text(message),
-                            const Divider(),
-                          ],
-                        );
-                      },
-                    ),
-                  Text(
-                    _uiText(
-                      context,
-                      'В обоих режимах эти сервисы используют только VPN. Если VPN недоступен, соединение останавливается.',
-                    ),
-                  ),
-                  FutureBuilder<Map<String, dynamic>>(
-                    future: protection,
-                    builder: (context, snapshot) {
-                      final raw = snapshot.data?['customVPNServices'];
-                      final custom = raw is List
-                          ? raw.whereType<Map>().map(_CustomVPNService.fromJson)
-                          : const <_CustomVPNService>[];
-                      return Column(
-                        children: [
-                          if (serviceError.isNotEmpty) Text(serviceError),
-                          for (final service in custom)
-                            ListTile(
-                              key: ValueKey('custom-vpn-${service.id}'),
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(service.name),
-                              subtitle: SelectableText(
-                                service.domains.join(', '),
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    tooltip: _tr(
-                                      context,
-                                      'Редактировать',
-                                      'Edit',
-                                    ),
-                                    onPressed: () =>
-                                        _editCustomService(service),
-                                    icon: const Icon(Icons.edit_outlined),
-                                  ),
-                                  IconButton(
-                                    tooltip: _uiText(context, 'Удалить'),
-                                    onPressed: () =>
-                                        _removeCustomService(service),
-                                    icon: const Icon(Icons.delete_outline),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                  for (final service in services)
-                    ListTile(
-                      key: ValueKey('vpn-only-${service.tag}'),
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(_homeRouteName(service)),
-                      subtitle: SelectableText(
-                        service.domainSuffixes.join(', '),
+    );
+    final content = FutureBuilder<List<RouteService>>(
+      future: catalog,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return TextButton(
+            onPressed: () => setState(() {
+              catalog = widget.bridge.routes();
+            }),
+            child: Text(_uiText(context, 'Повторить загрузку')),
+          );
+        }
+        final services = (snapshot.data ?? []).where((s) => s.vpnOnly).toList()
+          ..sort((a, b) => _homeRouteName(a).compareTo(_homeRouteName(b)));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                _uiText(
+                  context,
+                  'Пассивная защита от блокировок при потере соединения с VPN.',
+                ),
+                style: const TextStyle(
+                  color: _atlasMuted,
+                  fontSize: 14,
+                  height: 1.4,
+                ),
+              ),
+            ),
+            if (Theme.of(context).platform == TargetPlatform.windows)
+              FutureBuilder<Map<String, dynamic>>(
+                future: protection,
+                builder: (context, protectionSnapshot) {
+                  final settings = protectionSnapshot.data;
+                  final enabled = settings?['protectedRoutingEnabled'] != false;
+                  final ready = settings?['protectedRoutingReady'] == true;
+                  final message = protectionError.isNotEmpty
+                      ? protectionError
+                      : settings?['protectedRoutingError']?.toString() ?? '';
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SwitchListTile.adaptive(
+                        key: const ValueKey('protect-vpn-only-when-off'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Защищать сервисы при выключенном VPN',
+                        ),
+                        subtitle: Text(
+                          enabled && settings != null && !ready
+                              ? 'Локальный маршрутизатор недоступен'
+                              : 'Обычные сайты открываются напрямую',
+                        ),
+                        value: enabled,
+                        onChanged: savingProtection || settings == null
+                            ? null
+                            : _setProtection,
                       ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    ],
-  );
+                      if (message.isNotEmpty) Text(message),
+                      const Divider(height: 1, color: _atlasBorder),
+                    ],
+                  );
+                },
+              ),
+            FutureBuilder<Map<String, dynamic>>(
+              future: protection,
+              builder: (context, snapshot) {
+                final raw = snapshot.data?['customVPNServices'];
+                final custom = raw is List
+                    ? raw.whereType<Map>().map(_CustomVPNService.fromJson)
+                    : const <_CustomVPNService>[];
+                return Column(
+                  children: [
+                    if (serviceError.isNotEmpty) Text(serviceError),
+                    for (final service in custom)
+                      _CatalogRow(
+                        key: ValueKey('custom-vpn-${service.id}'),
+                        icon: const Icon(
+                          Icons.shield_outlined,
+                          color: _atlasMint,
+                        ),
+                        title: service.name,
+                        subtitle: service.domains.join(', '),
+                        actions: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: _tr(context, 'Редактировать', 'Edit'),
+                              onPressed: () => _editCustomService(service),
+                              icon: const Icon(Icons.edit_outlined),
+                            ),
+                            IconButton(
+                              tooltip: _uiText(context, 'Удалить'),
+                              onPressed: () => _removeCustomService(service),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+            for (final service in services)
+              _CatalogRow(
+                rowKey: ValueKey('vpn-only-${service.tag}'),
+                title: _homeRouteName(service),
+                icon: _ServiceBrandIcon(tag: service.tag),
+                expanded: expandedService == service.tag,
+                badge: 'VPN',
+                accentBadge: true,
+                onTap: () => setState(
+                  () => expandedService = expandedService == service.tag
+                      ? null
+                      : service.tag,
+                ),
+                detail: expandedService == service.tag
+                    ? Padding(
+                        padding: const EdgeInsets.only(left: 46, bottom: 12),
+                        child: SelectableText(
+                          [
+                            ...service.domainSuffixes,
+                            ...service.processNames,
+                          ].join(', '),
+                          style: const TextStyle(
+                            color: _atlasMuted,
+                            fontSize: 12,
+                            height: 1.4,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+          ],
+        );
+      },
+    );
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [content, add],
+    );
+    return widget.inline
+        ? body
+        : _FeaturePage(
+            title: _uiText(context, 'Защита от блокировок'),
+            icon: Icons.public_outlined,
+            child: body,
+          );
+  }
 }
 
 class _CustomVPNService {

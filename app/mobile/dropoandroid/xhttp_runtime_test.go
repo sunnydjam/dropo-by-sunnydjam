@@ -515,3 +515,44 @@ func TestManagedDirectTCPProtectsSocketAndResetsOnNetworkChange(t *testing.T) {
 		t.Fatal("old transit connection survived network reset")
 	}
 }
+
+type rotationDNSFixture struct {
+	result  string
+	host    string
+	network string
+}
+
+func (*rotationDNSFixture) Raw() bool { return false }
+func (d *rotationDNSFixture) Lookup(ctx *ExchangeContext, network, domain string) error {
+	d.host, d.network = domain, network
+	ctx.Success(d.result)
+	return nil
+}
+func (*rotationDNSFixture) Exchange(*ExchangeContext, []byte) error {
+	return errors.New("unexpected raw resolver query")
+}
+
+func TestXHTTPInfrastructureBootstrapFollowsPhysicalDNS(t *testing.T) {
+	session := newXHTTPSocketSession(func(int32) error { return nil }, nil)
+	t.Cleanup(session.close)
+	fixture := &rotationDNSFixture{}
+	session.localDNS = fixture
+	for _, answer := range []string{"93.184.215.14", "93.184.215.15"} {
+		fixture.result = "127.0.0.1\n" + answer
+		var attempts []string
+		dial := func(_ context.Context, _, address string) (net.Conn, error) {
+			attempts = append(attempts, address)
+			a, b := net.Pipe()
+			b.Close()
+			return a, nil
+		}
+		stream, err := session.dialInfrastructure(context.Background(), dial, "tcp4", "dns.droponevedimka.ru:443")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = stream.Close()
+		if fixture.host != "dns.droponevedimka.ru" || fixture.network != "ip4" || len(attempts) != 1 || attempts[0] != net.JoinHostPort(answer, "443") {
+			t.Fatalf("physical bootstrap used unexpected attempts %v", attempts)
+		}
+	}
+}

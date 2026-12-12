@@ -105,6 +105,7 @@ func candidateLooksLikeExternalVPN(candidate externalVPNCandidate) bool {
 	status := strings.ToLower(strings.TrimSpace(candidate.Status))
 	haystack := strings.ToLower(candidate.Name + " " + candidate.Detail)
 	if strings.TrimSpace(haystack) == "" || strings.EqualFold(candidate.Name, windowsProtectedRouterInterface) ||
+		strings.EqualFold(candidate.Name, windowsProtectedReserveInterface) ||
 		knownDropoOrNonVPNAdapter(haystack) {
 		return false
 	}

@@ -31,14 +31,16 @@ type UDPRelay struct {
 	once     sync.Once
 }
 
-func StartUDPRelay(registry *UDPRedirectRegistry, proxyAddress string, port int, logger func(string)) (*UDPRelay, error) {
-	if registry == nil || port < 1 || port > 65535 {
-		return nil, errors.New("UDP redirect registry and relay port are required")
+func StartUDPRelay(registry *UDPRedirectRegistry, proxyAddress string, logger func(string)) (*UDPRelay, error) {
+	if registry == nil {
+		return nil, errors.New("UDP redirect registry is required")
 	}
 	if err := validateLoopbackProxyAddress(proxyAddress); err != nil {
 		return nil, err
 	}
-	listener, err := net.ListenUDP("udp", &net.UDPAddr{Port: port})
+	// Windows reserves TCP and UDP ports independently. Keep the socket
+	// that allocated the UDP port open for the lifetime of this relay.
+	listener, err := net.ListenUDP("udp", &net.UDPAddr{})
 	if err != nil {
 		return nil, fmt.Errorf("listen UDP redirect relay: %w", err)
 	}
@@ -50,6 +52,10 @@ func StartUDPRelay(registry *UDPRedirectRegistry, proxyAddress string, port int,
 	relay.wg.Add(1)
 	go relay.readLoop()
 	return relay, nil
+}
+
+func (relay *UDPRelay) Port() int {
+	return relay.listener.LocalAddr().(*net.UDPAddr).Port
 }
 
 func (relay *UDPRelay) Close() error {

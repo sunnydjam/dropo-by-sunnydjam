@@ -54,7 +54,7 @@ func TestWindowsSessionMigratesOnlyIndependentSourceStreams(t *testing.T) {
 	} {
 		old := map[string]any{"tag": "auto-select", "type": "selector", "outbounds": tc.tags}
 		cfg := map[string]any{"outbounds": []any{old}}
-		runtime := windowsSessionConfig(cfg)
+		runtime := windowsSessionConfig(cfg, false)
 		out := runtime["outbounds"].([]any)[0].(map[string]any)
 		if (out["interrupt_exist_connections"] == true) != tc.want || old["interrupt_exist_connections"] != nil {
 			t.Fatal("incorrect cached source selector migration")
@@ -141,4 +141,13 @@ func TestVPNSourceMonitorStartsAsynchronouslyAndInvalidatesOldSession(t *testing
 		t.Fatal("old VPN-source monitor generation became active in the next session")
 	}
 	app.stopVPNSourceMonitor()
+}
+
+func TestManagedRankingPreservesEstablishedFlows(t *testing.T) {
+	stored := buildVPNSourceFallbackOutbound([]string{"vpn-source-a", "vpn-source-b"})
+	cfg := map[string]any{"outbounds": []any{stored}}
+	group := windowsSessionConfig(cfg, true)["outbounds"].([]any)[0].(map[string]any)
+	if group["interrupt_exist_connections"] == true || stored["interrupt_exist_connections"] != true {
+		t.Fatal("optimization interrupted connections or mutated stored configuration")
+	}
 }

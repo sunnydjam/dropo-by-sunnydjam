@@ -192,7 +192,8 @@ class DropoVpnService :
 
     override fun onDestroy() {
         sessionFence.destroy()
-        stopVpn(stopSelf = false)
+        val failure = (DropoVpnRuntime.snapshot()["error"] as? String)?.takeIf { it.isNotBlank() }
+        stopVpn(stopSelf = false, failureMessage = failure)
         executor.shutdown()
         nativeLogs.close()
         foregroundActive = false
@@ -908,7 +909,7 @@ class DropoVpnService :
                     listener.updateDefaultInterface("", -1, false, false)
                     if (!initial) {
                         runCatching { commandServer?.resetNetwork() }
-                        commandServer?.stopSourceSelection()
+                        commandServer?.suspendSourceSelection()
                     }
                 }
             }
@@ -1047,8 +1048,7 @@ class DropoVpnService :
         protection: VpnProtectionState,
     ): Notification {
         val safeText = userNotificationText(text)
-        val openIntent = packageManager.getLaunchIntentForPackage(packageName)
-            ?: Intent(this, MainActivity::class.java)
+        val openIntent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val openPendingIntent = PendingIntent.getActivity(
             this,
             0,

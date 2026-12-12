@@ -40,12 +40,10 @@ bool ownedAccountMirrorPathAllowed(String path, String method) {
     ).hasMatch(path);
   }
   if (method == 'POST') {
-    return RegExp(
-          r'^/v1/auth/challenges/[A-Za-z0-9_-]{8,256}/exchange$',
-        ).hasMatch(path) ||
-        RegExp(
-          r'^/v1/action-confirmations/[A-Za-z0-9_-]{8,256}/consume$',
-        ).hasMatch(path);
+    return RegExp(r'^/v1/auth/challenges/[A-Za-z0-9_-]{8,256}/exchange$')
+            .hasMatch(path) ||
+        RegExp(r'^/v1/action-confirmations/[A-Za-z0-9_-]{8,256}/consume$')
+            .hasMatch(path);
   }
   return false;
 }
@@ -53,9 +51,9 @@ bool ownedAccountMirrorPathAllowed(String path, String method) {
 /// These routes are compiled trust, never URLs supplied by a capability reply.
 /// The logical issuer and protected-vault origin remain the canonical service.
 class OwnedHttpRoute {
-  const OwnedHttpRoute(this.uri, this.address, {this.reserve = false});
+  const OwnedHttpRoute(this.uri, {this.owned = false, this.reserve = false});
   final Uri uri;
-  final InternetAddress? address;
+  final bool owned;
   final bool reserve;
 }
 
@@ -88,24 +86,28 @@ List<OwnedHttpRoute> ownedHttpRoutes(
       throw const FormatException('Untrusted protected request.');
     }
     // Explicit custom deployments retain their own origin and transport.
-    return [OwnedHttpRoute(canonical, null)];
+    return [OwnedHttpRoute(canonical)];
   }
   final prefix = account ? '/dropo-api' : '/dropo-subscription';
   return [
-    OwnedHttpRoute(canonical, InternetAddress('109.120.152.117')),
+    OwnedHttpRoute(canonical, owned: true),
     OwnedHttpRoute(
       canonical.replace(
         host: 'ms-api.ordaflow.net',
         path: '$prefix${canonical.path}',
       ),
-      InternetAddress('91.229.239.99'),
+      owned: true,
       reserve: true,
     ),
   ];
 }
 
-typedef OwnedHttpDial =
-    Future<ConnectionTask<Socket>> Function(Uri uri, InternetAddress address);
+typedef OwnedHttpLookup = Future<List<InternetAddress>> Function(String host);
+
+typedef OwnedHttpDial = Future<ConnectionTask<Socket>> Function(
+  Uri uri,
+  InternetAddress address,
+);
 
 /// An acquired request is never replayed. Its owner writes authentication/body
 /// exactly once, reads the response and releases the per-attempt HTTP client.
@@ -121,13 +123,19 @@ class OwnedHttpTransport {
     this.connectTimeout = const Duration(seconds: 4),
     this.reserveAffinity = const Duration(minutes: 5),
     OwnedHttpDial? dial,
+    OwnedHttpLookup? lookup,
     DateTime Function()? clock,
   }) : _dial = dial ?? createPinnedTlsConnection,
+       _lookup =
+           lookup ??
+           ((host) =>
+               InternetAddress.lookup(host, type: InternetAddressType.IPv4)),
        _clock = clock ?? DateTime.now;
 
   final OwnedHttpResource resource;
   final Duration connectTimeout, reserveAffinity;
   final OwnedHttpDial _dial;
+  final OwnedHttpLookup _lookup;
   final DateTime Function() _clock;
   final _clients = <HttpClient>{};
   DateTime? _reserveUntil;
@@ -145,20 +153,63 @@ class OwnedHttpTransport {
       final client = HttpClient()..connectionTimeout = connectTimeout;
       _clients.add(client);
       var abandoned = false;
+      ConnectionTask<Socket>? attempt;
       void dispose() {
         abandoned = true;
+        attempt?.cancel();
         _clients.remove(client);
         client.close(force: true);
       }
 
-      if (route.address != null) {
+      if (route.owned) {
         client.findProxy = (_) => 'DIRECT';
-        client.connectionFactory = (uri, proxyHost, proxyPort) {
+        client.connectionFactory = (uri, proxyHost, proxyPort) async {
           if (proxyHost != null || uri.origin != route.uri.origin) {
             throw const FormatException('Untrusted protected transport.');
           }
-          // TLS SNI, HTTP Host and certificate verification all use route.uri.
-          return _dial(uri, route.address!);
+          final watch = Stopwatch()..start();
+          final addresses = (await _lookup(uri.host).timeout(connectTimeout))
+              .where((address) => address.type == InternetAddressType.IPv4)
+              .take(8)
+              .toList(growable: false);
+          for (var i = 0; i < addresses.length; i++) {
+            final remaining = connectTimeout - watch.elapsed;
+            if (abandoned || _closed || remaining <= Duration.zero) break;
+            final budget = remaining ~/ (addresses.length - i);
+            try {
+              final task = await _dial(uri, addresses[i]);
+              attempt = task;
+              if (abandoned || _closed) {
+                task.cancel();
+                unawaited(
+                  task.socket.then<void>(
+                    (socket) => socket.destroy(),
+                    onError: (Object _, StackTrace _) {},
+                  ),
+                );
+                break;
+              }
+              final socket = await task.socket.timeout(
+                budget,
+                onTimeout: () {
+                  task.cancel();
+                  throw TimeoutException('Protected route timed out.', budget);
+                },
+              );
+              attempt = null;
+              return ConnectionTask.fromSocket(
+                Future.value(socket),
+                socket.destroy,
+              );
+            } on SocketException {
+              if (i + 1 == addresses.length) rethrow;
+            } on HandshakeException {
+              if (i + 1 == addresses.length) rethrow;
+            } on TimeoutException {
+              if (i + 1 == addresses.length) rethrow;
+            }
+          }
+          throw const SocketException('Protected DNS route unavailable.');
         };
       }
       try {

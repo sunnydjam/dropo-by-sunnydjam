@@ -34,7 +34,7 @@ const maxAndroidVPNSources = 16
 // The existing HTTPS relays have dedicated persistent slots. Direct FI/LV
 // sources are generated in memory and do not evict existing subscriptions.
 const maxAndroidSourceCandidates = maxAndroidVPNSources + 2
-const maxAndroidRuntimeSourceCandidates = maxAndroidSourceCandidates + 12
+const maxAndroidRuntimeSourceCandidates = maxAndroidVPNSources + 2*12 // two owned profiles can add twelve routes each
 
 func androidLogicalSourceCount(sources []androidVPNSource) int {
 	count := 0
@@ -188,6 +188,12 @@ func androidSourcesViewLocked() map[string]interface{} {
 			"response": response, "ingress_responses": ingresses,
 		})
 	}
+	liveViews := mobileRouteViewsLocked()
+	for _, view := range views {
+		for k, v := range liveViews[view["id"].(string)] {
+			view[k] = v
+		}
+	}
 	return map[string]interface{}{"success": true, "sources": views, "running": current.Connected,
 		"autoSelect": current.VPNSourceAutoSelect, "autoSelectSupported": true, "fallbackSupported": true}
 }
@@ -205,7 +211,7 @@ func changeAndroidSources(method string, args []interface{}) string {
 		if provider := stringArg(args, 0, ""); ownedprofile.IsProvider(provider) {
 			return addOwnedAndroidSource(provider, stringArg(args, 2, ""), boolArg(args, 3, false))
 		}
-		return androidSourceError("Для Dropo Free нужен индивидуальный профиль Латвии.")
+		return androidSourceError("Для Dropo Free нужен индивидуальный профиль Франции.")
 	}
 	mu.Lock()
 	migrateAndroidSourcesLocked()

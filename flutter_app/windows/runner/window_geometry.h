@@ -57,6 +57,29 @@ constexpr bool ValidPlacement(const SavedPlacement& saved) {
          bounds.right > bounds.left && bounds.bottom > bounds.top;
 }
 
+// A single unit is one quarter of the client width and one third of its
+// height. Quantizing in physical pixels keeps the ratio exact at every DPI.
+struct AspectLimits { int minimum; int maximum; int frame_x; int frame_y; };
+
+constexpr AspectLimits ClientLimits(int work_w, int work_h, int frame_x,
+                                    int frame_y, unsigned dpi) {
+  const int available = std::min((work_w * 92 / 100 - frame_x) / 4,
+                                 (work_h * 92 / 100 - frame_y) / 3);
+  const int maximum = std::max(1, std::min(ScaleForDpi(280, dpi), available));
+  return {std::min(ScaleForDpi(200, dpi), maximum), maximum, frame_x, frame_y};
+}
+
+constexpr Rect ResizeClient(Rect rect, AspectLimits limits, bool use_height,
+                            bool left_edge, bool top_edge) {
+  const int proposed = use_height ? (rect.bottom - rect.top - limits.frame_y + 1) / 3
+                                  : (rect.right - rect.left - limits.frame_x + 2) / 4;
+  const int unit = std::clamp(proposed, limits.minimum, limits.maximum);
+  const int w = 4 * unit + limits.frame_x, h = 3 * unit + limits.frame_y;
+  const int left = left_edge ? rect.right - w : rect.left;
+  const int top = top_edge ? rect.bottom - h : rect.top;
+  return {left, top, left + w, top + h};
+}
+
 constexpr Rect ClampToWorkArea(Rect bounds, Rect work) {
   if (work.right <= work.left || work.bottom <= work.top) {
     return bounds;

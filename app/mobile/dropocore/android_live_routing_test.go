@@ -44,11 +44,21 @@ func TestAndroidLiveRoutingKeepsPreparedPoolAndActiveCandidate(t *testing.T) {
 		}
 		apply("SetRoutingMode", `["blocked_only"]`)
 		apply("SetFreeAccessServiceMethod", `["meta","direct"]`)
+		apply("SetFreeAccessServiceMethod", `["telegram","direct"]`)
 		assertAndroidLiveMetaRoute(t, activeConfig, "direct", "dns-direct")
 		apply("SetRoutingMode", `["all_traffic"]`)
 		assertAndroidLiveMetaRoute(t, activeConfig, "", "")
+		telegram := "org.telegram.messenger.web"
+		automatic := decodeAndroidDNSFixture(t, activeConfig, nil)
+		if !androidContainsPackageRoute(automatic, telegram, "proxy") || androidContainsPackageRoute(automatic, telegram, "direct") {
+			t.Fatal("automatic mode must route Telegram through the active VPN")
+		}
 		apply("SetRoutingMode", `["blocked_only"]`)
 		assertAndroidLiveMetaRoute(t, activeConfig, "direct", "dns-direct")
+		manual := decodeAndroidDNSFixture(t, activeConfig, nil)
+		if !androidContainsPackageRoute(manual, telegram, "direct") || androidContainsPackageRoute(manual, telegram, "proxy") {
+			t.Fatal("manual mode must restore Telegram's saved route")
+		}
 		gotID, gotTag := ActiveAndroidSource()
 		if gotID != candidate.ID || gotTag != candidate.Tag || !reflect.DeepEqual(current.preparedSources, candidates) ||
 			!current.Connected || current.StartedAt != startedAt || current.TotalSessions != totalSessions {
@@ -83,6 +93,25 @@ func TestAndroidCustomVPNDomainSurvivesModeChangesAndIsRemovedLive(t *testing.T)
 		}
 		if androidContainsDomainRoute(parsed, "vk.com", "proxy") != want || androidContainsDNSServer(parsed, "vk.com", "dns-remote") != want {
 			t.Fatalf("custom VPN rule presence must be %t", want)
+		}
+	}
+	apply("SetPersonalAddress", `["test.example",false]`)
+	apply("SetPersonalAddress", `["8.8.8.8",false]`)
+	apply("SetApplicationBinding", `["","com.example.player","user-app-vpn"]`)
+	for _, mode := range []string{"all_traffic", "blocked_only"} {
+		apply("SetRoutingMode", `["`+mode+`"]`)
+		for _, entry := range []string{"test.example", "dropo-user-ips", "8.8.8.8/32", "com.example.player"} {
+			if !strings.Contains(active, entry) {
+				t.Fatal("personal route missing", entry, mode)
+			}
+		}
+	}
+	apply("SetApplicationBinding", `["com.example.player","",""]`)
+	apply("SetPersonalAddress", `["test.example",true]`)
+	apply("SetPersonalAddress", `["8.8.8.8",true]`)
+	for _, entry := range []string{"test.example", "dropo-user-ips", "com.example.player"} {
+		if strings.Contains(active, entry) {
+			t.Fatal("personal route retained", entry)
 		}
 	}
 	apply("SetCustomVPNService", `["","Custom VK","vk.com",false]`)

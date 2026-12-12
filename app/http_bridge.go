@@ -38,8 +38,16 @@ var bridgeCallableMethods = map[string]struct{}{
 	"DeleteProfile":                   {},
 	"DeleteWireGuard":                 {},
 	"DownloadAndInstallUpdate":        {},
+	"SetPersonalAddress":              {},
+	"SetApplicationBinding":           {},
+	"GetApplicationBindings":          {},
+	"SearchBlockedCatalog":            {},
 	"GetAppConfig":                    {},
 	"SetProtectedRouting":             {},
+	"NetworkMemory":                   {},
+	"RouteRecoverySettings":           {},
+	"SetRouteRecovery":                {},
+	"EditRecoveredRoute":              {},
 	"SetCustomVPNService":             {},
 	"GetBypassRouteSummary":           {},
 	"GetCurrentSubscription":          {},
@@ -58,6 +66,8 @@ var bridgeCallableMethods = map[string]struct{}{
 	"OpenConfigFolder":                {},
 	"OpenExternalLink":                {},
 	"OpenFingerprintFolder":           {},
+	"ExportLogFile":                   {},
+	"PrepareWindowsSupport":           {},
 	"OpenLogs":                        {},
 	"OpenTelegramProxySettings":       {},
 	"ParseWireGuardConfigAPI":         {},
@@ -239,6 +249,9 @@ func newBridgeMux(app *App, token string) http.Handler {
 			return
 		}
 		writeBridgeJSON(w, map[string]interface{}{"success": true})
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
 		go app.FinalizeQuit()
 	})
 
@@ -270,6 +283,10 @@ func callAppMethod(app *App, req bridgeCallRequest) (interface{}, error) {
 		args = append(args, value)
 	}
 
+	switch req.Method {
+	case "SaveAppConfig", "SetRoutingMode", "SetManagedIngress", "SetVPNSourceNode", "SetVPNSourceNodeByID", "SetFreeAccessServiceMethod", "SetRouteRecovery", "EditRecoveredRoute", "PrepareWindowsSupport", "ExportLogFile":
+		app.writeLog("[UI] " + req.Method)
+	}
 	values := method.Call(args)
 	if len(values) == 0 {
 		return map[string]interface{}{"success": true}, nil

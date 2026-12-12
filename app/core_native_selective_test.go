@@ -110,8 +110,9 @@ func TestNativeVPNOnlyCaptureLeavesUnrelatedHandshakesInKernel(t *testing.T) {
 
 func TestNativeSelectiveCaptureCatalogUsesOnlyNonDirectPolicies(t *testing.T) {
 	settings := GlobalAppSettings{FreeAccessMethods: DefaultFreeAccessServiceMethodState()}
-	settings.FreeAccessMethods["discord"] = FreeAccessMethodDirect
-	settings.FreeAccessMethods["youtube"] = FreeAccessMethodDirect
+	for tag := range settings.FreeAccessMethods {
+		settings.FreeAccessMethods[tag] = FreeAccessMethodDirect
+	}
 	if catalog := nativeSelectiveCaptureCatalogForSettings(settings); slices.ContainsFunc(catalog, func(r traffic.ServiceRule) bool { return !aicatalog.VPNOnly(r.ID) }) {
 		t.Fatalf("all-direct settings produced capture services: %+v", catalog)
 	}
@@ -171,7 +172,7 @@ func TestNativeCriticalAppsHaveExactBootstrapScope(t *testing.T) {
 
 func TestNativeTrafficManagerSessionModeCanChangeOnlyWhileStopped(t *testing.T) {
 	manager := NewNativeTrafficManager(t.TempDir(), nil)
-	if err := manager.ConfigureSelectiveSession("127.0.0.1:2088", nativeSelectiveCaptureCatalog(), false); err != nil {
+	if err := manager.ConfigureSelectiveSession("127.0.0.1:2088", "127.0.0.1:2089", nativeSelectiveCaptureCatalog(), false); err != nil {
 		t.Fatal(err)
 	}
 	if manager.selective == nil || manager.selective.proxyAddress != "127.0.0.1:2088" {

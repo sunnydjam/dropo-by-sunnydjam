@@ -1,0 +1,3 @@
+# PyPI package index and distribution files are both required by pip.
+files.pythonhosted.org
+pypi.org

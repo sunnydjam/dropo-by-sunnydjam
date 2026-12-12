@@ -4,6 +4,8 @@ import (
 	"context"
 	"dropocore/ownedprofile"
 	"dropocore/sourcehistory"
+	"dropocore/sourceplan"
+	"fmt"
 	"slices"
 	"sort"
 	"time"
@@ -11,7 +13,6 @@ import (
 
 const vpnSourceSelectionBudget = 15 * time.Second
 const vpnSourceProbeWorkers = 3
-const managedVPNSourceProbeWorkers = 6
 
 func (a *App) automaticVPNSourceSelection() bool {
 	if a.storage == nil {
@@ -49,9 +50,31 @@ func (a *App) sessionVPNSourceTags() []string {
 	return tags
 }
 
+// An older profile, or one with disabled routes, can contain just one
+// usable managed outbound per tier. It still observes subscription priority.
+func (a *App) hasManagedVPNGroup(groups [][]string) bool {
+	if slices.ContainsFunc(groups, func(g []string) bool { return len(g) > 1 }) {
+		return true
+	}
+	if len(groups) == 0 || a.storage == nil {
+		return false
+	}
+	profile, err := a.storage.GetActiveProfile()
+	if err != nil {
+		return false
+	}
+	tags := map[string]bool{}
+	for _, g := range groups {
+		if len(g) > 0 {
+			tags[g[0]] = true
+		}
+	}
+	return slices.ContainsFunc(profile.VPNSources, func(s VPNSource) bool { return tags["vpn-source-"+s.ID] && windowsOwnedFamily(s.PublicCatalogID) != "" })
+}
+
 func (a *App) selectInitialVPNSource(ctx context.Context, generation uint64) {
 	groups := a.configuredVPNSourceTagGroups()
-	if slices.ContainsFunc(groups, func(group []string) bool { return len(group) > 1 }) {
+	if a.hasManagedVPNGroup(groups) {
 		a.selectManagedSourcesInitially(ctx, generation, groups)
 		return
 	}
@@ -83,6 +106,7 @@ func (a *App) selectInitialVPNSource(ctx context.Context, generation uint64) {
 		delay int
 	}
 	delays := map[string]int{}
+	a.writeLog(fmt.Sprintf("[VPNSources] Сравниваем HTTPS-задержку %d источников. Первый ответивший запускается сразу, следующие располагаются по задержке.", len(groups)))
 	winner := ""
 	sourcehistory.Race(probeCtx, groups, vpnSourceProbeWorkers, func(pctx context.Context, group []string) response {
 		for _, tag := range group {
@@ -101,6 +125,7 @@ func (a *App) selectInitialVPNSource(ctx context.Context, generation uint64) {
 		delays[result.tag] = result.delay
 		if winner == "" && a.switchConfirmedSource(ctx, generation, result.tag, true) {
 			winner = result.tag
+			a.writeLog(fmt.Sprintf("[VPNSources] Выбран %s, задержка %d мс", a.sourceDisplay(winner), result.delay))
 			a.setVPNSourceAvailabilityForMonitor(generation, true, "")
 		}
 	})
@@ -130,8 +155,8 @@ func (a *App) selectInitialVPNSource(ctx context.Context, generation uint64) {
 	}
 }
 
-func (a *App) managedSourceTags() (map[string]bool, map[string]bool, map[string]bool) {
-	moscow, preferred := map[string]bool{}, map[string]bool{}
+func (a *App) managedSourceTags() (map[string]bool, map[string]int, map[string]bool) {
+	moscow, preferred := map[string]bool{}, map[string]int{}
 	home := map[string]bool{}
 	if a.storage == nil {
 		return moscow, preferred, home
@@ -143,6 +168,7 @@ func (a *App) managedSourceTags() (map[string]bool, map[string]bool, map[string]
 	for _, group := range windowsSourceGroups(profile.VPNSources) {
 		owner := group[0]
 		method := ownedprofile.NormalizeIngress(owner.PublicCatalogID, owner.ManagedIngress)
+		second := ownedprofile.AssignedSecond(owner.URI)
 		for _, route := range group {
 			tag := "vpn-source-" + route.ID
 			if ownedprofile.IsResidential(route.PublicCatalogID) {
@@ -150,135 +176,84 @@ func (a *App) managedSourceTags() (map[string]bool, map[string]bool, map[string]
 			}
 			if ownedprofile.IsMoscowCandidate(route.PublicCatalogID) && !owner.Disabled && !route.Disabled && !ownedSourceExpired(route) {
 				moscow[tag] = true
+				if ownedprofile.OnAssignedIngress(route.PublicCatalogID, second) {
+					preferred[tag]++
+				}
 			}
-			if method != "" && method == windowsRouteIngress(route.PublicCatalogID) {
-				preferred[tag] = true
+			if ownedprofile.PrefersRoute(owner.PublicCatalogID, method, route.PublicCatalogID, windowsRouteIngress(route.PublicCatalogID)) {
+				preferred[tag] += 2
 			}
 		}
 	}
 	return moscow, preferred, home
 }
 
-func partitionManagedGroups(groups [][]string, moscow map[string]bool, omit string) (primary, direct [][]string, primaryTags, directTags []string) {
-	for _, group := range groups {
-		var first, next []string
-		for _, tag := range group {
-			if tag == omit {
-				continue
-			}
-			if moscow[tag] {
-				first = append(first, tag)
-			} else {
-				next = append(next, tag)
-			}
-		}
-		primary, direct = append(primary, first), append(direct, next)
-		primaryTags, directTags = append(primaryTags, first...), append(directTags, next...)
-	}
-	return
-}
-
-func (a *App) measureManagedStage(ctx context.Context, generation uint64, groups [][]string, tags []string, preferred map[string]bool) ([]string, map[string]int) {
-	probeCtx, cancel := context.WithTimeout(ctx, vpnSourceSelectionBudget)
-	defer cancel()
-	delays := make(map[string]int, len(tags))
-	sourcehistory.Race(probeCtx, tags, managedVPNSourceProbeWorkers, func(probeCtx context.Context, tag string) int {
-		return a.initialVPNSourceDelay(probeCtx, generation, tag)
-	}, func(tag string, delay int) { delays[tag] = delay })
-	rank := func(group []string) []string {
-		sorted := rankVPNSourceLatencies(group, delays)
-		if len(preferred) != 0 {
-			slices.SortStableFunc(sorted, func(a, b string) int {
-				first, second := preferred[a] && delays[a] > 0, preferred[b] && delays[b] > 0
-				if first == second {
-					return 0
-				}
-				if first {
-					return -1
-				}
-				return 1
-			})
-		}
-		return sorted
-	}
-	if a.automaticVPNSourceSelection() {
-		return rank(tags), delays
-	}
-	ranked := make([]string, 0, len(tags))
-	for _, group := range groups {
-		ranked = append(ranked, rank(group)...)
-	}
-	return ranked, delays
-}
-
-func (a *App) commitManagedStage(ctx context.Context, generation uint64, order, candidates []string, delays map[string]int, directMeasured bool) bool {
-	a.vpnSourceMonitorMu.Lock()
-	if a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation || a.vpnSourceManual != "" {
-		a.vpnSourceMonitorMu.Unlock()
-		return false
-	}
-	a.vpnSourceRankedTags, a.vpnSourceDirectRanked = order, directMeasured
-	a.vpnSourceMonitorMu.Unlock()
-	for _, tag := range candidates {
-		if delays[tag] > 0 && a.switchConfirmedSource(ctx, generation, tag, true) {
-			a.setVPNSourceAvailabilityForMonitor(generation, true, "")
-			return true
-		}
-	}
-	return false
-}
-
 func (a *App) selectManagedSourcesInitially(ctx context.Context, generation uint64, groups [][]string) {
-	if !a.vpnSourceMonitorCurrent(ctx, generation) {
+	profile, err := a.storage.GetActiveProfile()
+	if err != nil {
 		return
 	}
-	moscow, preferred, home := a.managedSourceTags()
-	emergency, regular, homeTags, _ := partitionManagedGroups(groups, home, "")
-	primary, direct, primaryTags, directTags := partitionManagedGroups(regular, moscow, "")
-	first, delays := a.measureManagedStage(ctx, generation, primary, primaryTags, preferred)
-	if a.commitManagedStage(ctx, generation, append(append(slices.Clone(first), directTags...), homeTags...), first, delays, false) {
-		return
+	metadata := map[string]VPNSource{}
+	for _, s := range profile.VPNSources {
+		metadata["vpn-source-"+s.ID] = s
 	}
-	for _, delay := range delays {
-		if delay > 0 {
-			return
+	_, preferences, _ := a.managedSourceTags()
+	var routes []sourceplan.Route
+	for _, group := range groups {
+		for _, tag := range group {
+			routes = append(routes, sourceplan.Route{ID: tag, Owner: group[0], Catalog: metadata[tag].PublicCatalogID, Preferred: preferences[tag] >= 2})
 		}
 	}
-	if !a.vpnSourceMonitorCurrent(ctx, generation) {
+	plan := sourceplan.NewForNetwork(routes, windowsPhysicalIPv6Available())
+	a.vpnSourceMonitorMu.Lock()
+	if a.vpnSourceMonitorGeneration != generation || a.vpnSourceMonitorCancel == nil {
+		a.vpnSourceMonitorMu.Unlock()
 		return
 	}
-	next, delays := a.measureManagedStage(ctx, generation, direct, directTags, preferred)
-	a.commitDirectOrResidential(ctx, generation, append(first, next...), next, delays, emergency, homeTags, preferred)
+	a.managedPlan = plan
+	a.vpnSourceRankedTags = plan.Order()
+	a.vpnSourceMonitorMu.Unlock()
+	a.selectFromManagedPlan(ctx, generation, plan, "")
 }
 
-func (a *App) commitDirectOrResidential(ctx context.Context, generation uint64, order, direct []string, delays map[string]int, home [][]string, homeTags []string, preferred map[string]bool) {
-	if a.commitManagedStage(ctx, generation, append(slices.Clone(order), homeTags...), direct, delays, true) || !a.vpnSourceMonitorCurrent(ctx, generation) {
+func (a *App) selectFromManagedPlan(ctx context.Context, generation uint64, plan *sourceplan.Plan, failed string) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if a.managedNetworkOffline(generation) {
 		return
 	}
-	last, samples := a.measureManagedStage(ctx, generation, home, homeTags, preferred)
-	if !a.commitManagedStage(ctx, generation, append(order, last...), last, samples, true) {
-		a.setVPNSourceAvailabilityForMonitor(generation, false, vpnSourceUnavailableMessage)
+	// Select runs on the monitor goroutine. Only the published order is read by the UI.
+	winner := plan.Select(ctx, failed, func(ctx context.Context, tag string) int {
+		a.vpnSourceMonitorMu.Lock()
+		manual := a.vpnSourceManual != ""
+		a.vpnSourceMonitorMu.Unlock()
+		if manual {
+			cancel()
+			return 0
+		}
+		return a.initialVPNSourceDelay(ctx, generation, tag)
+	}, func(tag string) bool {
+		if !a.switchConfirmedSource(ctx, generation, tag, true) {
+			return false
+		}
+		return a.setVPNSourceAvailabilityForMonitor(generation, true, "")
+	})
+	if winner == "" && ctx.Err() == nil && a.managedNetworkOffline(generation) {
+		return
 	}
-}
-
-func (a *App) needsDirectRanking(generation uint64) bool {
 	a.vpnSourceMonitorMu.Lock()
 	defer a.vpnSourceMonitorMu.Unlock()
-	return a.vpnSourceMonitorGeneration == generation && a.vpnSourceMonitorCancel != nil && !a.vpnSourceDirectRanked
-}
-
-func (a *App) selectDirectAfterMoscowOutage(ctx context.Context, generation uint64, active string, moscow map[string]bool) {
-	_, preferred, home := a.managedSourceTags()
-	emergency, regular, homeTags, _ := partitionManagedGroups(a.configuredVPNSourceTagGroups(), home, active)
-	_, group, _, tags := partitionManagedGroups(regular, moscow, active)
-	var primary []string
-	for _, tag := range a.sessionVPNSourceTags() {
-		if moscow[tag] {
-			primary = append(primary, tag)
-		}
+	if ctx.Err() != nil || a.vpnSourceMonitorGeneration != generation || a.vpnSourceMonitorCancel == nil || a.vpnSourceManual != "" {
+		return
 	}
-	ranked, delays := a.measureManagedStage(ctx, generation, group, tags, preferred)
-	a.commitDirectOrResidential(ctx, generation, append(primary, ranked...), ranked, delays, emergency, homeTags, preferred)
+	a.vpnSourceRankedTags = plan.Order()
+	defer a.emitEvent("vpn-route-state", map[string]any{})
+	if winner == "" {
+		a.vpnSourceRecovering = false
+		a.vpnSourceHealthKnown = true
+		a.vpnSourceAvailable = false
+		a.vpnSourceHealthError = vpnSourceUnavailableMessage
+	}
 }
 
 func (a *App) initialVPNSourceDelay(ctx context.Context, generation uint64, tag string) int {
@@ -297,4 +272,33 @@ func (a *App) initialVPNSourceDelay(ctx context.Context, generation uint64, tag 
 		return 0
 	}
 	return delay
+}
+
+// Once a physical interface has been identified, losing it pauses managed-route
+// checks. Some Windows adapters do not expose a network GUID even when online.
+func (a *App) managedNetworkOffline(generation uint64) bool {
+	a.vpnSourceMonitorMu.Lock()
+	managed := a.managedPlan != nil && a.vpnSourceMonitorGeneration == generation
+	a.vpnSourceMonitorMu.Unlock()
+	if !managed {
+		return false
+	}
+	return a.updateManagedNetwork(generation, vpnSourceNetworkKey())
+}
+
+func (a *App) updateManagedNetwork(generation uint64, network string) bool {
+	a.vpnSourceMonitorMu.Lock()
+	defer a.vpnSourceMonitorMu.Unlock()
+	if a.vpnSourceMonitorGeneration != generation || a.managedPlan == nil {
+		return false
+	}
+	offline := network == "" && a.vpnSourceLastNetwork != ""
+	if network != "" {
+		a.vpnSourceLastNetwork = network
+	}
+	if offline != a.vpnSourceOffline {
+		a.vpnSourceOffline = offline
+		a.emitEvent("vpn-route-state", map[string]any{})
+	}
+	return offline
 }

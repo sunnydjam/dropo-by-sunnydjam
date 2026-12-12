@@ -75,13 +75,22 @@ func TestWindowsSelectiveGameSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy, udpTargets := startUDPEchoSOCKS(t, 2)
+	// Reproduce a TCP port unavailable to UDP (reserved by Windows or busy).
+	blocker, bindErr := net.ListenUDP("udp", &net.UDPAddr{Port: relay.Port()})
+	if bindErr == nil {
+		defer blocker.Close()
+	}
 	udpRegistry := NewUDPRedirectRegistry()
-	udpRelay, err := StartUDPRelay(udpRegistry, proxy, relay.Port(), func(s string) { t.Log(s) })
+	udpRelay, err := StartUDPRelay(udpRegistry, proxy, func(s string) { t.Log(s) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer udpRelay.Close()
-	udpRedirect, err := NewUDPPacketRedirector(udpRegistry, relay.Port())
+	if relay.Port() == udpRelay.Port() {
+		t.Fatalf("unavailable UDP port reused: %d", relay.Port())
+	}
+	t.Logf("TCP relay %d, UDP relay %d", relay.Port(), udpRelay.Port())
+	udpRedirect, err := NewUDPPacketRedirector(udpRegistry, udpRelay.Port())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +98,12 @@ func TestWindowsSelectiveGameSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filter, err := BuildSelectiveWinDivertFilterForMode(nil, relay.Port(), false)
+	ports := RelayPorts{TCP: relay.Port(), UDP: udpRelay.Port()}
+	filter, err := BuildSelectiveWinDivertFilterForModeAndZapretProxy(nil, ports, false, PortRange{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	driver, err := OpenSelectiveWinDivertBackend(filepath.Join(filepath.Dir(exe), "WinDivert.dll"), filter, relay.Port())
+	driver, err := OpenSelectiveWinDivertBackend(filepath.Join(filepath.Dir(exe), "WinDivert.dll"), filter, ports)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +216,7 @@ func TestWindowsSelectiveGameSocket(t *testing.T) {
 				}
 				select {
 				case got := <-seen:
-					if got.route != plan.Routes[0].Kind || !strings.EqualFold(got.owner, name) {
+					if got.route != plan.Routes[0].Kind || !strings.EqualFold(filepath.Clean(got.owner), filepath.Join(stage, name)) {
 						t.Fatalf("route=%s owner=%q", got.route, got.owner)
 					}
 				case <-ctx.Done():

@@ -4,6 +4,9 @@ import "context"
 
 // Only non-secret identifiers are stored, scoped to a local network and node.
 type Entry struct{ Network, Source, Node string }
+
+const NetworkLimit = 12
+
 type History []Entry
 
 func (h History) Last(network string) Entry {
@@ -20,7 +23,7 @@ func (h History) With(e Entry) History {
 	}
 	out := History{e}
 	for _, v := range h {
-		if v.Network != e.Network && len(out) < 12 {
+		if v.Network != e.Network && len(out) < NetworkLimit {
 			out = append(out, v)
 		}
 	}

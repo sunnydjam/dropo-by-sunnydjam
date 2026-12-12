@@ -1,39 +1,17 @@
 # DrOppo and the home planet
 
-Prepared for application release 3.1.7 on top of the published 3.1.6 Boost
-payment implementation. Windows and Android share the same decorative scene.
+The current mascot is the Field Diagnostician, with mint skin, amber eyes, brass goggles and an ivory coat. The same four transparent poses appear in the Windows Flutter scene and the Android WebGL scene.
 
-## Approved behavior
+| State | Artwork |
+| --- | --- |
+| Disconnected | The doctor looks over the gray planet, holding a loose cable and pressing his stethoscope against the curved surface. |
+| Connecting | The doctor flies with one fist raised. The orbit uses a separate rear illustration on Android. |
+| Error | The doctor floats with a sad expression, a chart and broken cable ends. |
+| Connected | The doctor hovers facing the viewer, smiling with his arms folded. |
 
-- Connected: emerald nighttime Earth with warm city lights; DrOppo flies.
-- Disconnected: gray Earth; DrOppo sits and waits.
-- Connection error: red Earth; DrOppo stands with a puzzled shrug.
-- Connecting or stopping: existing amber progress state; DrOppo waits until the
-  connection result is known. The existing button and spinner remain authoritative.
-- DrOppo retains green skin, an ivory doctor's coat and an emerald cape in every
-  state. The illustration adds no pop-ups, tooltips or interaction targets.
+The four state sprites, five transition poses and two hovering gesture cels are in `flutter_app/assets/mascot`. Flutter blends the sprites around their eye positions. Android embeds the same PNG bytes in `flutter_app/assets/android_home/art.js` to keep the WebView offline. Both renderers clip the entire waiting sprite to the visible radius of the Earth. A separate cable extends from the hand over the surface, sways and occasionally sparks. A small textured mesh animates the ear tips and brows. Reduced motion keeps the cable still and disables sparks and facial movement. During connected motion the figure bobs, the free edge of the cape ripples, and two extra cels provide a blink and a brief adjustment of the goggles. Reduced motion shows a single pose without an orbit. The connection control retains its own hit target and accessibility label.
 
-The shared Flutter home scene serves Windows and Android. The detailed Earth is
-the site's original decorative artwork, with gentle floating and a small tilt
-instead of the previous atlas's full axial rotation. All graphics are bundled;
-rendering them does not access the network or change connection behavior.
-
-## Assets
-
-- `flutter_app/assets/maps/earth_night_globe.webp`: site Earth master.
-- `flutter_app/assets/mascot/droppo_flying.png`: connected pose.
-- `flutter_app/assets/mascot/droppo_waiting.png`: disconnected/busy pose.
-- `flutter_app/assets/mascot/droppo_puzzled.png`: connection-error pose.
-
-The original approved character is in `store-assets/source/app-icon-master.png`.
-Generation prompts for the transparent pose assets are retained in
-`store-assets/source/DROPPO_SCENE_ASSETS.json`; the site's Earth provenance is
-retained in `store-assets/source/earth-night-globe.provenance.json`.
-
-Decorative rendering is excluded from hit testing and accessibility semantics.
-The existing labelled connection control remains on top. Animation stops in the
-background, when covered by a route, with disabled tickers, and when the user
-requests reduced motion. Missing artwork falls back without blocking connection.
+Generation prompts are in `DROPPO_SCENE_ASSETS.json`. Earth provenance is in `earth-night-globe.provenance.json`.
 
 ## Checks before the combined release
 

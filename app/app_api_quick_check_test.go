@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"dropocore/aicatalog"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +19,102 @@ import (
 
 	traffic "dropo/trafficorchestrator"
 )
+
+func TestQuickCheckDoesNotUseStaleMixedPortWithoutVPN(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	resources := t.TempDir()
+	app := &App{storage: &Storage{resourcesPath: resources}}
+	path := filepath.Join(resources, "active_config.json")
+	if err := writeJSONConfig(path, map[string]any{"inbounds": []any{
+		map[string]any{"type": "mixed", "listen_port": listener.Addr().(*net.TCPAddr).Port},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if address, command := app.quickCheckProxyURL(); address != "" || command != nil {
+		t.Fatal("diagnostics accepted a foreign loopback listener with VPN off")
+	}
+}
+
+func TestVPNProbeChecksExactWindowsSocketOwner(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows TCP endpoint lookup")
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client, err := net.Dial("tcp4", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	server, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if !loopbackPeerBelongsTo(client, os.Getpid()) || loopbackPeerBelongsTo(client, os.Getpid()+1) {
+		t.Fatal("wrong owner for connected IPv4 loopback peer")
+	}
+}
+
+func TestClaudeQuickCheckRequiresAnthropicResponseOverVPN(t *testing.T) {
+	var probe clientQuickCheckService
+	for _, service := range clientQuickCheckServices {
+		if service.ProviderProbe == aicatalog.ClaudeModels {
+			probe = service
+			break
+		}
+	}
+	probe.ServiceTag = clientQuickCheckServiceTag(probe.Name)
+	if probe.URL != "https://api.anthropic.com/v1/models" || probe.ServiceTag != "claude" || !probe.EndpointOnly {
+		t.Fatalf("missing Claude API endpoint check: %+v", probe)
+	}
+	if catalogQuickCheckRoute(probe, nil) != clientQuickCheckRouteVPN ||
+		(&App{}).clientQuickCheckExpectedRoute(GlobalAppSettings{}, nil, probe) != clientQuickCheckRouteVPN {
+		t.Fatal("Claude API must be checked through VPN in both modes")
+	}
+	const authError = `{"type":"error","error":{"type":"authentication_error"}}`
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		ok     bool
+	}{
+		{"Anthropic authorization response", http.StatusUnauthorized, authError, true},
+		{"intercepted", http.StatusUnauthorized, "Proxy login", false},
+		{"blocked", http.StatusForbidden, authError, false},
+		{"redirect", http.StatusFound, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("anthropic-version") != "2023-06-01" || r.Header.Get("Authorization") != "" || r.Header.Get("x-api-key") != "" {
+					t.Error("unexpected Claude API request headers")
+				}
+				if tc.status == http.StatusFound {
+					w.Header().Set("Location", "/redirected")
+					if r.URL.Path == "/redirected" {
+						t.Error("API probe followed a redirect")
+					}
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			probe := probe
+			probe.URL = server.URL + "/v1/models"
+			got := runSingleClientQuickCheck(context.Background(), probe, server.Client(), server.Client(), nil)
+			if got.Success != tc.ok || got.ProxyStatus != tc.status || !got.ProxyChecked || got.NormalChecked || got.RouteVerified {
+				t.Fatalf("unexpected Claude API result: %+v", got)
+			}
+		})
+	}
+}
 
 func TestQuickCheckDistinguishesTLSReachabilityFromVerifiedHTTPS(t *testing.T) {
 	var requests atomic.Int32
@@ -413,6 +514,18 @@ func TestClientQuickCheckServiceTag(t *testing.T) {
 			t.Fatalf("clientQuickCheckServiceTag(%q) = %q, want %q", name, got, want)
 		}
 	}
+}
+
+func TestCopilotQuickCheckUsesPingEndpoint(t *testing.T) {
+	for _, service := range clientQuickCheckServices {
+		if service.Name == "Copilot proxy" {
+			if service.URL != "https://copilot-proxy.githubusercontent.com/_ping" {
+				t.Fatalf("Copilot check uses %q instead of the GitHub ping endpoint", service.URL)
+			}
+			return
+		}
+	}
+	t.Fatal("Copilot check is missing from the catalog")
 }
 
 func TestClientQuickCheckCatalogUsesDenseRuntimeIndexes(t *testing.T) {

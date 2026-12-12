@@ -1,0 +1,33 @@
+package rule
+
+import (
+	"hash/maphash"
+	"sync/atomic"
+
+	"github.com/sagernet/sing/common/domain"
+)
+
+// Memoize only the pure name predicate of this particular compiled SRS
+// matcher. A rule-set reload constructs a fresh matcher and fresh slots.
+type dropoDomainCache struct {
+	seed  maphash.Seed
+	slots [512]atomic.Pointer[dropoDomainResult]
+}
+type dropoDomainResult struct {
+	host    string
+	matches bool
+}
+
+func newDropoDomainCache() *dropoDomainCache { return &dropoDomainCache{seed: maphash.MakeSeed()} }
+func (c *dropoDomainCache) match(host string, m *domain.Matcher) bool {
+	if len(host) > 253 {
+		return m.Match(host)
+	}
+	slot := &c.slots[maphash.String(c.seed, host)%uint64(len(c.slots))]
+	if hit := slot.Load(); hit != nil && hit.host == host {
+		return hit.matches
+	}
+	matches := m.Match(host)
+	slot.Store(&dropoDomainResult{host, matches})
+	return matches
+}
