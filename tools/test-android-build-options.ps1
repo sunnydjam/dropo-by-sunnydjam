@@ -285,6 +285,14 @@ try {
             CoreDir = $fixtureDirectory
             GoWorkingDirectory = $fixtureDirectory
         }
+        $dns = New-Item -ItemType Directory -Path (Join-Path $fixtureDirectory 'dnsmemory')
+        $catalog = Join-Path $dns.FullName 'catalog.json'
+        [IO.File]::WriteAllText($catalog, '{"revision":1}')
+        $firstCatalog = Get-AndroidBridgeFingerprint @fingerprintArguments
+        [IO.File]::WriteAllText($catalog, '{"revision":2}')
+        if ($firstCatalog -ceq (Get-AndroidBridgeFingerprint @fingerprintArguments)) {
+            throw 'An updated DNS catalog must invalidate the Android bridge cache.'
+        }
         $older = Get-AndroidBridgeFingerprint @fingerprintArguments
         if ($older -cne (Get-AndroidBridgeFingerprint @fingerprintArguments)) {
             throw 'Unchanged Android bridge inputs must have a stable fingerprint.'
@@ -327,6 +335,11 @@ try {
 } finally {
     if (Test-Path -LiteralPath $metadataPath -PathType Leaf) { Remove-Item -LiteralPath $metadataPath -Force }
     if (Test-Path -LiteralPath $bridgeFixturePath -PathType Leaf) { Remove-Item -LiteralPath $bridgeFixturePath -Force }
+    $fixtureDns = Join-Path $fixtureDirectory 'dnsmemory'
+    if (Test-Path -LiteralPath $fixtureDns -PathType Container) {
+        Remove-Item -LiteralPath (Join-Path $fixtureDns 'catalog.json') -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $fixtureDns -Force
+    }
     Remove-Item -LiteralPath $fixtureDirectory -Force
 }
 Write-Host 'Android build options passed (locked online/offline Flutter packages, APK channel isolation, release AAB, ARM32/ARM64, Go toolchain cache invalidation, exact metadata and combined artifact dispatch).'
