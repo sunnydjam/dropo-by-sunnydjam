@@ -22,7 +22,7 @@ const (
 	androidConfigSchema     = "android-package-routing-v33-protected-ai"
 )
 
-const androidSingBoxVersion = "1.14.6"
+const androidSingBoxVersion = "1.14.9"
 
 var safeTagChars = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
 
@@ -475,8 +475,8 @@ func proxyToSingBoxOutbound(proxy proxyConfig) map[string]interface{} {
 		// Resolving the VPN endpoint through that same VPN would recurse before
 		// it can connect. Keep endpoint bootstrap separate from application DNS.
 		strategy := "ipv4_only"
-		if proxy.Server == ownedprofile.SecondaryHostname {
-			strategy = "prefer_ipv4"
+		if ownedprofile.MoscowHostname(proxy.Server) {
+			strategy = "prefer_ipv6"
 		}
 		out["domain_resolver"] = map[string]interface{}{"server": "dns-bootstrap", "strategy": strategy}
 	}

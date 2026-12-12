@@ -20,13 +20,31 @@ type stage struct {
 	routes []Route
 	ranked bool
 }
-type Plan struct{ stages []stage }
+type Plan struct {
+	stages    []stage
+	dualStack bool
+}
+
+// The second Moscow ingress publishes both A and AAAA. This is only an
+// ordering hint. Every candidate still has to pass its transport probe.
+func (p *Plan) preference(r Route) int {
+	score := 0
+	if r.Preferred {
+		score = 2
+	}
+	if p.dualStack && ownedprofile.OnAssignedIngress(r.Catalog, true) {
+		score++
+	}
+	return score
+}
 
 // Keep the user's source order (Turbo first by default, Free first if chosen).
 // Group by owner before splitting Moscow, regional and residential routes.
-func New(routes []Route) *Plan {
+func New(routes []Route) *Plan { return NewForNetwork(routes, false) }
+
+func NewForNetwork(routes []Route, dualStack bool) *Plan {
 	var owners []string
-	byOwner := map[string][3][]Route{}
+	byOwner := map[string][4][]Route{}
 	var turbo, free string
 	for _, r := range routes {
 		if _, ok := byOwner[r.Owner]; !ok {
@@ -38,11 +56,13 @@ func New(routes []Route) *Plan {
 		case r.Catalog == ownedprofile.Free || ownedprofile.CandidateIngress(ownedprofile.Free, r.Catalog) != "":
 			free = r.Owner
 		}
-		index := 1
+		index := 2
 		if ownedprofile.IsMoscowCandidate(r.Catalog) {
 			index = 0
+		} else if ownedprofile.RegionalIPv6ID(r.Catalog) {
+			index = 1
 		} else if ownedprofile.IsResidential(r.Catalog) {
-			index = 2
+			index = 3
 		}
 		stages := byOwner[r.Owner]
 		stages[index] = append(stages[index], r)
@@ -55,10 +75,13 @@ func New(routes []Route) *Plan {
 		copy(owners[ti+2:fi+1], owners[ti+1:fi])
 		owners[ti+1] = free
 	}
-	p := new(Plan)
+	p := &Plan{dualStack: dualStack}
 	for _, owner := range owners {
 		for _, rs := range byOwner[owner] {
 			if len(rs) > 0 {
+				if dualStack && ownedprofile.IsMoscowCandidate(rs[0].Catalog) {
+					slices.SortStableFunc(rs, func(a, b Route) int { return cmp.Compare(p.preference(b), p.preference(a)) })
+				}
 				p.stages = append(p.stages, stage{routes: rs})
 			}
 		}
@@ -121,11 +144,10 @@ func (p *Plan) Select(ctx context.Context, failed string, probe func(context.Con
 				if x <= 0 || y <= 0 {
 					return cmp.Compare(max(y, 0), max(x, 0))
 				}
+				// Family support is a bootstrap hint, not a measured RTT. A working
+				// IPv4 fallback on Moscow 2 must not outrank a faster Moscow 1.
 				if a.Preferred != b.Preferred {
-					if a.Preferred {
-						return -1
-					}
-					return 1
+					return cmp.Compare(p.preference(b), p.preference(a))
 				}
 				return cmp.Compare(x, y)
 			})

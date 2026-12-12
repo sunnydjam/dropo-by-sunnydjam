@@ -351,6 +351,10 @@ type platformInterfaceAdapter struct {
 	inner PlatformInterface
 }
 
+// All mobile variants share the store-safe TUN configuration. None needs
+// sing-box loopback_address, including sideloaded clients.
+func (a *platformInterfaceAdapter) UnderAppStore() bool { return true }
+
 func (a *platformInterfaceAdapter) LocalDNSTransport() libbox.LocalDNSTransport {
 	transport := a.inner.LocalDNSTransport()
 	if transport == nil {

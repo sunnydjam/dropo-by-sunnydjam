@@ -204,7 +204,7 @@ func (a *App) selectManagedSourcesInitially(ctx context.Context, generation uint
 			routes = append(routes, sourceplan.Route{ID: tag, Owner: group[0], Catalog: metadata[tag].PublicCatalogID, Preferred: preferences[tag] >= 2})
 		}
 	}
-	plan := sourceplan.New(routes)
+	plan := sourceplan.NewForNetwork(routes, windowsPhysicalIPv6Available())
 	a.vpnSourceMonitorMu.Lock()
 	if a.vpnSourceMonitorGeneration != generation || a.vpnSourceMonitorCancel == nil {
 		a.vpnSourceMonitorMu.Unlock()

@@ -1,5 +1,5 @@
 {
-  "version": "4.0.46",
+  "version": "4.0.47",
   "name": "dropo",
   "productName": "dropo",
   "description": "Dropo Connect Booster client with two connection modes",
@@ -8,10 +8,10 @@
   "homepage": "https://github.com/sunnydjam/dropo-by-sunnydjam",
   "repository": "https://github.com/sunnydjam/dropo-by-sunnydjam",
   "singbox": {
-    "version": "1.14.6",
+    "version": "1.14.9",
     "minVersion": "1.12.0",
-    "archiveSha256": "c298c9c295d320ac838aa284a36121cd6f1450feb6768b56fa4ed59f0d24517b",
-    "executableSha256": "2244e5963f22504b5b2e78864e65d933a46f2ad670ecf3188fa7d3f49a7a1b7f",
+    "archiveSha256": "51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1",
+    "executableSha256": "10c5aecbe17a87dfee4cf810dc84deabea6c12f1748f4324241db22c6776d647",
     "sourceBuild": true
   },
   "wireguard": {
@@ -32,7 +32,7 @@
   "xray": {
     "version": "26.11.9",
     "archiveSha256": "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d",
-    "executableSha256": "56ce7d3787edeb8a346fc98c70b80f67758814c86ac6f5cb3fbf51bb5a9d16a6",
+    "executableSha256": "0394e1e8ab890f384e9b3db893157609c7ecffaf5a461394578c608b0b9000b9",
     "sourceBuild": true
   },
   "build": {

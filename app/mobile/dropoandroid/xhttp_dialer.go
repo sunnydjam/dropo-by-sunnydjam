@@ -3,6 +3,7 @@ package dropoandroid
 import (
 	"context"
 	"dropocore/dnspolicy"
+	"dropocore/ownedprofile"
 	"dropocore/residential"
 	"errors"
 	"io"
@@ -233,6 +234,21 @@ func (protectedXHTTPDialer) Dial(ctx context.Context, _ xnet.Address, destinatio
 			}
 			return tracked, nil
 		}}
+		if host := destination.Address.Domain(); network == "tcp" && ownedprofile.MoscowHostname(host) {
+			ips, err := resolver.LookupEndpoint(dialCtx, host)
+			if err != nil || !session.physicalCurrent(generation) {
+				return nil, errors.New("Android protected DNS unavailable")
+			}
+			conn, err := dnspolicy.DialEndpoint(dialCtx, ips, strconv.Itoa(int(destination.Port)), dialer.DialContext)
+			if err != nil {
+				return nil, errors.New("Android XHTTP physical connection failed")
+			}
+			tracked := &trackedXHTTPConn{Conn: conn, session: session}
+			if !session.trackPhysical(tracked, generation) {
+				return nil, context.Canceled
+			}
+			return tracked, nil
+		}
 		addresses, err := resolver.Lookup(dialCtx, destination.Address.Domain())
 		if err != nil || len(addresses) == 0 || !session.physicalCurrent(generation) {
 			return nil, errors.New("Android protected DNS unavailable")
@@ -292,7 +308,11 @@ func (s *xhttpSocketSession) dialInfrastructure(ctx context.Context, dial dnspol
 	}
 	generation := s.physicalGeneration()
 	lookup := &ExchangeContext{}
-	if err := s.localDNS.Lookup(lookup, "ip4", host); err != nil || lookup.lookupFailed {
+	family := "ip4"
+	if network == "tcp" {
+		family = "ip"
+	}
+	if err := s.localDNS.Lookup(lookup, family, host); err != nil || lookup.lookupFailed {
 		return nil, errors.New("Android infrastructure DNS unavailable")
 	}
 	if err := ctx.Err(); err != nil {
@@ -302,6 +322,15 @@ func (s *xhttpSocketSession) dialInfrastructure(ctx context.Context, dial dnspol
 		return nil, context.Canceled
 	}
 	addresses := strings.Fields(lookup.lookupResult)
+	if network == "tcp" {
+		var public []netip.Addr
+		for _, candidate := range addresses[:min(len(addresses), 8)] {
+			if ip, err := netip.ParseAddr(candidate); err == nil && dnspolicy.Public(ip) {
+				public = append(public, ip)
+			}
+		}
+		return dnspolicy.DialEndpoint(ctx, public, port, dial)
+	}
 	for _, candidate := range addresses[:min(len(addresses), 8)] {
 		ip, err := netip.ParseAddr(candidate)
 		if err != nil || !ip.Is4() || !dnspolicy.Public(ip) || ip.IsMulticast() {

@@ -177,7 +177,7 @@ func TestOwnedReserveTransportBudgetUsesOnlyExactEndpoint(t *testing.T) {
 
 func TestRegionalRoutesAcceptCachedPrimaryAndKeepTierScope(t *testing.T) {
 	now := time.Unix(1000, 0)
-	for _, host := range []string{legacyPrimaryIPv4, PrimaryHostname, PrimaryIPv4} {
+	for _, host := range []string{legacyPrimaryIPv4, previousPrimaryIPv4, PrimaryHostname, PrimaryIPv4} {
 		raw := strings.Replace(reserveTestPrimary, "@193.233.88.97", "@"+host, 1)
 		if len(DirectReserves(Free, raw, now)) != 3 {
 			t.Fatal("legacy Free credential did not migrate")
@@ -215,10 +215,16 @@ func TestBalancedIngressAndPinnedRegionalEndpoints(t *testing.T) {
 			t.Fatalf("managed routes %d", len(routes))
 		}
 		for _, r := range routes {
+			u, err := url.Parse(r.URI)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !OnAssignedIngress(r.ID, true) {
+				if u.Hostname() != PrimaryHostname || u.Query().Get("sni") != PrimaryHostname {
+					t.Fatal("primary ingress must follow DNS on every transport")
+				}
 				continue
 			}
-			u, _ := url.Parse(r.URI)
 			if u.Hostname() != SecondaryHostname || u.Query().Get("sni") != SecondaryHostname {
 				t.Fatal("incorrect ingress identity")
 			}

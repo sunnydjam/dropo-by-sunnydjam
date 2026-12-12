@@ -23,8 +23,8 @@ const latviaShortID = "3613ced3f53e2f97"
 const FinlandIngressHostname = "fi1.dropo.fun"
 const moscowPublicKey = "hOW3VMYbr95p3qB8j508XbSQT3LCCj2zG83MW_3D-hE"
 const SecondaryHostname = "cdn2.droponevedimka.ru"
-const SecondaryIPv4 = "195.133.56.56"
-const SecondaryIPv6 = "2a0d:8480:0:33a::1"
+const SecondaryIPv4 = "148.253.209.27"
+const SecondaryIPv6 = "2a13:d201:5:108::1"
 
 const moscowShortID = "0ad55d50aab7547f"
 
@@ -90,7 +90,7 @@ func IsManagedReality(server string, port int, network, security, sni, key, shor
 	if network != "tcp" || security != "reality" || fingerprint != "chrome" {
 		return false
 	}
-	if (server == PrimaryHostname || server == PrimaryIPv4 || server == legacyPrimaryIPv4) && (port == 2453 || port == 2454) && sni == PrimaryHostname &&
+	if (server == PrimaryHostname || server == PrimaryIPv4) && (port == 2453 || port == 2454) && sni == PrimaryHostname &&
 		key == moscowPublicKey && shortID == moscowShortID {
 		return true
 	}

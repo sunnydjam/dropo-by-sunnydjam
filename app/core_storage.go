@@ -1163,7 +1163,12 @@ func (s *Storage) preferIPv4Resolution(config map[string]interface{}) {
 func addTunRouteExcludesForProxyEndpoints(ctx context.Context, config map[string]interface{}, xrayConfig map[string]interface{}) {
 	hosts := collectProxyEndpointHosts(config)
 	hosts = append(hosts, collectXrayEndpointHosts(xrayConfig)...)
-	cidrs := resolveEndpointHostsToCIDRs(ctx, hosts, dnspolicy.DefaultLookup)
+	cidrs := resolveEndpointHostsToCIDRs(ctx, hosts, func(ctx context.Context, host string) ([]netip.Addr, error) {
+		if ownedprofile.MoscowHostname(host) {
+			return (dnspolicy.Resolver{Policy: dnspolicy.Default()}).LookupEndpoint(ctx, host)
+		}
+		return dnspolicy.DefaultLookup(ctx, host)
+	})
 	if len(cidrs) == 0 {
 		return
 	}

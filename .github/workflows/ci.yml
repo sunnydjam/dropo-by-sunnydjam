@@ -26,7 +26,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache: false
       - name: Scan full Git history for secrets
         run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --no-banner --redact=100 .
@@ -75,7 +75,7 @@ jobs:
         run: ./tools/test-android-upload-signing.ps1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: |
             app/go.sum
             launcher/go.sum
@@ -150,7 +150,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-flutter
         with:
-          flutter-version: "3.50.1"
+          flutter-version: "3.50.3"
           channel: stable
           cache: true
       - name: Flutter analysis and tests
@@ -181,15 +181,15 @@ jobs:
           }
           # Flutter generates the ignored wrapper locally. A clean checkout
           # instead uses this pinned Gradle distribution without an Android SDK.
-          $gradleZip = Join-Path $env:RUNNER_TEMP 'gradle-9.9.3-bin.zip'
-          Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-9.9.3-bin.zip' -OutFile $gradleZip
-          $expected = '4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b'
+          $gradleZip = Join-Path $env:RUNNER_TEMP 'gradle-9.9.4-bin.zip'
+          Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-9.9.4-bin.zip' -OutFile $gradleZip
+          $expected = 'b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b'
           if ((Get-FileHash -LiteralPath $gradleZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
             throw 'Gradle distribution SHA-256 mismatch'
           }
           $gradleRoot = Join-Path $env:RUNNER_TEMP 'dropo-policy-gradle'
           Expand-Archive -LiteralPath $gradleZip -DestinationPath $gradleRoot
-          & (Join-Path $gradleRoot 'gradle-9.9.3/bin/gradle.bat') -p jvm-tests test --no-daemon
+          & (Join-Path $gradleRoot 'gradle-9.9.4/bin/gradle.bat') -p jvm-tests test --no-daemon
           if ($LASTEXITCODE -ne 0) { throw "Android policy tests failed" }
 
   go-race:
@@ -199,7 +199,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: app/go.sum
       - name: Install Linux tray build dependencies
         timeout-minutes: 20
@@ -270,7 +270,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: app/go.sum
       - name: Compile tests for ${{ matrix.goos }}/${{ matrix.goarch }}
         working-directory: app

@@ -13,7 +13,8 @@ const Free = "dropo-individual-free"
 const Boost = "dropo-individual-boost"
 const FreeReserve = "dropo-individual-free-reserve"
 const BoostReserve = "dropo-individual-boost-reserve"
-const PrimaryIPv4 = "193.233.88.97"
+const PrimaryIPv4 = "79.137.192.240"
+const previousPrimaryIPv4 = "193.233.88.97"
 const PrimaryHostname = "cdn.droponevedimka.ru"
 const legacyPrimaryIPv4 = "109.120.152.117"
 const MainSuffix = "-main"
@@ -106,7 +107,7 @@ func Validate(id, raw string) (int64, error) {
 		if u.Host != ReserveHostname+":443" && u.Host != ReserveIPv4+":443" {
 			return 0, errors.New("untrusted owned reserve")
 		}
-	} else if u.Host != PrimaryHostname+":443" && u.Host != PrimaryIPv4+":443" && u.Host != legacyPrimaryIPv4+":443" {
+	} else if u.Host != PrimaryHostname+":443" && u.Host != PrimaryIPv4+":443" && u.Host != previousPrimaryIPv4+":443" && u.Host != legacyPrimaryIPv4+":443" {
 		return 0, errors.New("untrusted owned ingress")
 	}
 	credential := u.User.Username()

@@ -11,7 +11,7 @@ The repository requires full SHA pins for all Actions, including nested
 composite steps. Pinning only the upstream Flutter action was insufficient:
 GitHub rejected its floating cache references before tests or packaging began.
 Using this checked-in copy keeps that requirement enabled without changing
-Flutter 3.50.1, the SDK/pub cache keys, installation script or workflow inputs.
+Flutter 3.50.3, the SDK/pub cache keys, installation script or workflow inputs.
 Both callers check out the repository before invoking the local action.
 
 `provenance.json` records the upstream revision, original file SHA-256 values

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -393,7 +394,7 @@ func (s *CommandServer) runManagedPlan(ctx context.Context, generation uint64, c
 		routes = append(routes, sourceplan.Route{ID: c.ID, Owner: c.owner(), Catalog: c.ID, Preferred: c.Preferred})
 		byID[c.ID] = c
 	}
-	plan := sourceplan.New(routes)
+	plan := sourceplan.NewForNetwork(routes, physicalIPv6Available(s.platform))
 	core.SetMobileRoutePhase(coreGeneration, "pending", plan.Order())
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -405,7 +406,7 @@ func (s *CommandServer) runManagedPlan(ctx context.Context, generation uint64, c
 			case <-ticker.C:
 			case <-wake:
 				// Recompute latencies after an interface change.
-				plan = sourceplan.New(routes)
+				plan = sourceplan.NewForNetwork(routes, physicalIPv6Available(s.platform))
 				initial = true
 			}
 		}
@@ -681,4 +682,28 @@ func probeSourceHTTP(ctx context.Context, target string, outbound N.Dialer) erro
 		return fmt.Errorf("connectivity endpoint returned HTTP %d", response.StatusCode)
 	}
 	return nil
+}
+
+func physicalIPv6Available(platform PlatformInterface) bool {
+	if platform == nil {
+		return false
+	}
+	interfaces, err := platform.GetInterfaces()
+	if err != nil || interfaces == nil {
+		return false
+	}
+	for interfaces.HasNext() {
+		it := interfaces.Next()
+		if it == nil || it.Type != InterfaceTypeWIFI && it.Type != InterfaceTypeCellular && it.Type != InterfaceTypeEthernet {
+			continue
+		}
+		for _, text := range collectStrings(it.Addresses) {
+			host, _, _ := strings.Cut(text, "/")
+			ip, err := netip.ParseAddr(host)
+			if err == nil && ip.Is6() && !ip.Is4In6() && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+				return true
+			}
+		}
+	}
+	return false
 }

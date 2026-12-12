@@ -436,6 +436,11 @@ func (p ProxyConfig) ToXrayOutbound(tag string) map[string]interface{} {
 		stream["httpupgradeSettings"] = httpUpgradeSettings
 	}
 
+	if ownedprofile.MoscowHostname(p.Server) {
+		stream["sockopt"] = map[string]any{"domainStrategy": "UseIP", "happyEyeballs": map[string]any{
+			"prioritizeIPv6": true, "interleave": 1, "tryDelayMs": 250, "maxConcurrentTry": 2,
+		}}
+	}
 	outbound["streamSettings"] = stream
 	return outbound
 }

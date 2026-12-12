@@ -113,13 +113,18 @@ func SetDomainResolver(server map[string]any) {
 
 type DialContext func(context.Context, string, string) (net.Conn, error)
 type Resolver struct {
-	Policy Policy
-	Dial   DialContext
+	DualStackBootstrap bool
+	Policy             Policy
+	Dial               DialContext
 	// TLS is supplied only for private test CAs. InsecureSkipVerify is rejected.
 	TLS *tls.Config
 }
 
 func (r Resolver) Lookup(ctx context.Context, host string) ([]netip.Addr, error) {
+	return r.lookupType(ctx, host, dnsmessage.TypeA)
+}
+
+func (r Resolver) lookupType(ctx context.Context, host string, qtype dnsmessage.Type) ([]netip.Addr, error) {
 	if err := r.Policy.Validate(); err != nil {
 		return nil, err
 	}
@@ -139,7 +144,7 @@ func (r Resolver) Lookup(ctx context.Context, host string) ([]netip.Addr, error)
 			return nil, errors.New("local hostname needs local resolver")
 		}
 	}
-	query := dnsmessage.Message{Header: dnsmessage.Header{ID: 0, RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	query := dnsmessage.Message{Header: dnsmessage.Header{ID: 0, RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: name, Type: qtype, Class: dnsmessage.ClassINET}}}
 	wire, err := query.Pack()
 	if err != nil {
 		return nil, errors.New("DNS encoding failed")
@@ -160,12 +165,12 @@ func (r Resolver) Lookup(ctx context.Context, host string) ([]netip.Addr, error)
 			}
 			remaining--
 			attempt, cancel := context.WithTimeout(ctx, timeout)
-			addresses, err := r.exchange(attempt, endpoint, ip, wire, name)
+			addresses, err := r.exchangeTyped(attempt, endpoint, ip, wire, name, qtype)
 			cancel()
 			if err == nil && len(addresses) > 0 {
 				return addresses, nil
 			}
-			if errors.Is(err, errNameNotFound) {
+			if errors.Is(err, errNameNotFound) || (qtype == dnsmessage.TypeAAAA && errors.Is(err, errNoAddresses)) {
 				return nil, err
 			}
 			if ctx.Err() != nil {
@@ -176,11 +181,14 @@ func (r Resolver) Lookup(ctx context.Context, host string) ([]netip.Addr, error)
 	return nil, errors.New("protected DNS unavailable")
 }
 func (r Resolver) exchange(ctx context.Context, e Endpoint, ip string, wire []byte, name dnsmessage.Name) ([]netip.Addr, error) {
+	return r.exchangeTyped(ctx, e, ip, wire, name, dnsmessage.TypeA)
+}
+func (r Resolver) exchangeTyped(ctx context.Context, e Endpoint, ip string, wire []byte, name dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, error) {
 	dial := r.Dial
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 4 * time.Second}).DialContext
 	}
-	if ip == e.Hostname {
+	if ip == e.Hostname && !r.DualStackBootstrap {
 		dialIPv4 := dial
 		dial = func(ctx context.Context, _, address string) (net.Conn, error) {
 			return dialIPv4(ctx, "tcp4", address)
@@ -205,7 +213,7 @@ func (r Resolver) exchange(ctx context.Context, e Endpoint, ip string, wire []by
 	if err != nil {
 		return nil, err
 	}
-	return publicAddresses(body, name)
+	return typedPublicAddresses(body, name, qtype)
 }
 
 func exchangeTLS(ctx context.Context, dial DialContext, address string, config *tls.Config, wire []byte) ([]byte, error) {
@@ -269,8 +277,14 @@ func exchangeHTTPS(ctx context.Context, dial DialContext, address string, tlsCon
 }
 
 func publicAddresses(body []byte, name dnsmessage.Name) ([]netip.Addr, error) {
+	return typedPublicAddresses(body, name, dnsmessage.TypeA)
+}
+
+var errNoAddresses = errors.New("DNS answer has no usable addresses")
+
+func typedPublicAddresses(body []byte, name dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, error) {
 	var message dnsmessage.Message
-	if err := message.Unpack(body); err != nil || !message.Header.Response || message.Header.ID != 0 || message.Header.Truncated || len(message.Questions) != 1 || message.Questions[0].Name != name || message.Questions[0].Type != dnsmessage.TypeA || message.Questions[0].Class != dnsmessage.ClassINET {
+	if err := message.Unpack(body); err != nil || !message.Header.Response || message.Header.ID != 0 || message.Header.Truncated || len(message.Questions) != 1 || message.Questions[0].Name != name || message.Questions[0].Type != qtype || message.Questions[0].Class != dnsmessage.ClassINET {
 		return nil, errors.New("invalid DNS response")
 	}
 	if message.Header.RCode == dnsmessage.RCodeNameError {
@@ -297,7 +311,14 @@ func publicAddresses(body []byte, name dnsmessage.Name) ([]netip.Addr, error) {
 		if !allowed[answer.Header.Name] || answer.Header.Class != dnsmessage.ClassINET {
 			continue
 		}
-		if record, ok := answer.Body.(*dnsmessage.AResource); ok {
+		if record, ok := answer.Body.(*dnsmessage.AAAAResource); ok && qtype == dnsmessage.TypeAAAA {
+			address := netip.AddrFrom16(record.AAAA)
+			if address.Is4In6() || !Public(address) {
+				return nil, errors.New("DNS rebinding answer rejected")
+			}
+			addresses = append(addresses, address)
+		}
+		if record, ok := answer.Body.(*dnsmessage.AResource); ok && qtype == dnsmessage.TypeA {
 			address := netip.AddrFrom4(record.A)
 			if !Public(address) {
 				return nil, errors.New("DNS rebinding answer rejected")
@@ -306,7 +327,7 @@ func publicAddresses(body []byte, name dnsmessage.Name) ([]netip.Addr, error) {
 		}
 	}
 	if len(addresses) == 0 {
-		return nil, errors.New("DNS answer has no public IPv4")
+		return nil, errNoAddresses
 	}
 	return addresses, nil
 }

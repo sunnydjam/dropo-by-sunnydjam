@@ -59,9 +59,8 @@ void main() {
         MaterialApp(
           theme: ThemeData.dark(),
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(2)),
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(2)),
             child: child!,
           ),
           home: Scaffold(
@@ -188,10 +187,12 @@ void main() {
     );
   });
 
-  testWidgets('server purchase capability alone cannot enable billing', (
-    tester,
-  ) async {
-    final service = _FakeAccountTransport()..purchasingAvailable = true;
+  testWidgets('billing requires both build and server support', (tester) async {
+    const clientEnabled =
+        bool.fromEnvironment('DROPO_PURCHASES_ENABLED') &&
+        !bool.fromEnvironment('DROPO_PLAY_DISTRIBUTION');
+    final service = _FakeAccountTransport()
+      ..purchasingAvailable = !clientEnabled;
     await _pumpAccount(tester, service, initialToken: 'stored-session');
     expect(find.text('Турбо по приглашению'), findsOneWidget);
     expect(
@@ -895,9 +896,8 @@ void main() {
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         final directory = Directory(captureDirectory);
         await directory.create(recursive: true);
-        await File(
-          '${directory.path}/registration-${size.width.toInt()}.png',
-        ).writeAsBytes(bytes!.buffer.asUint8List());
+        await File('${directory.path}/registration-${size.width.toInt()}.png')
+            .writeAsBytes(bytes!.buffer.asUint8List());
         image.dispose();
       });
     }
@@ -938,9 +938,8 @@ Future<void> _pumpAccount(
         textTheme: ThemeData.dark().textTheme.apply(fontFamily: 'Inter'),
       ),
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
       home: Scaffold(
