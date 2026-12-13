@@ -147,6 +147,10 @@ func (a *App) startTrafficStatsPolling() {
 // fetchClashTraffic получает статистику трафика через Clash API
 func (a *App) fetchClashTraffic() (upload, download int64) {
 	client := &http.Client{Timeout: 2 * time.Second}
+	started := time.Now()
+	a.vpnSourceMonitorMu.Lock()
+	generation := a.vpnSourceMonitorGeneration
+	a.vpnSourceMonitorMu.Unlock()
 
 	// Используем /connections endpoint для получения суммарного трафика
 	resp, err := a.clashAPIGet(client, "/connections")
@@ -154,6 +158,9 @@ func (a *App) fetchClashTraffic() (upload, download int64) {
 		return 0, 0
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, 0
+	}
 
 	body, err := readHTTPBodyLimited(resp.Body, defaultMaxHTTPResponseBytes)
 	if err != nil {
@@ -161,13 +168,15 @@ func (a *App) fetchClashTraffic() (upload, download int64) {
 	}
 
 	var connections struct {
-		DownloadTotal int64 `json:"downloadTotal"`
-		UploadTotal   int64 `json:"uploadTotal"`
+		DownloadTotal int64             `json:"downloadTotal"`
+		UploadTotal   int64             `json:"uploadTotal"`
+		Connections   []vpnTransferFlow `json:"connections"`
 	}
 
 	if err := json.Unmarshal(body, &connections); err != nil {
 		return 0, 0
 	}
+	a.observeVPNTransfers(generation, started, connections.Connections)
 
 	return connections.UploadTotal, connections.DownloadTotal
 }

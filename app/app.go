@@ -126,6 +126,8 @@ type App struct {
 	vpnSourceActive             string
 	vpnSourceManual             string
 	vpnSourceLastSwitch         time.Time
+	vpnSourceSelectionRevision  uint64
+	vpnSourceQuality            vpnSourceQuality
 	vpnSourceHealth             map[string]vpnSourceHealthState
 	vpnSourceObservations       map[string]vpnSourceObservation
 	vpnSourceHealthKnown        bool

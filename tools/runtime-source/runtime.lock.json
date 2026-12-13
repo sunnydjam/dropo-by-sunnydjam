@@ -9,9 +9,9 @@
     "go.mod": "b8dfba52ad1e0b7d02212a995b1bbff89a12df3a9e204e72b5edff26bedff898",
     "go.sum": "d0269add65426f86cb2b5f1fda03ee873eb2ce764be8ba495d9de8c889cae9b6",
     "domain-cache_test.go.txt": "83e8bf21fa06d650539dc1e235bc9194894c58011a525a07c8e24397c9b99315",
-    "dns-overlay.ps1": "f35f1f696fdf2454a77b12a397564aec57328b89cf92685aa7244df719c104ee",
-    "dns-memory.go.txt": "d8357a63f71cde9292abc2ad5f6519f3a58da06a3e9eacf8e5552b0a00d8e0f7",
-    "dns-memory_test.go.txt": "4f0cfb680760e9c43f83430d31d408eb46ceb07fbeaa29267a2d38e4d121c0b6",
+    "dns-overlay.ps1": "67273d1e35d2f0a4a1f316c27482cce4343f72b2de70f125685acdac4e959f70",
+    "dns-memory.go.txt": "c42eabc35d3ed924facc311d235481e2367e8e5fd911c69731822d6eb1c004bc",
+    "dns-memory_test.go.txt": "09d135e4ec03b37c56eae1e44a391c2c8fe4504893a68a2dd0d111c45192a03e",
     "policy.go": "93d501943d23b8efb40ea705344d1124a3d734b65f99329817b927c8445bdd18",
     "catalog.json": "010c10a93e99181f58d47b68f746ae60749346de7b5b1f379828505b654aabd6"
   },
@@ -25,8 +25,9 @@
       "ldflags": "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=1.14.9",
       "destination": "dependencies/sing-box-v1.14.9/windows-amd64/sing-box-1.14.9-windows-amd64/sing-box.exe",
       "originalExecutableSha256": "3b05bed4dcbfcaf2cea3de786486d8bcc0354582b104a31db67c3a7c27ff9b2c",
-      "executableSha256": "477ff1040359bd1d524301f936593112a38142eb308b96bf1f8d5f7ea00dc7a9",
+      "executableSha256": "69074e33bcaf505e39dd6c949965648e7f43acb59173aa10704293229d2b3b6b",
       "previousExecutableSha256": [
+        "477ff1040359bd1d524301f936593112a38142eb308b96bf1f8d5f7ea00dc7a9",
         "10c5aecbe17a87dfee4cf810dc84deabea6c12f1748f4324241db22c6776d647"
       ]
     },

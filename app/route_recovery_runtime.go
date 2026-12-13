@@ -289,7 +289,7 @@ func (p *recoveryProber) control(ctx context.Context) bool {
 	}
 	return p.controlOK
 }
-func (p *recoveryProber) compare(ctx context.Context, host string) recoveryResult {
+func (p *recoveryProber) compare(ctx context.Context, host string, repeated bool) recoveryResult {
 	if !p.allowed(host) {
 		return inconclusiveRecovery
 	}
@@ -318,7 +318,7 @@ func (p *recoveryProber) compare(ctx context.Context, host string) recoveryResul
 			}
 		})
 	}
-	uncertain := false
+	uncertain, reachable := false, false
 	for range ips {
 		var err error
 		select {
@@ -327,7 +327,13 @@ func (p *recoveryProber) compare(ctx context.Context, host string) recoveryResul
 		case err = <-results:
 		}
 		if err == nil {
-			return directRecovery
+			if !repeated {
+				return directRecovery
+			}
+			// A fresh handshake can succeed between transport failures. Finish
+			// examining the address set so a certificate error still vetoes us.
+			reachable = true
+			continue
 		}
 		if !recoveryTransportFailure(err) {
 			uncertain = true
@@ -341,6 +347,9 @@ func (p *recoveryProber) compare(ctx context.Context, host string) recoveryResul
 			break
 		}
 		if p.tlsTry(ctx, p.vpn, host, ip, true) == nil {
+			if reachable {
+				return intermittentRecovery
+			}
 			return vpnRecovery
 		}
 	}
@@ -367,6 +376,11 @@ func (r *routeRecovery) monitor() {
 		r.mu.Lock()
 		for _, t := range r.history[r.network] {
 			if remaining := t.Add(recoveryHard).Sub(r.now()); remaining < wait {
+				wait = remaining
+			}
+		}
+		for _, t := range r.intermittent {
+			if remaining := t.Add(recoveryIntermittentTTL).Sub(r.now()); remaining < wait {
 				wait = remaining
 			}
 		}

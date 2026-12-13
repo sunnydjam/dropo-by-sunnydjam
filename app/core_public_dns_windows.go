@@ -95,6 +95,10 @@ func vpnSourceNetworkKey() string {
 }
 
 func residentialPhysicalNetwork() (windows.GUID, uint32) {
+	return residentialPhysicalNetworkMatching(nil)
+}
+
+func residentialPhysicalNetworkMatching(include func(uint32) bool) (windows.GUID, uint32) {
 	size := uint32(15 * 1024)
 	for attempt := 0; attempt < 3; attempt++ {
 		buf := make([]byte, size)
@@ -110,10 +114,12 @@ func residentialPhysicalNetwork() (windows.GUID, uint32) {
 		var id windows.GUID
 		var index uint32
 		for a := first; a != nil; a = a.Next {
-			if a.OperStatus != windows.IfOperStatusUp || a.FirstGatewayAddress == nil || a.NetworkGuid == (windows.GUID{}) || (a.IfType != 6 && a.IfType != 71 && a.IfType != 243 && a.IfType != 244) {
+			// Network memory needs a stable GUID. The physical wake observer
+			// can also identify an interface by index and link change time.
+			if a.OperStatus != windows.IfOperStatusUp || a.FirstGatewayAddress == nil || (include == nil && a.NetworkGuid == (windows.GUID{})) || (a.IfType != 6 && a.IfType != 71 && a.IfType != 243 && a.IfType != 244) {
 				continue
 			}
-			if a.Ipv4Metric < best {
+			if a.Ipv4Metric < best && (include == nil || include(a.IfIndex)) {
 				best = a.Ipv4Metric
 				id = a.NetworkGuid
 				index = a.IfIndex

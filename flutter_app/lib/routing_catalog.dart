@@ -463,7 +463,7 @@ class _TemporaryRoutesState extends State<_TemporaryRoutes> {
           SwitchListTile(
             title: const Text('Автоматически восстанавливать доступ'),
             subtitle: const Text(
-              'Если сайт доступен только через VPN, запомнить его для этой сети на 12–24 часа.',
+              'Если прямое соединение нестабильно, использовать проверенный VPN на 15 минут. Если сайт доступен только через VPN, запомнить маршрут для этой сети на 12–24 часа.',
             ),
             value: state!['enabled'] == true,
             onChanged: busy ? null : (on) => change('SetRouteRecovery', [on]),
@@ -631,7 +631,7 @@ class _NetworkMemoryPageState extends State<_NetworkMemoryPage> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Временный маршрут действует до ${limits['domainHours']} ч после подтверждения. Через ${limits['recheckHours']} ч первое обращение запускает перепроверку. Если прямой доступ восстановился, запись удаляется. Лимит — ${limits['domains']} доменов на сеть и ${limits['networks']} сети.',
+          'При периодических сбоях маршрут действует 15 минут в текущей сети. При недоступности сайта напрямую — до ${limits['domainHours']} ч. Через ${limits['recheckHours']} ч первое обращение запускает перепроверку. Если прямой доступ восстановился, запись удаляется. Лимит — ${limits['domains']} доменов на сеть и ${limits['networks']} сети.',
         ),
         const SizedBox(height: 8),
         Text(

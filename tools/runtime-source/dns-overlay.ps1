@@ -30,7 +30,7 @@ if isSimpleRequest && !c.disableCache && responseChecker == nil && c.dropo != ni
            'func (c *Client) ClearCache() {'="func (c *Client) ClearCache() {`n`tc.dropo.reset()"
         }}else{[ordered]@{
            'if options.ReverseMapping {'="router.client.(*Client).dropo=newDropoMemory(router,options)`n`tif options.ReverseMapping {"
-           'func (r *Router) ResetNetwork() {'="func (r *Router) ResetNetwork() {`n`tif c,ok:=r.client.(*Client);ok{c.dropo.reset()}"
+           'func (r *Router) ResetNetwork() {'="func (r *Router) ResetNetwork() {`n`tif c,ok:=r.client.(*Client);ok{c.dropo.resetNetwork()}"
         }}
         foreach ($anchor in $edits.Keys) {
             if ([regex]::Matches($text,[regex]::Escape($anchor)).Count -ne 1) {throw "Unexpected DNS anchor: $anchor"}

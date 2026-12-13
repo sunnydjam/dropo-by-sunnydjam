@@ -242,10 +242,16 @@ func TestDeepWindowsFallsBackToTunForAdvancedRoutingSettings(t *testing.T) {
 }
 
 func TestDeepWindowsProxyFallbackConfigRemovesTunWithoutEnablingSystemProxy(t *testing.T) {
+	// A running desktop installation may own the default port. Check that
+	// the configured free port survives; the busy-port case is tested below.
+	port, err := findAvailableTCPPort("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	app, configPath := newDeepWindowsTestApp(t, map[string]interface{}{
 		"inbounds": []interface{}{
 			map[string]interface{}{"type": "tun", "tag": "tun-in", "auto_route": true},
-			map[string]interface{}{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2088, "set_system_proxy": false},
+			map[string]interface{}{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port, "set_system_proxy": false},
 		},
 		"outbounds": []interface{}{
 			map[string]interface{}{"type": "direct", "tag": "direct"},
@@ -276,8 +282,8 @@ func TestDeepWindowsProxyFallbackConfigRemovesTunWithoutEnablingSystemProxy(t *t
 	if mixed["listen"] != "127.0.0.1" {
 		t.Fatalf("proxy fallback mixed listen = %v, want 127.0.0.1", mixed["listen"])
 	}
-	if port := mixedInboundPort(mixed["listen_port"]); port != defaultDropoMixedProxyPort {
-		t.Fatalf("proxy fallback mixed listen_port = %v, want %d", mixed["listen_port"], defaultDropoMixedProxyPort)
+	if got := mixedInboundPort(mixed["listen_port"]); got != port {
+		t.Fatalf("proxy fallback mixed listen_port = %d, want %d", got, port)
 	}
 	route, _ := config["route"].(map[string]interface{})
 	rules, _ := route["rules"].([]interface{})
@@ -288,6 +294,14 @@ func TestDeepWindowsProxyFallbackConfigRemovesTunWithoutEnablingSystemProxy(t *t
 	mixedTag, _ := mixed["tag"].(string)
 	if !containsStringValue(interfaceStringSlice(pinned["inbound"]), mixedTag) || pinned["outbound"] != "auto-select" {
 		t.Fatalf("selective inbound pin = %#v, mixed=%#v", pinned, mixed)
+	}
+}
+
+func TestSelectiveProxyDefaultsToLocalPortBeforeAvailabilityCheck(t *testing.T) {
+	mixed := map[string]any{"type": "mixed"}
+	cfg := map[string]any{"inbounds": []any{mixed}}
+	if !enableMixedInboundLocalProxy(cfg) || mixed["listen_port"] != defaultDropoMixedProxyPort {
+		t.Fatalf("missing port did not default to %d", defaultDropoMixedProxyPort)
 	}
 }
 

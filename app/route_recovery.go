@@ -20,6 +20,28 @@ const recoverySet = "dropo-recovery-hosts"
 const recoveryLimit = 256
 const recoveryNetworkLimit = 4
 
+// Count independent TCP failures even if a later handshake succeeds.
+// Never persist the failure window or short decisions in recovery history.
+const recoveryFailureWindow = 10 * time.Minute
+const recoveryFailureSpacing = 30 * time.Second
+const recoveryIntermittentTTL = 15 * time.Minute
+
+type recoveryFailures [3]time.Time
+
+func (f recoveryFailures) observe(now time.Time) recoveryFailures {
+	if now.Before(f[2]) {
+		f = recoveryFailures{}
+	}
+	if now.Sub(f[2]) >= recoveryFailureSpacing {
+		return recoveryFailures{f[1], f[2], now}
+	}
+	return f
+}
+
+func (f recoveryFailures) repeated(now time.Time) bool {
+	return !f[0].IsZero() && !now.Before(f[2]) && now.Sub(f[0]) <= recoveryFailureWindow
+}
+
 func clearRecoverySnapshot(dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -39,40 +61,47 @@ const (
 	inconclusiveRecovery recoveryResult = iota
 	directRecovery
 	vpnRecovery
+	intermittentRecovery
 )
 
 // Each live transport owns a controller. No user packets go through it.
 // Updates to state and the corresponding watched snapshot are serialized.
 type routeRecovery struct {
-	mu          sync.Mutex
-	ctx         context.Context
-	cancel      context.CancelFunc
-	viewID      string
-	network     string
-	networkKey  func() string
-	enabled     bool
-	dir         string
-	token       string
-	history     recoveryHistory
-	probe       func(context.Context, string) recoveryResult
-	allowed     func(string) bool
-	now         func() time.Time
-	jobs        map[string]*recoveryJob
-	cooldown    map[string]time.Time
-	attempts    []time.Time
-	slots       chan struct{}
-	trace       func(string)
-	report      func(string)
-	published   []string
-	initialized bool
-	dirty       bool
-	ready       atomic.Bool
-	editing     bool
-	exclude     []any
+	mu           sync.Mutex
+	ctx          context.Context
+	cancel       context.CancelFunc
+	viewID       string
+	network      string
+	networkKey   func() string
+	enabled      bool
+	dir          string
+	token        string
+	history      recoveryHistory
+	probe        func(context.Context, string, bool) recoveryResult
+	failures     map[string]recoveryFailures
+	intermittent map[string]time.Time
+	allowed      func(string) bool
+	now          func() time.Time
+	jobs         map[string]*recoveryJob
+	cooldown     map[string]time.Time
+	attempts     []time.Time
+	slots        chan struct{}
+	trace        func(string)
+	report       func(string)
+	published    []string
+	initialized  bool
+	dirty        bool
+	ready        atomic.Bool
+	editing      bool
+	exclude      []any
 }
-type recoveryJob struct{ cancel context.CancelFunc }
+type recoveryJob struct {
+	cancel     context.CancelFunc
+	repeated   bool
+	sawSuccess bool
+}
 
-func newRouteRecovery(dir, token string, enabled bool, network func() string, allowed func(string) bool, probe func(context.Context, string) recoveryResult, report func(string), exclude ...any) (*routeRecovery, error) {
+func newRouteRecovery(dir, token string, enabled bool, network func() string, allowed func(string) bool, probe func(context.Context, string, bool) recoveryResult, report func(string), exclude ...any) (*routeRecovery, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &routeRecovery{
 		dir: dir, token: token, enabled: enabled, viewID: rand.Text(),
@@ -80,6 +109,7 @@ func newRouteRecovery(dir, token string, enabled bool, network func() string, al
 		probe: probe, report: report, ctx: ctx, cancel: cancel, now: time.Now,
 		slots: make(chan struct{}, 2), history: recoveryHistory{},
 		jobs: map[string]*recoveryJob{}, cooldown: map[string]time.Time{},
+		failures: map[string]recoveryFailures{}, intermittent: map[string]time.Time{},
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		cancel()
@@ -106,6 +136,16 @@ func newRouteRecovery(dir, token string, enabled bool, network func() string, al
 func (r *routeRecovery) prune() bool {
 	changed := false
 	now := r.now()
+	for h, f := range r.failures {
+		if now.Before(f[2]) || now.Sub(f[2]) > recoveryFailureWindow {
+			delete(r.failures, h)
+		}
+	}
+	for h, t := range r.intermittent {
+		if now.Before(t) || !now.Before(t.Add(recoveryIntermittentTTL)) {
+			delete(r.intermittent, h)
+		}
+	}
 	for netID, entries := range r.history {
 		for host, t := range entries {
 			if !validRecoveryHost(host) || t.After(now) || !now.Before(t.Add(recoveryHard)) {
@@ -127,6 +167,15 @@ func (r *routeRecovery) prune() bool {
 			delete(r.history, netID)
 			changed = true
 		}
+	}
+	for len(r.intermittent)+len(r.history[r.network]) > recoveryLimit {
+		var oldest string
+		for h, t := range r.intermittent {
+			if oldest == "" || t.Before(r.intermittent[oldest]) {
+				oldest = h
+			}
+		}
+		delete(r.intermittent, oldest)
 	}
 	for len(r.history) > recoveryNetworkLimit {
 		var oldest string
@@ -155,6 +204,11 @@ func (r *routeRecovery) publish() error {
 	var hosts []string
 	if r.enabled {
 		for h := range r.history[r.network] {
+			if r.allowed(h) {
+				hosts = append(hosts, h)
+			}
+		}
+		for h := range r.intermittent {
 			if r.allowed(h) {
 				hosts = append(hosts, h)
 			}
@@ -202,6 +256,7 @@ func (r *routeRecovery) cancelJobs() {
 	}
 	clear(r.jobs)
 	clear(r.cooldown)
+	clear(r.failures)
 	r.attempts = nil
 }
 func (r *routeRecovery) refreshNetwork(changedUnknown ...bool) {
@@ -225,6 +280,7 @@ func (r *routeRecovery) syncNetworkLocked(unknownChanged bool) {
 	key := r.networkKey()
 	if key != r.network || (key == "" && unknownChanged) {
 		r.cancelJobs()
+		clear(r.intermittent)
 		delete(r.history, "")
 		r.network = key
 		r.viewID = rand.Text()
@@ -261,6 +317,7 @@ func (r *routeRecovery) setEnabled(on bool) error {
 	}
 	if !on {
 		r.cancelJobs()
+		clear(r.intermittent)
 	}
 	return nil
 }
@@ -280,20 +337,25 @@ func (r *routeRecovery) signalLocked(event, host string, force bool) bool {
 	now := r.now()
 	if event == "ok" {
 		if j := r.jobs[host]; j != nil {
-			j.cancel()
-			delete(r.jobs, host)
+			if j.repeated {
+				j.sawSuccess = true
+			} else {
+				j.cancel()
+				delete(r.jobs, host)
+			}
 		}
 		return true
 	}
 	if !r.allowed(host) {
 		return false
 	}
+	t, known := r.history[r.network][host]
+	_, short := r.intermittent[host]
 	if event == "used" {
-		t, known := r.history[r.network][host]
-		if !known || (!force && now.Before(t.Add(recoverySoft))) {
+		if !(known || short) || (!force && (short || now.Before(t.Add(recoverySoft)))) {
 			return false
 		}
-	} else if event != "fail" {
+	} else if event != "fail" || known || short {
 		return false
 	}
 	if r.jobs[host] != nil || (!force && now.Before(r.cooldown[host])) {
@@ -310,7 +372,15 @@ func (r *routeRecovery) signalLocked(event, host string, force bool) bool {
 	}
 	r.attempts = append(r.attempts, now)
 	ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
-	job := &recoveryJob{cancel}
+	repeated := false
+	if event == "fail" {
+		if _, exists := r.failures[host]; exists || len(r.failures) < recoveryLimit {
+			f := r.failures[host].observe(now)
+			r.failures[host] = f
+			repeated = f.repeated(now)
+		}
+	}
+	job := &recoveryJob{cancel: cancel, repeated: repeated}
 	r.jobs[host] = job
 	if r.trace != nil {
 		r.trace("[Recovery] " + host + " · получено " + event + ", сравниваем Direct и VPN")
@@ -318,7 +388,7 @@ func (r *routeRecovery) signalLocked(event, host string, force bool) bool {
 	network := r.network
 	go func() {
 		defer func() { <-r.slots; cancel() }()
-		result := r.probe(ctx, host)
+		result := r.probe(ctx, host, repeated)
 		physical := r.networkKey()
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -328,6 +398,9 @@ func (r *routeRecovery) signalLocked(event, host string, force bool) bool {
 		delete(r.jobs, host)
 		if ctx.Err() != nil || r.network != network || physical != network || !r.enabled || !r.allowed(host) {
 			return
+		}
+		if job.sawSuccess && result == vpnRecovery {
+			result = intermittentRecovery
 		}
 		for h, t := range r.cooldown {
 			if !now.Before(t) {
@@ -342,40 +415,51 @@ func (r *routeRecovery) signalLocked(event, host string, force bool) bool {
 			if result == vpnRecovery {
 				decision = "сравнение подтвердило доступ через VPN"
 			}
+			if result == intermittentRecovery {
+				decision = "повторные сбои, сравнение подтвердило доступ через VPN на 15 мин"
+			}
 			r.trace("[Recovery] " + host + " · " + decision)
 		}
 		if result == inconclusiveRecovery {
-			r.cooldown[host] = r.now().Add(10 * time.Minute)
-		} else {
-			r.cooldown[host] = r.now().Add(time.Minute)
-		}
-		if result == inconclusiveRecovery {
+			delete(r.failures, host)
+			r.cooldown[host] = r.now().Add(recoveryFailureWindow)
 			return
 		}
+		r.cooldown[host] = r.now().Add(time.Minute)
 		entries := r.history[network]
-		if result == vpnRecovery {
+		if result == intermittentRecovery {
+			if !repeated || len(entries)+len(r.intermittent) >= recoveryLimit {
+				return
+			}
+			r.intermittent[host] = r.now()
+		} else if result == vpnRecovery {
+			delete(r.intermittent, host)
 			if entries == nil {
 				entries = map[string]time.Time{}
 				r.history[network] = entries
 			}
 			entries[host] = r.now()
 		} else {
-			if _, ok := entries[host]; !ok {
+			if !known && !short {
 				return
 			}
 			delete(entries, host)
+			delete(r.intermittent, host)
 		}
+		delete(r.failures, host)
 		r.prune()
 		if err := r.publish(); err != nil {
 			r.report(err.Error())
 			if r.trace != nil {
 				r.trace("[Recovery] " + host + " · ошибка записи набора маршрутов")
 			}
-		} else if r.trace != nil && result == vpnRecovery {
+		} else if r.trace != nil && (result == vpnRecovery || result == intermittentRecovery) {
 			r.trace("[Recovery] " + host + " · домен включён в набор VPN-маршрутов")
 		}
-		if err := r.save(); err != nil {
-			r.report(err.Error())
+		if known || result == vpnRecovery || r.dirty {
+			if err := r.save(); err != nil {
+				r.report(err.Error())
+			}
 		}
 	}()
 	return true

@@ -17,10 +17,19 @@ func validRecoveryTime(t, now time.Time) bool {
 }
 
 func recoveryEntries(entries map[string]time.Time, now time.Time) []recoveryEntry {
+	return combinedRecoveryEntries(entries, nil, now)
+}
+
+func combinedRecoveryEntries(entries, intermittent map[string]time.Time, now time.Time) []recoveryEntry {
 	items := []recoveryEntry{}
 	for h, t := range entries {
 		if validRecoveryHost(h) && validRecoveryTime(t, now) {
 			items = append(items, recoveryEntry{Host: h, Confirmed: t, Expires: t.Add(recoveryHard)})
+		}
+	}
+	for h, t := range intermittent {
+		if validRecoveryHost(h) && !now.Before(t) && now.Before(t.Add(recoveryIntermittentTTL)) {
+			items = append(items, recoveryEntry{Host: h, Confirmed: t, Expires: t.Add(recoveryIntermittentTTL)})
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {
@@ -84,7 +93,7 @@ func (a *App) RouteRecoverySettings() map[string]any {
 		r.refreshNetwork()
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return map[string]any{"success": true, "networkView": r.viewID, "enabled": enabled, "connected": r.ready.Load(), "items": recoveryEntries(r.history[r.network], r.now())}
+		return map[string]any{"success": true, "networkView": r.viewID, "enabled": enabled, "connected": r.ready.Load(), "items": combinedRecoveryEntries(r.history[r.network], r.intermittent, r.now())}
 	}
 	h, err := readRecoveryHistory(a.storage.GetResourcesPath())
 	if err != nil {
@@ -149,7 +158,8 @@ func (a *App) EditRecoveredRoute(host, action, view string) map[string]any {
 		r.mu.Lock()
 		network = r.network
 		_, known := r.history[network][host]
-		if view == "" || view != r.viewID || !known {
+		_, short := r.intermittent[host]
+		if view == "" || view != r.viewID || !(known || short) {
 			r.mu.Unlock()
 			return recoveryFailure(stale)
 		}
@@ -194,6 +204,8 @@ func (a *App) EditRecoveredRoute(host, action, view string) map[string]any {
 			delete(r.history[network], host)
 		}
 		if view == r.viewID {
+			delete(r.intermittent, host)
+			delete(r.failures, host)
 			if job := r.jobs[host]; job != nil {
 				job.cancel()
 				delete(r.jobs, host)

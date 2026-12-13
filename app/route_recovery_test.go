@@ -39,6 +39,148 @@ func learnedHosts(r *routeRecovery) []string {
 	defer r.mu.Unlock()
 	return slices.Clone(r.published)
 }
+
+func TestRecoverySeparateFailureBursts(t *testing.T) {
+	now := time.Now()
+	f := recoveryFailures{}.observe(now)
+	for range 10 {
+		f = f.observe(now.Add(time.Second))
+	}
+	if f.repeated(now.Add(time.Second)) {
+		t.Fatal("one error burst counted as recurring failures")
+	}
+	f = f.observe(now.Add(2 * time.Minute)).observe(now.Add(recoveryFailureWindow))
+	if !f.repeated(now.Add(recoveryFailureWindow)) || f.repeated(now.Add(recoveryFailureWindow+time.Second)) {
+		t.Fatal("incorrect rolling window")
+	}
+	if f.observe(now).repeated(now) {
+		t.Fatal("observations survived a clock rollback")
+	}
+}
+
+func TestRecoveryIntermittentFailurePolicy(t *testing.T) {
+	const host = "asset.example.org"
+	a := newServiceEngineTestApp(t)
+	dir := a.storage.GetResourcesPath()
+	var network atomic.Value
+	network.Store("home")
+	var clock atomic.Int64
+	clock.Store(time.Now().Unix())
+	result := make(chan recoveryResult, 1)
+	repeat := make(chan bool, 1)
+	probe := func(ctx context.Context, h string, repeated bool) recoveryResult {
+		repeat <- repeated
+		select {
+		case x := <-result:
+			return x
+		case <-ctx.Done():
+			return inconclusiveRecovery
+		}
+	}
+	r, err := newRouteRecovery(dir, "token", true, func() string { return network.Load().(string) }, validRecoveryHost, probe, func(s string) { t.Error(s) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.close()
+	a.recovery.Store(r)
+	r.now = func() time.Time { return time.Unix(clock.Load(), 0) }
+	r.ready.Store(true)
+	checkProbe := func(want bool) {
+		t.Helper()
+		select {
+		case got := <-repeat:
+			if got != want {
+				t.Fatalf("repeated = %v, want %v", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("comparison not started")
+		}
+	}
+	start := func(want bool) {
+		t.Helper()
+		if !r.signal("fail", host, false) {
+			t.Fatal("failure ignored")
+		}
+		checkProbe(want)
+	}
+	finish := func(v recoveryResult) {
+		t.Helper()
+		result <- v
+		waitRecovery(t, func() bool { return len(r.slots) == 0 })
+	}
+	learn := func(v recoveryResult) {
+		t.Helper()
+		for i := range 3 {
+			clock.Add(90)
+			start(i == 2)
+			if i < 2 {
+				finish(directRecovery)
+				if len(learnedHosts(r)) > 0 {
+					t.Fatal("isolated handshake failure promoted")
+				}
+			}
+		}
+		r.signal("ok", host, false)
+		finish(v)
+		if !slices.Equal(learnedHosts(r), []string{host}) {
+			t.Fatal("recurring failures masked by a successful connection")
+		}
+		view := a.RouteRecoverySettings()
+		items := view["items"].([]recoveryEntry)
+		if len(items) != 1 || items[0].Host != host || !items[0].Expires.Equal(r.now().Add(recoveryIntermittentTTL)) {
+			t.Fatalf("wrong visible lifetime: %v", items)
+		}
+		if h, err := readRecoveryHistory(dir); err != nil || len(h) != 0 {
+			t.Fatalf("intermittent route persisted: %v %v", h, err)
+		}
+		if r.signal("used", host, false) || r.signal("fail", host, false) {
+			t.Fatal("old flow caused a redundant check")
+		}
+	}
+	learn(intermittentRecovery)
+	clock.Add(int64(recoveryIntermittentTTL/time.Second) - 1)
+	r.refreshNetwork()
+	if len(learnedHosts(r)) != 1 {
+		t.Fatal("short decision expired early")
+	}
+	clock.Add(1)
+	r.refreshNetwork()
+	if len(learnedHosts(r)) != 0 {
+		t.Fatal("short decision failed to expire")
+	}
+	learn(vpnRecovery) // concurrent successful traffic must cap even a complete probe failure
+	if out := a.EditRecoveredRoute(host, "remove", r.viewID); out["success"] != true || len(learnedHosts(r)) != 0 {
+		t.Fatal("could not remove intermittent route")
+	}
+	clock.Add(601)
+	learn(intermittentRecovery)
+	network.Store("office")
+	r.refreshNetwork()
+	network.Store("home")
+	r.refreshNetwork()
+	if len(learnedHosts(r)) != 0 {
+		t.Fatal("intermittent route leaked across a network change")
+	}
+	learn(intermittentRecovery)
+	if !r.signal("used", host, true) {
+		t.Fatal("manual recheck did not use ordinary comparison")
+	}
+	checkProbe(false)
+	finish(directRecovery)
+	if len(learnedHosts(r)) != 0 {
+		t.Fatal("manual recheck failed to restore direct")
+	}
+	clock.Add(90)
+	start(false)
+	finish(inconclusiveRecovery)
+	clock.Add(int64(recoveryFailureWindow / time.Second))
+	start(false)
+	finish(directRecovery)
+	clock.Add(90)
+	start(false)
+	finish(directRecovery)
+}
+
 func TestRecoveryHistoryNetworkTTLAndCancellation(t *testing.T) {
 	dir := t.TempDir()
 	var netID atomic.Value
@@ -48,7 +190,7 @@ func TestRecoveryHistoryNetworkTTLAndCancellation(t *testing.T) {
 	results := make(chan recoveryResult, 1)
 	var calls atomic.Int32
 	makeController := func() *routeRecovery {
-		r, err := newRouteRecovery(dir, "private", true, func() string { return netID.Load().(string) }, func(h string) bool { return h != "claude.ai" }, func(ctx context.Context, h string) recoveryResult {
+		r, err := newRouteRecovery(dir, "private", true, func() string { return netID.Load().(string) }, func(h string) bool { return h != "claude.ai" }, func(ctx context.Context, h string, repeated bool) recoveryResult {
 			calls.Add(1)
 			select {
 			case v := <-results:
@@ -131,7 +273,7 @@ func TestRecoveryHistoryNetworkTTLAndCancellation(t *testing.T) {
 func TestRecoveryBoundedAndFenced(t *testing.T) {
 	var netID atomic.Value
 	netID.Store("a")
-	r, err := newRouteRecovery(t.TempDir(), "t", true, func() string { return netID.Load().(string) }, validRecoveryHost, func(ctx context.Context, h string) recoveryResult { <-ctx.Done(); return vpnRecovery }, func(s string) { t.Log(s) })
+	r, err := newRouteRecovery(t.TempDir(), "t", true, func() string { return netID.Load().(string) }, validRecoveryHost, func(ctx context.Context, h string, repeated bool) recoveryResult { <-ctx.Done(); return vpnRecovery }, func(s string) { t.Log(s) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +302,7 @@ func TestRecoveryStorageLimitsAndUnknownNetwork(t *testing.T) {
 	dir := t.TempDir()
 	allow := func(h string) bool { return validRecoveryHost(h) }
 	r, err := newRouteRecovery(dir, "token", true, func() string { return "" }, allow,
-		func(context.Context, string) recoveryResult { return vpnRecovery }, func(s string) { t.Error(s) })
+		func(context.Context, string, bool) recoveryResult { return vpnRecovery }, func(s string) { t.Error(s) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,6 +360,7 @@ func TestRecoveryDifferentialProbe(t *testing.T) {
 		status                                       int
 		directErr                                    error
 		control, badCert, private, blocked, secondIP bool
+		repeated                                     bool
 		want                                         recoveryResult
 	}{
 		{name: "vpn-200", status: 200, directErr: syscall.ECONNRESET, control: true, want: vpnRecovery},
@@ -228,6 +371,14 @@ func TestRecoveryDifferentialProbe(t *testing.T) {
 		{name: "rate-limited", status: 429, directErr: syscall.ECONNRESET, control: true}, {name: "server-error", status: 503, directErr: syscall.ECONNRESET, control: true},
 		{name: "cancelled", directErr: context.Canceled}, {name: "refused", directErr: syscall.ECONNREFUSED},
 		{name: "bad-cert", badCert: true}, {name: "private-answer", private: true}, {name: "protected", blocked: true},
+		{name: "intermittent-direct", repeated: true, want: intermittentRecovery},
+		{name: "intermittent-one-address", repeated: true, directErr: syscall.ECONNRESET, secondIP: true, control: true, want: intermittentRecovery},
+		{name: "intermittent-uncertain", repeated: true, directErr: syscall.ECONNREFUSED, secondIP: true, control: true},
+		{name: "intermittent-no-control", repeated: true, directErr: syscall.ECONNRESET, secondIP: true},
+		{name: "intermittent-403", repeated: true, status: 403},
+		{name: "intermittent-bad-cert", repeated: true, badCert: true},
+		{name: "intermittent-private", repeated: true, private: true},
+		{name: "intermittent-protected", repeated: true, blocked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var vpns, dials atomic.Int32
@@ -269,7 +420,7 @@ func TestRecoveryDifferentialProbe(t *testing.T) {
 				return nil, tc.directErr
 			}
 			p.vpn = func(ctx context.Context, n, a string) (net.Conn, error) { vpns.Add(1); return dial(ctx, n, a) }
-			if got := p.compare(context.Background(), host); got != tc.want {
+			if got := p.compare(context.Background(), host, tc.repeated); got != tc.want {
 				t.Fatalf("got %d want %d", got, tc.want)
 			}
 			if (tc.private || tc.blocked) && dials.Load() != 0 {
@@ -461,6 +612,28 @@ func TestRecoveryWindowsDataplane(t *testing.T) {
 			if !r.signal("used", host, true) {
 				t.Fatal("manual recheck rejected")
 			}
+			waitRecovery(t, func() bool { return exit(host) == "D" })
+			// Replay independent transport failure events while every physical
+			// handshake passes. The real runtime should reload just this domain.
+			var clock atomic.Int64
+			clock.Store(time.Now().Unix())
+			r.mu.Lock()
+			r.now = func() time.Time { return time.Unix(clock.Load(), 0) }
+			r.mu.Unlock()
+			for i := range 3 {
+				clock.Add(90)
+				r.event("@dropo-route secret fail " + host)
+				waitRecovery(t, func() bool { return len(r.slots) == 0 })
+				if i < 2 && len(learnedHosts(r)) > 0 {
+					t.Fatal("switched after an isolated failure")
+				}
+			}
+			waitRecovery(t, func() bool { return exit(host) == "V" })
+			if checks.Load() != 2 || ping(old) != "D" || exit("sibling.example.com") != "D" {
+				t.Fatal("intermittent route disrupted a live flow or a sibling")
+			}
+			clock.Add(int64(recoveryIntermittentTTL / time.Second))
+			r.refreshNetwork()
 			waitRecovery(t, func() bool { return exit(host) == "D" })
 		})
 	}

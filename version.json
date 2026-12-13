@@ -1,5 +1,5 @@
 {
-  "version": "4.0.48",
+  "version": "4.0.49",
   "name": "dropo",
   "productName": "dropo",
   "description": "Dropo Connect Booster client with two connection modes",
@@ -11,7 +11,7 @@
     "version": "1.14.9",
     "minVersion": "1.12.0",
     "archiveSha256": "51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1",
-    "executableSha256": "477ff1040359bd1d524301f936593112a38142eb308b96bf1f8d5f7ea00dc7a9",
+    "executableSha256": "69074e33bcaf505e39dd6c949965648e7f43acb59173aa10704293229d2b3b6b",
     "sourceBuild": true
   },
   "wireguard": {

@@ -8,12 +8,18 @@ Existing classification, local and corporate rules, explicit Direct, system DNS,
 
 The application supplies the Windows runtime with the opaque source-tag to region mapping. Android managed candidates carry the catalog family in their tag. An unknown selector, a custom resolver or a modified detour retains its normal engine path. The runtime scopes positive answers to its own instance, network reset generation, selected route, name and type. Source changes, network resets and catalog replacements retire pending work. Changing the traffic policy re-evaluates routing before any cache hit.
 
-| Exit | First | After 250 ms | After 750 ms |
+Only names covered by the signed catalog use adaptive scheduling. Other names retain the configured DNS failover rules. Initial order for an unmeasured pool follows the selected region.
+
+| Exit | First | Second | Third |
 | --- | --- | --- | --- |
 | Free / France | French DoT | Finnish DoH | Moscow DoH |
 | Turbo / Finland | Finnish DoH | French DoT | Moscow DoH |
 
-An immediate failure advances the next attempt. An active operation has a 1500 ms pool budget, subject to caller deadlines. Three failures put a server on cooldown for 30 seconds. A successful answer cancels the other attempts. Repeated questions share one operation. Each runtime admits 128 simultaneous unique questions. The LRU holds 4096 entries. The hot-name refresh is demand driven, starts in the final 20% of TTL on repeated access, and is skipped when eight operations are already pending. There is no idle refresh of user names. Failed cold lookups trigger a short retry delay. Valid NXDOMAIN and empty answers retire previous data.
+On subsequent requests, fewer recent failures take priority, followed by smoothed response time in 50 ms bands. Ties keep regional order. Health observations expire after 30 seconds. The next attempt starts immediately on failure or after twice the current leader's measured latency, bounded to 100–250 ms per step (250 ms on a cold start). Each operation has a 1500 ms pool budget, subject to caller deadlines. A successful answer cancels the other attempts without counting cancellation as failure. Three failures put a server on cooldown for 30 seconds. If all servers are cooling down, one attempt goes to the first due to recover.
+
+After a Windows network reset, the stock managed configuration can check the encrypted pool with one A lookup for example.com after 750 ms, at most once per 15 seconds. The check is skipped if an actual lookup already started or the selected route changed. It does not replay user queries or populate the answer cache. Android and custom configurations do not issue this probe.
+
+Repeated questions share one operation. Each runtime admits 128 simultaneous unique questions. The LRU holds 4096 entries. The hot-name refresh is demand driven, starts in the final 20% of TTL on repeated access, and is skipped when eight operations are already pending. There is no idle refresh of user names. Failed cold lookups trigger a short retry delay. Valid NXDOMAIN and empty answers retire previous data.
 
 Positive IN records have a one-hour upper bound. After an outage, expired positive records can be used for up to 30 seconds for googlevideo.com, 60 seconds for Telegram Web, AI and other listed services, and 300 seconds for Discord, YouTube pages and the general Telegram group. Emergency replies have TTL zero. Older records and unknown names are ineligible. The exact DNS targets of users stay in RAM. Network memory shows per-service counts, hit and fallback counts, elapsed network time and the catalog revision. The aggregate snapshot is throttled to ten seconds and hidden after five minutes.
 

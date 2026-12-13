@@ -5,7 +5,6 @@ import (
 	"dropocore/ownedprofile"
 	"dropocore/sourcehistory"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -117,9 +116,17 @@ func (a *App) recordVPNSourceObservation(ctx context.Context, generation uint64,
 	}
 	a.vpnSourceMonitorMu.Lock()
 	defer a.vpnSourceMonitorMu.Unlock()
-	if ctx.Err() != nil || a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation || binding.SessionGeneration != a.reconnectGeneration.Load() {
+	// Candidate probes can finish after a manual selection. Only the active
+	// selection's own check may publish observations while it is pinned.
+	if ctx.Err() != nil || a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation ||
+		binding.SessionGeneration != a.reconnectGeneration.Load() || a.vpnSourceManual != "" {
 		return false
 	}
+	a.storeVPNSourceObservationLocked(tag, binding, delay, success, checkedAt, targets...)
+	return true
+}
+
+func (a *App) storeVPNSourceObservationLocked(tag string, binding vpnSourceProbeBinding, delay int, success bool, checkedAt time.Time, targets ...string) {
 	if a.vpnSourceObservations == nil {
 		a.vpnSourceObservations = make(map[string]vpnSourceObservation)
 	}
@@ -133,7 +140,6 @@ func (a *App) recordVPNSourceObservation(ctx context.Context, generation uint64,
 	a.vpnSourceObservations[tag] = vpnSourceObservation{
 		Binding: binding, CheckedAt: checkedAt, LatencyMS: delay, Success: success, Target: target,
 	}
-	return true
 }
 
 func (a *App) vpnResponseSnapshot(running bool, now time.Time) vpnResponse {
@@ -363,8 +369,14 @@ func (a *App) runVPNSourceMonitor(ctx context.Context, generation uint64) {
 	if !a.vpnSourceMonitorCurrent(ctx, generation) {
 		return
 	}
+	probeCtx, network := watchVPNNetwork(ctx)
 	a.selectInitialVPNSource(ctx, generation)
+	a.monitorVPNSourceHealth(ctx, generation, probeCtx, network)
+}
+
+func (a *App) monitorVPNSourceHealth(ctx context.Context, generation uint64, probeCtx context.Context, network <-chan vpnNetworkEvent) {
 	retryDelay := 3 * time.Second
+	confirm := false
 	for {
 		delay := vpnSourceHealthInterval
 		a.vpnSourceMonitorMu.Lock()
@@ -381,13 +393,32 @@ func (a *App) runVPNSourceMonitor(ctx context.Context, generation uint64) {
 		} else {
 			retryDelay = 3 * time.Second
 		}
+		if confirm {
+			delay = 3 * time.Second
+			confirm = false
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
+		case change := <-network:
+			timer.Stop()
+			if !a.resetVPNNetworkHealth(change, generation) {
+				continue
+			}
+			probeCtx = change.probe
+			retryDelay = 3 * time.Second
+			if !change.online {
+				a.managedNetworkOffline(generation)
+				continue
+			}
+			a.checkActiveVPNSourceOnNetwork(ctx, probeCtx, generation)
+			a.vpnSourceMonitorMu.Lock()
+			confirm = a.vpnSourceHealth[a.vpnSourceActive].ConsecutiveFailures == 1
+			a.vpnSourceMonitorMu.Unlock()
 		case <-timer.C:
-			a.checkActiveVPNSource(ctx, generation)
+			a.checkActiveVPNSourceOnNetwork(ctx, probeCtx, generation)
 		}
 	}
 }
@@ -404,6 +435,7 @@ func (a *App) stopVPNSourceMonitor() {
 	a.vpnSourceManual = ""
 	a.vpnSourceLastSwitch = time.Time{}
 	a.vpnSourceHealth = nil
+	a.vpnSourceQuality = vpnSourceQuality{}
 	a.vpnSourceObservations = nil
 	a.vpnSourceRankedTags = nil
 	a.managedPlan = nil
@@ -425,7 +457,11 @@ func (a *App) stopVPNSourceMonitor() {
 }
 
 func (a *App) checkActiveVPNSource(ctx context.Context, generation uint64) {
-	if !a.vpnSourceMonitorCurrent(ctx, generation) {
+	a.checkActiveVPNSourceOnNetwork(ctx, ctx, generation)
+}
+
+func (a *App) checkActiveVPNSourceOnNetwork(ctx, probeCtx context.Context, generation uint64) {
+	if probeCtx.Err() != nil || !a.vpnSourceMonitorCurrent(ctx, generation) {
 		return
 	}
 	if a.managedNetworkOffline(generation) {
@@ -436,7 +472,7 @@ func (a *App) checkActiveVPNSource(ctx context.Context, generation uint64) {
 		a.setVPNSourceAvailabilityForMonitor(generation, false, vpnSourceUnavailableMessage)
 		return
 	}
-	active, current := a.activeVPNSourceForMonitor(generation)
+	active, selection, current := a.activeVPNSourceForMonitor(generation)
 	if !current {
 		return
 	}
@@ -451,33 +487,47 @@ func (a *App) checkActiveVPNSource(ctx context.Context, generation uint64) {
 		}
 		return
 	}
+	// A user may select a different source (or deliberately retry the same
+	// one) while the HTTPS checks are running. Only the exact selection we
+	// probed may consume the result, including the manual-fallback decision.
+	binding, hasBinding := a.vpnSourceProbeBinding(active)
+	delay, target, err := a.testProxyDelayWithTargetContext(probeCtx, active)
+	healthy := err == nil && delay > 0
 	now := time.Now()
-	healthy, current := a.vpnSourceHealthy(ctx, generation, active)
-	if !current {
+	if hasBinding {
+		if latest, ok := a.vpnSourceProbeBinding(active); !ok || latest != binding {
+			return
+		}
+	}
+	a.vpnSourceMonitorMu.Lock()
+	if ctx.Err() != nil || probeCtx.Err() != nil || a.vpnSourceMonitorCancel == nil || generation != a.vpnSourceMonitorGeneration ||
+		a.vpnSourceActive != active || a.vpnSourceSelectionRevision != selection || a.vpnSourceHealth == nil ||
+		(hasBinding && binding.SessionGeneration != a.reconnectGeneration.Load()) {
+		a.vpnSourceMonitorMu.Unlock()
 		return
 	}
-	activeState, current := a.recordVPNSourceHealthForMonitor(generation, active, healthy, now)
-	if !current {
-		return
+	if hasBinding {
+		a.storeVPNSourceObservationLocked(active, binding, delay, healthy, now, target)
 	}
+	activeState := nextVPNSourceHealthState(a.vpnSourceHealth[active], healthy, now)
+	a.vpnSourceHealth[active] = activeState
+	plan := a.managedPlan
 	if healthy {
-		a.setVPNSourceAvailabilityForMonitor(generation, true, "")
+		a.setVPNSourceAvailabilityLocked(true, "")
+		a.vpnSourceMonitorMu.Unlock()
 		a.maybeRecoverPreferredVPNSource(ctx, generation, tags, active, now)
 		return
 	}
 	if activeState.ConsecutiveFailures < vpnSourceFailureThreshold {
+		a.vpnSourceMonitorMu.Unlock()
 		a.writeLog(fmt.Sprintf("[VPNSources] transient health failure for %s (%d/%d); keeping the active source", active, activeState.ConsecutiveFailures, vpnSourceFailureThreshold))
 		return
 	}
-	if !a.clearManualVPNSourceForMonitor(generation, active) {
-		return
+	if a.vpnSourceManual == active {
+		a.vpnSourceManual = ""
 	}
-	a.vpnSourceMonitorMu.Lock()
-	plan := a.managedPlan
-	if a.vpnSourceMonitorGeneration == generation {
-		a.vpnSourceRecovering = true
-		a.emitEvent("vpn-route-state", map[string]any{})
-	}
+	a.vpnSourceRecovering = true
+	a.emitEvent("vpn-route-state", map[string]any{})
 	a.vpnSourceMonitorMu.Unlock()
 	if plan != nil {
 		a.selectFromManagedPlan(ctx, generation, plan, active)
@@ -578,19 +628,19 @@ func (a *App) vpnSourceMonitorCurrent(ctx context.Context, generation uint64) bo
 	return a.vpnSourceMonitorCancel != nil && a.vpnSourceMonitorGeneration == generation
 }
 
-func (a *App) activeVPNSourceForMonitor(generation uint64) (string, bool) {
+func (a *App) activeVPNSourceForMonitor(generation uint64) (string, uint64, bool) {
 	a.vpnSourceMonitorMu.Lock()
 	defer a.vpnSourceMonitorMu.Unlock()
 	if a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation {
-		return "", false
+		return "", 0, false
 	}
-	return a.vpnSourceActive, true
+	return a.vpnSourceActive, a.vpnSourceSelectionRevision, true
 }
 
 func (a *App) recordVPNSourceHealthForMonitor(generation uint64, tag string, healthy bool, now time.Time) (vpnSourceHealthState, bool) {
 	a.vpnSourceMonitorMu.Lock()
 	defer a.vpnSourceMonitorMu.Unlock()
-	if a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation || a.vpnSourceHealth == nil {
+	if a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation || a.vpnSourceHealth == nil || a.vpnSourceManual != "" {
 		return vpnSourceHealthState{}, false
 	}
 	state := nextVPNSourceHealthState(a.vpnSourceHealth[tag], healthy, now)
@@ -601,9 +651,14 @@ func (a *App) recordVPNSourceHealthForMonitor(generation uint64, tag string, hea
 func (a *App) setVPNSourceAvailabilityForMonitor(generation uint64, available bool, message string) bool {
 	a.vpnSourceMonitorMu.Lock()
 	defer a.vpnSourceMonitorMu.Unlock()
-	if a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation {
+	if a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation || a.vpnSourceManual != "" {
 		return false
 	}
+	a.setVPNSourceAvailabilityLocked(available, message)
+	return true
+}
+
+func (a *App) setVPNSourceAvailabilityLocked(available bool, message string) {
 	changed := a.vpnSourceRecovering || !a.vpnSourceHealthKnown || a.vpnSourceAvailable != available
 	a.vpnSourceRecovering = false
 	a.vpnSourceHealthKnown = true
@@ -615,7 +670,6 @@ func (a *App) setVPNSourceAvailabilityForMonitor(generation uint64, available bo
 	if changed {
 		a.emitEvent("vpn-route-state", map[string]any{})
 	}
-	return true
 }
 
 func (a *App) vpnSourceAvailabilitySnapshot() (known bool, available bool, message string) {
@@ -646,18 +700,6 @@ func (a *App) vpnSourceCanAttemptForMonitor(generation uint64, tag string, now t
 	return !now.Before(a.vpnSourceHealth[tag].OpenUntil), true
 }
 
-func (a *App) clearManualVPNSourceForMonitor(generation uint64, tag string) bool {
-	a.vpnSourceMonitorMu.Lock()
-	defer a.vpnSourceMonitorMu.Unlock()
-	if a.vpnSourceMonitorCancel == nil || a.vpnSourceMonitorGeneration != generation {
-		return false
-	}
-	if a.vpnSourceManual == tag {
-		a.vpnSourceManual = ""
-	}
-	return true
-}
-
 func (a *App) switchVPNSourceForMonitor(ctx context.Context, generation uint64, tag string) bool {
 	return a.switchConfirmedSource(ctx, generation, tag, false)
 }
@@ -681,8 +723,14 @@ func (a *App) switchConfirmedSource(ctx context.Context, generation uint64, tag 
 	}
 	previous := a.vpnSourceActive
 	a.vpnSourceActive = tag
+	a.vpnSourceSelectionRevision++
 	a.vpnSourceLastSwitch = time.Now()
-	managed := a.managedPlan != nil
+	// The managed selector now handles new sockets on the verified route.
+	// Preserve existing streams: a failed HTTP check says nothing about
+	// whether each of those streams is still carrying data.
+	if previous != tag {
+		a.vpnSourceQuality = vpnSourceQuality{}
+	}
 	switched := previous != "" && previous != tag && a.vpnSourceRecovering
 	a.vpnSourceMonitorMu.Unlock()
 	if switched {
@@ -694,9 +742,6 @@ func (a *App) switchConfirmedSource(ctx context.Context, generation uint64, tag 
 		}
 		a.vpnSourceMonitorMu.Unlock()
 		a.writeLog("[VPNSources] " + label)
-		if managed {
-			a.closeFailedManagedFlows(ctx, generation, previous)
-		}
 	}
 	if b, ok := a.vpnSourceProbeBinding(tag); ok {
 		a.storage.rememberSource(b.ProfileID, sourcehistory.Entry{Network: vpnSourceNetworkKey(), Source: tag, Node: b.NodeID})
@@ -727,11 +772,18 @@ func (a *App) activateVPNSource(tag string, manual bool) {
 		// A user-selected source must wait for its own next monitor observation;
 		// an old candidate sample is not proof of this new active selection.
 		a.vpnSourceObservations = make(map[string]vpnSourceObservation)
+		a.vpnSourceQuality = vpnSourceQuality{}
+		delete(a.vpnSourceHealth, tag)
 	}
 	a.vpnSourceActive = tag
+	a.vpnSourceSelectionRevision++
 	a.vpnSourceLastSwitch = time.Now()
 	if manual {
 		a.vpnSourceManual = tag
+		a.vpnSourceRecovering = false
+		a.vpnSourceHealthKnown = false
+		a.vpnSourceAvailable = false
+		a.vpnSourceHealthError = ""
 	}
 	a.vpnSourceMonitorMu.Unlock()
 }
@@ -792,31 +844,4 @@ func (a *App) sourceDisplay(tag string) string {
 		}
 	}
 	return tag
-}
-
-// The managed selector keeps healthy connections during latency optimization.
-// Only discard sockets pinned to a confirmed failed outbound after switching.
-func (a *App) closeFailedManagedFlows(ctx context.Context, generation uint64, tag string) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	doc, err := a.fetchClashConnections()
-	if err != nil {
-		return
-	}
-	for _, flow := range doc.Connections {
-		if !a.vpnSourceMonitorCurrent(ctx, generation) {
-			return
-		}
-		if !slices.Contains(flow.Chains, tag) || len(flow.ID) != 36 || strings.ContainsAny(flow.ID, "/?#%") {
-			continue
-		}
-		req, err := a.newClashAPIRequest(http.MethodDelete, "/connections/"+flow.ID, nil)
-		if err != nil {
-			return
-		}
-		resp, err := http.DefaultClient.Do(req.WithContext(ctx))
-		if err == nil {
-			resp.Body.Close()
-		}
-	}
 }

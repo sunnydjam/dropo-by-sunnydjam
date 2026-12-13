@@ -26,7 +26,7 @@ import (
 )
 
 func TestPinnedRuntimeDNSFailsOverOnTLSFailureAndSERVFAIL(t *testing.T) {
-	var directAtProtected atomic.Bool
+	var directAtProtected, busyAtDoH, busyAtDoT atomic.Bool
 	doh := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wire, err := io.ReadAll(r.Body)
 		var query dns.Msg
@@ -36,6 +36,11 @@ func TestPinnedRuntimeDNSFailsOverOnTLSFailureAndSERVFAIL(t *testing.T) {
 		}
 		if query.Question[0].Name == "game.direct.test." {
 			directAtProtected.Store(true)
+		}
+		if query.Question[0].Name == "busy.example.com." {
+			busyAtDoH.Store(true)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
 		code := dns.RcodeServerFailure
 		if strings.HasPrefix(query.Question[0].Name, "missing.") {
@@ -63,6 +68,8 @@ func TestPinnedRuntimeDNSFailsOverOnTLSFailureAndSERVFAIL(t *testing.T) {
 			directAtProtected.Store(true)
 		case "working.example.com.":
 			workingAtDoT.Store(true)
+		case "busy.example.com.":
+			busyAtDoT.Store(true)
 		case "missing.example.com.":
 			missingAtDoT.Store(true)
 		}
@@ -146,7 +153,12 @@ func TestPinnedRuntimeDNSFailsOverOnTLSFailureAndSERVFAIL(t *testing.T) {
 	for _, want := range []struct {
 		name string
 		code int
-	}{{"missing.example.com.", dns.RcodeNameError}, {"working.example.com.", dns.RcodeSuccess}, {"game.direct.test.", dns.RcodeSuccess}} {
+	}{
+		{"missing.example.com.", dns.RcodeNameError},
+		{"working.example.com.", dns.RcodeSuccess},
+		{"busy.example.com.", dns.RcodeSuccess},
+		{"game.direct.test.", dns.RcodeSuccess},
+	} {
 		query := new(dns.Msg).SetQuestion(want.name, dns.TypeA)
 		answer, err := router.Exchange(queryCtx, query, adapter.DNSQueryOptions{})
 		if err != nil || answer == nil || answer.Rcode != want.code || want.code == dns.RcodeSuccess && len(answer.Answer) != 1 {
@@ -158,5 +170,8 @@ func TestPinnedRuntimeDNSFailsOverOnTLSFailureAndSERVFAIL(t *testing.T) {
 	}
 	if !workingAtDoT.Load() || missingAtDoT.Load() {
 		t.Fatal("DoT must see the failed DoH lookup and must not retry NXDOMAIN")
+	}
+	if !busyAtDoH.Load() || !busyAtDoT.Load() {
+		t.Fatal("a DoH 503 must fall back to the remaining protected resolver")
 	}
 }

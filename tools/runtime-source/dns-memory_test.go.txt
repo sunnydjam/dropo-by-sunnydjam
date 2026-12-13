@@ -6,12 +6,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/miekg/dns"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/dns/dnsmemory"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/json"
+	"github.com/sagernet/sing/service"
 )
 
 func dropoTest(scope string) *dropoMemory {
@@ -274,5 +277,195 @@ func TestDropoDNSRegionSwitchAndExpired(t *testing.T) {
 	route.Store("")
 	if _, err := m.exchange(ctx, q); err == nil {
 		t.Fatal("answer without VPN")
+	}
+}
+
+func TestDropoDNSAdaptiveFailover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := dropoTest("fi/turbo")
+		defer m.reset()
+		m.resetLocked(m.active())
+		var failed, served atomic.Int32
+		m.query = func(ctx context.Context, tag string, q *dns.Msg) (*dns.Msg, error) {
+			switch tag {
+			case "dns-remote-fi":
+				failed.Add(1)
+				return nil, errors.New("HTTP 503")
+			case "dns-remote-lv":
+				served.Add(1)
+				time.Sleep(65 * time.Millisecond)
+				return dropoAnswer(q), nil
+			default:
+				t.Error("unnecessary third request")
+				return nil, errDropoDNS
+			}
+		}
+		start := time.Now()
+		for range 2 {
+			if _, _, err := m.race(m.life, m.scope, dropoQuery()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		order, delay := m.planLocked(m.scope, time.Now())
+		if failed.Load() != 1 || served.Load() != 2 || time.Since(start) != 130*time.Millisecond || delay != 130*time.Millisecond || order[0] != "dns-remote-lv" {
+			t.Fatal("slow failover or incorrect RTT estimate", order, delay, time.Since(start))
+		}
+		time.Sleep(31 * time.Second)
+		order, delay = m.planLocked(m.scope, time.Now())
+		if order[0] != "dns-remote-fi" || delay != 250*time.Millisecond {
+			t.Fatal("failure outlived network observations")
+		}
+	})
+}
+
+func TestDropoDNSSlowerResolverYieldsToWinner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := dropoTest("fi/turbo")
+		defer m.reset()
+		m.resetLocked(m.active())
+		m.query = func(ctx context.Context, tag string, q *dns.Msg) (*dns.Msg, error) {
+			if tag == "dns-remote-fi" {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			time.Sleep(60 * time.Millisecond)
+			return dropoAnswer(q), nil
+		}
+		if _, _, err := m.race(m.life, m.scope, dropoQuery()); err != nil {
+			t.Fatal(err)
+		}
+		order, delay := m.planLocked(m.scope, time.Now())
+		slow := m.health["dns-remote-fi"]
+		if slow.fails != 0 || slow.rtt != 310*time.Millisecond || order[0] != "dns-remote-lv" || delay != 120*time.Millisecond {
+			t.Fatal("lost hedge incorrectly measured", slow, order, delay)
+		}
+		m.reset()
+		if len(m.health) != 0 {
+			t.Fatal("observations carried across networks")
+		}
+	})
+}
+
+func TestDropoDNSOutageRotation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := dropoTest("fr/free")
+		defer m.reset()
+		m.resetLocked(m.active())
+		for _, tag := range []string{"dns-remote-fi", "dns-remote-lv", "dns-remote"} {
+			for range 3 {
+				m.failedServer(tag)
+			}
+			time.Sleep(time.Second)
+		}
+		for _, next := range []string{"dns-remote-fi", "dns-remote-lv", "dns-remote"} {
+			order, delay := m.planLocked(m.scope, time.Now())
+			if len(order) != 1 || order[0] != next || delay != 100*time.Millisecond {
+				t.Fatal("unbounded outage retry or wrong resolver", next, order, delay)
+			}
+			m.failedServer(next)
+			time.Sleep(time.Second)
+		}
+	})
+}
+
+func TestDropoDNSResetProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := dropoTest("fi/vpn-source-012")
+		m.probeNetwork = true
+		defer m.reset()
+		var calls atomic.Int32
+		m.query = func(ctx context.Context, tag string, q *dns.Msg) (*dns.Msg, error) {
+			calls.Add(1)
+			if tag != "dns-remote-fi" || q.Question[0].Name != "example.com." {
+				t.Error("unexpected network probe")
+			}
+			time.Sleep(10 * time.Millisecond)
+			return dropoAnswer(q), nil
+		}
+		for range 5 {
+			m.resetNetwork()
+			time.Sleep(200 * time.Millisecond)
+		}
+		if calls.Load() != 0 {
+			t.Fatal("not debounced")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if calls.Load() != 1 || m.health["dns-remote-fi"].rtt != 10*time.Millisecond || len(m.entries)+len(m.pending) != 0 || m.misses != 0 {
+			t.Fatal("probe or cache isolation failed")
+		}
+		m.resetNetwork()
+		time.Sleep(16 * time.Second)
+		if calls.Load() != 1 {
+			t.Fatal("not rate limited")
+		}
+		m.resetNetwork()
+		m.reset()
+		time.Sleep(time.Second)
+		if calls.Load() != 1 || len(m.health) > 0 {
+			t.Fatal("stale network probe")
+		}
+	})
+}
+
+func TestDropoDNSResetNoProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := dropoTest("fr/vpn-source-1")
+		defer m.reset()
+		m.query = func(ctx context.Context, tag string, q *dns.Msg) (*dns.Msg, error) {
+			if q.Question[0].Name != "web.telegram.org." {
+				t.Error("unexpected network probe")
+			}
+			return dropoAnswer(q), nil
+		}
+		m.resetNetwork() // No probe opt-in on platforms other than Windows.
+		time.Sleep(time.Second)
+		m.probeNetwork = true
+		m.resetNetwork()
+		if _, err := m.exchange(context.Background(), dropoQuery()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		m.active = func() string { return "" }
+		m.resetNetwork()
+		time.Sleep(time.Second)
+		if !m.nextProbe.IsZero() {
+			t.Fatal("unnecessary probe")
+		}
+	})
+}
+
+func TestDropoDNSStockProbeOnly(t *testing.T) {
+	// Use the runtime decoder with the Windows dnspolicy wire format.
+	registry := NewTransportRegistry()
+	RegisterTransport[option.LocalDNSServerOptions](registry, "local", nil)
+	RegisterTransport[option.RemoteHTTPSDNSServerOptions](registry, "https", nil)
+	RegisterTransport[option.RemoteTLSDNSServerOptions](registry, "tls", nil)
+	ctx := service.ContextWith[option.DNSTransportOptionsRegistry](t.Context(), registry)
+	var o option.DNSOptions
+	if err := json.UnmarshalContext(ctx, []byte(`{
+		"final":"dns-direct","strategy":"ipv4_only","reverse_mapping":true,"independent_cache":true,
+		"servers":[
+			{"type":"local","tag":"dns-local"},{"type":"local","tag":"dns-direct"},
+			{"type":"https","tag":"dns-remote","server":"dns.droponevedimka.ru","server_port":443,"path":"/dns-query","detour":"proxy",
+			 "domain_resolver":{"server":"dns-local","strategy":"ipv4_only"},"tls":{"enabled":true,"server_name":"dns.droponevedimka.ru"}},
+			{"type":"https","tag":"dns-remote-fi","server":"dropo.fun","server_port":443,"path":"/dns-query","detour":"proxy",
+			 "domain_resolver":{"server":"dns-local","strategy":"ipv4_only"},"tls":{"enabled":true,"server_name":"dropo.fun"}},
+			{"type":"tls","tag":"dns-remote-lv","server":"lv1.dropo.fun","server_port":853,"detour":"proxy",
+			 "domain_resolver":{"server":"dns-local","strategy":"ipv4_only"},"tls":{"enabled":true,"server_name":"lv1.dropo.fun"}}
+		]}`), &o); err != nil {
+		t.Fatal(err)
+	}
+	if !dropoStockWindowsDNS(o) || newDropoMemory(&Router{ctx: ctx}, o) == nil {
+		t.Fatal("stock Windows profile rejected")
+	}
+	o.Servers[0].Options.(*option.LocalDNSServerOptions).BindInterface = "work"
+	if dropoStockWindowsDNS(o) {
+		t.Fatal("custom bootstrap allowed")
+	}
+	o.Servers[0].Options = &option.LocalDNSServerOptions{}
+	o.Servers = append(o.Servers, option.DNSServerOptions{Tag: "dns-work", Options: &option.LocalDNSServerOptions{}})
+	if dropoStockWindowsDNS(o) {
+		t.Fatal("unexpected corporate resolver")
 	}
 }

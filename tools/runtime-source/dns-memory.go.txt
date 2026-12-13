@@ -1,18 +1,23 @@
 package dns
 
 import (
+	"cmp"
 	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/netip"
 	"os"
+	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/miekg/dns"
 	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/dns/dnsmemory"
 	"github.com/sagernet/sing-box/option"
 )
@@ -25,6 +30,7 @@ func newDropoMemory(r *Router, options option.DNSOptions) *dropoMemory {
 		if _, seen := good[s.Tag]; seen {
 			return nil
 		}
+		good[s.Tag] = false
 		switch v := s.Options.(type) {
 		case *option.RemoteHTTPSDNSServerOptions:
 			name := map[string]string{"dns-remote-fi": "dropo.fun", "dns-remote": "dns.droponevedimka.ru"}[s.Tag]
@@ -39,6 +45,7 @@ func newDropoMemory(r *Router, options option.DNSOptions) *dropoMemory {
 	m := &dropoMemory{root: r.ctx, dir: os.Getenv("DROPO_DNS_DIRECTORY"), policy: dnsmemory.Builtin()}
 	var regions map[string]string
 	_ = json.Unmarshal([]byte(os.Getenv("DROPO_DNS_REGIONS")), &regions)
+	m.probeNetwork = runtime.GOOS == "windows" && len(regions) != 0 && dropoStockWindowsDNS(options)
 	m.active = func() string {
 		if r.outbound == nil {
 			return ""
@@ -85,6 +92,39 @@ func newDropoMemory(r *Router, options option.DNSOptions) *dropoMemory {
 
 var errDropoDNS = errors.New("protected DNS unavailable")
 
+// A synthetic probe is stricter than a user-initiated lookup. Require the
+// exact Windows resolver set, including bootstrap and TLS options. Any extra
+// corporate resolver or customized server suppresses background traffic.
+func dropoStockWindowsDNS(o option.DNSOptions) bool {
+	if len(o.Servers) != 5 || o.DisableCache || o.ClientSubnet != nil || (o.Final != "dns-direct" && o.Final != "dns-remote") || o.Strategy != option.DomainStrategy(C.DomainStrategyIPv4Only) {
+		return false
+	}
+	for _, s := range o.Servers {
+		var expected any
+		switch s.Tag {
+		case "dns-direct", "dns-local":
+			expected = &option.LocalDNSServerOptions{}
+		case "dns-remote", "dns-remote-fi", "dns-remote-lv":
+			server := &option.RemoteHTTPSDNSServerOptions{Path: "/dns-query"}
+			server.Server = map[string]string{"dns-remote": "dns.droponevedimka.ru", "dns-remote-fi": "dropo.fun", "dns-remote-lv": "lv1.dropo.fun"}[s.Tag]
+			server.Detour, server.ServerPort = "proxy", 443
+			server.DomainResolver = &option.DomainResolveOptions{Server: "dns-local", Strategy: option.DomainStrategy(C.DomainStrategyIPv4Only)}
+			server.TLS = &option.OutboundTLSOptions{Enabled: true, ServerName: server.Server}
+			expected = server
+			if s.Tag == "dns-remote-lv" {
+				server.ServerPort = 853
+				expected = &server.RemoteTLSDNSServerOptions
+			}
+		default:
+			return false
+		}
+		if !reflect.DeepEqual(s.Options, expected) {
+			return false
+		}
+	}
+	return true
+}
+
 const dropoCapacity = 4096
 
 type dropoKey struct {
@@ -104,8 +144,9 @@ type dropoPending struct {
 	err  error
 }
 type dropoHealth struct {
-	fails int
-	until time.Time
+	fails           int
+	until, observed time.Time
+	rtt             time.Duration
 }
 type dropoMemory struct {
 	mu                                                                  sync.Mutex
@@ -122,6 +163,8 @@ type dropoMemory struct {
 	lru                                                                 list.List
 	pending                                                             map[dropoKey]*dropoPending
 	health                                                              map[string]dropoHealth
+	probeNetwork                                                        bool
+	nextProbe                                                           time.Time
 	hits, misses, stales, hedges, failed, refreshes, latency, completed uint64
 }
 
@@ -133,6 +176,42 @@ func (m *dropoMemory) reset() {
 	defer m.mu.Unlock()
 	m.resetLocked("")
 }
+
+// Coalesce interface notifications without blocking ResetNetwork. ClearCache,
+// a new selector, another reset or shutdown invalidates the probe's lifetime.
+func (m *dropoMemory) resetNetwork() {
+	if m == nil || !m.probeNetwork {
+		m.reset()
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	scope := m.active()
+	m.resetLocked(scope)
+	if !strings.HasPrefix(scope, "fi/vpn-source-") && !strings.HasPrefix(scope, "fr/vpn-source-") || time.Now().Before(m.nextProbe) || m.life.Err() != nil {
+		return
+	}
+	life := m.life
+	go func() {
+		timer := time.NewTimer(750 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-life.Done():
+			return
+		case <-timer.C:
+		}
+		m.mu.Lock()
+		if m.life != life || life.Err() != nil || m.active() != scope || m.misses != 0 {
+			m.mu.Unlock()
+			return
+		}
+		m.nextProbe = time.Now().Add(15 * time.Second)
+		m.mu.Unlock()
+		// Never populate the answer cache, log a name or replay user queries.
+		_, _, _ = m.race(life, scope, new(dns.Msg).SetQuestion("example.com.", dns.TypeA))
+	}()
+}
+
 func (m *dropoMemory) resetLocked(scope string) {
 	if m.cancel != nil {
 		m.cancel()
@@ -406,40 +485,82 @@ func dropoValid(query, reply *dns.Msg) (uint32, bool) {
 	reply.Extra = nil
 	return ttl, true
 }
-func (m *dropoMemory) race(life context.Context, scope string, msg *dns.Msg) (*dns.Msg, uint32, error) {
-	ctx, cancel := context.WithTimeout(life, 1500*time.Millisecond)
-	defer cancel()
+
+// Called with m.mu held. Keep regional precedence for a cold start or
+// comparable latencies. A recent error loses to any healthy alternative.
+// Forget unused measurements so a recovered regional resolver gets another
+// chance without periodically sending probes for customer domains.
+func (m *dropoMemory) planLocked(scope string, now time.Time) ([]string, time.Duration) {
 	order := []string{"dns-remote-fi", "dns-remote-lv", "dns-remote"}
 	if strings.HasPrefix(scope, "fr/") {
 		order[0], order[1] = order[1], order[0]
 	}
-	m.mu.Lock()
-	var ready []string
+	ready := make([]string, 0, len(order))
+	earliest := order[0]
 	for _, tag := range order {
-		if !time.Now().Before(m.health[tag].until) {
+		h := m.health[tag]
+		if !now.Before(h.observed.Add(30 * time.Second)) {
+			delete(m.health, tag)
+		}
+		if !now.Before(h.until) {
 			ready = append(ready, tag)
+		} else if h.until.Before(m.health[earliest].until) {
+			earliest = tag
 		}
 	}
-	m.mu.Unlock()
 	if len(ready) == 0 {
-		ready = order[:1]
+		// During a total outage allow one attempt, rotating toward the
+		// oldest failure instead of repeatedly hitting only one resolver.
+		ready = append(ready, earliest)
 	}
+	bucket := func(tag string) time.Duration {
+		d := m.health[tag].rtt
+		if d == 0 && tag != order[0] {
+			d = 250 * time.Millisecond
+		}
+		return d.Round(50 * time.Millisecond)
+	}
+	slices.SortStableFunc(ready, func(a, b string) int {
+		if c := cmp.Compare(m.health[a].fails, m.health[b].fails); c != 0 {
+			return c
+		}
+		return cmp.Compare(bucket(a), bucket(b))
+	})
+	delay := 250 * time.Millisecond
+	if h := m.health[ready[0]]; h.fails > 0 {
+		delay = 100 * time.Millisecond
+	} else if h.rtt > 0 {
+		delay = min(delay, max(100*time.Millisecond, 2*h.rtt))
+	}
+	return ready, delay
+}
+
+func (m *dropoMemory) race(life context.Context, scope string, msg *dns.Msg) (*dns.Msg, uint32, error) {
+	ctx, cancel := context.WithTimeout(life, 1500*time.Millisecond)
+	defer cancel()
+	m.mu.Lock()
+	if life != m.life || ctx.Err() != nil || m.active() != scope {
+		m.mu.Unlock()
+		return nil, 0, errDropoDNS
+	}
+	ready, delay := m.planLocked(scope, time.Now())
+	m.mu.Unlock()
 	type result struct {
-		tag    string
-		answer *dns.Msg
-		ttl    uint32
+		tag     string
+		answer  *dns.Msg
+		ttl     uint32
+		elapsed time.Duration
 	}
 	ch := make(chan result, 3)
 	launched, finished := 0, 0
-	outstanding := map[string]bool{}
-	start := time.Now()
+	outstanding := map[string]time.Time{}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for finished < len(ready) {
 		select {
 		case <-ctx.Done():
 			m.mu.Lock()
-			if life == m.life && life.Err() == nil {
+			if life == m.life && life.Err() == nil && m.active() == scope {
 				for t := range outstanding {
 					m.failedServer(t)
 				}
@@ -452,9 +573,10 @@ func (m *dropoMemory) race(life context.Context, scope string, msg *dns.Msg) (*d
 			}
 			tag := ready[launched]
 			launched++
-			outstanding[tag] = true
+			start := time.Now()
+			outstanding[tag] = start
 			if launched < len(ready) {
-				timer.Reset(time.Until(start.Add([]time.Duration{0, 250 * time.Millisecond, 750 * time.Millisecond}[launched])))
+				timer.Reset(delay)
 			}
 			if launched > 1 {
 				m.mu.Lock()
@@ -473,29 +595,39 @@ func (m *dropoMemory) race(life context.Context, scope string, msg *dns.Msg) (*d
 				if err != nil || !ok {
 					a = nil
 				}
-				ch <- result{tag, a, ttl}
+				ch <- result{tag, a, ttl, time.Since(start)}
 			}()
 		case res := <-ch:
 			finished++
 			delete(outstanding, res.tag)
 			m.mu.Lock()
-			if life != m.life || ctx.Err() != nil {
+			if life != m.life || ctx.Err() != nil || m.active() != scope {
 				m.mu.Unlock()
 				return nil, 0, errDropoDNS
 			}
 
 			if res.answer != nil {
-				// A serially slow first hop should not delay every subsequent lookup.
-				if time.Since(start) >= 250*time.Millisecond && outstanding[ready[0]] {
-					m.failedServer(ready[0])
+				now := time.Now()
+				for tag, start := range outstanding {
+					// Cancellation is not failure. A slower peer supplies only
+					// a lower bound, never a successful latency observation.
+					if elapsed := now.Sub(start); elapsed >= delay {
+						h := m.health[tag]
+						h.rtt, h.observed = max(h.rtt, elapsed), now
+						m.health[tag] = h
+					}
 				}
-				delete(m.health, res.tag)
+				h := m.health[res.tag]
+				if h.rtt > 0 && h.fails == 0 {
+					res.elapsed = (3*h.rtt + res.elapsed) / 4
+				}
+				m.health[res.tag] = dropoHealth{rtt: res.elapsed, observed: now}
 				m.mu.Unlock()
 				return res.answer, res.ttl, nil
 			}
 			m.failedServer(res.tag)
 			m.mu.Unlock()
-			if launched < len(ready) && launched == finished {
+			if launched < len(ready) {
 				timer.Reset(0)
 			}
 		}
@@ -524,9 +656,10 @@ func (m *dropoMemory) report(now time.Time) {
 
 func (m *dropoMemory) failedServer(tag string) {
 	h := m.health[tag]
-	h.fails++
+	h.fails = min(3, h.fails+1)
+	h.observed = time.Now()
 	if h.fails >= 3 {
-		h.until = time.Now().Add(30 * time.Second)
+		h.until = h.observed.Add(30 * time.Second)
 	}
 	m.health[tag] = h
 }
