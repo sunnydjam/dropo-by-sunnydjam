@@ -11,7 +11,7 @@
     "domain-cache_test.go.txt": "83e8bf21fa06d650539dc1e235bc9194894c58011a525a07c8e24397c9b99315",
     "dns-overlay.ps1": "67273d1e35d2f0a4a1f316c27482cce4343f72b2de70f125685acdac4e959f70",
     "dns-memory.go.txt": "c42eabc35d3ed924facc311d235481e2367e8e5fd911c69731822d6eb1c004bc",
-    "dns-memory_test.go.txt": "09d135e4ec03b37c56eae1e44a391c2c8fe4504893a68a2dd0d111c45192a03e",
+    "dns-memory_test.go.txt": "5b5b7b58f669f6d18387af5f6bbb15717a3a8ad88ac6836a1b13c0a06aab40e5",
     "policy.go": "93d501943d23b8efb40ea705344d1124a3d734b65f99329817b927c8445bdd18",
     "catalog.json": "010c10a93e99181f58d47b68f746ae60749346de7b5b1f379828505b654aabd6"
   },

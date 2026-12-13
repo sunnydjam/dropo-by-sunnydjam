@@ -396,12 +396,14 @@ func TestDropoDNSResetProbe(t *testing.T) {
 		}
 		m.resetNetwork()
 		time.Sleep(16 * time.Second)
+		synctest.Wait()
 		if calls.Load() != 1 {
 			t.Fatal("not rate limited")
 		}
 		m.resetNetwork()
 		m.reset()
 		time.Sleep(time.Second)
+		synctest.Wait()
 		if calls.Load() != 1 || len(m.health) > 0 {
 			t.Fatal("stale network probe")
 		}
@@ -420,15 +422,20 @@ func TestDropoDNSResetNoProbe(t *testing.T) {
 		}
 		m.resetNetwork() // No probe opt-in on platforms other than Windows.
 		time.Sleep(time.Second)
+		synctest.Wait()
 		m.probeNetwork = true
 		m.resetNetwork()
 		if _, err := m.exchange(context.Background(), dropoQuery()); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(time.Second)
+		// Moving the fake clock alone does not synchronize with the reset
+		// worker. Wait before replacing the selector used by that worker.
+		synctest.Wait()
 		m.active = func() string { return "" }
 		m.resetNetwork()
 		time.Sleep(time.Second)
+		synctest.Wait()
 		if !m.nextProbe.IsZero() {
 			t.Fatal("unnecessary probe")
 		}
